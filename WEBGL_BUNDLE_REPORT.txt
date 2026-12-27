@@ -1,0 +1,7 @@
+=== GODOT 4.6 WEB EXPORT BUNDLE REPORT ===
+  index.js                 raw=  0.32 MB | gzip= 0.08 MB | brotli(q6)= 0.07 MB
+  index.pck                raw=  1.55 MB | gzip= 1.24 MB | brotli(q6)= 1.21 MB
+  index.wasm               raw= 37.70 MB | gzip= 9.38 MB | brotli(q6)= 7.65 MB
+--------------------------------------------------------------------------
+  TOTAL TRANSFER           raw= 39.63 MB | gzip=10.75 MB | brotli(q6)= 8.99 MB
+  Stock Godot 4.6.3 template status: Brotli=8.99 MB (Hard max <= 10.00 MB; custom 2D-only SCons strip targets 6-8 MB)

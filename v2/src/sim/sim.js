@@ -177,6 +177,10 @@ function getUpgradeEffects(upgradeIds) {
 
 function generateLettersForYear(state) {
   if (state.era < 2) return [];
+  if (!Array.isArray(state.seenLetterIds)) {
+    state.seenLetterIds = [];
+  }
+  const seenIds = new Set(state.seenLetterIds);
   const prevIds = new Set(Array.isArray(state.lastLetterIds) ? state.lastLetterIds : []);
 
   // Draw era-appropriate letters first (strictly matching current era when available)
@@ -188,7 +192,11 @@ function generateLettersForYear(state) {
     eraPool = LETTER_POOL.filter((l) => l.minYear <= state.year);
   }
 
-  // Prefer letters NOT drawn last year so consecutive years never repeat back-to-back
+  // Era 2 (Y3-Y5): 4/yr = 12; Era 3 (Y6-Y8): 4/yr = 12; Era 4 (Y9-Y12): 3/yr = 12 -> 36 unique letters, 0 repeats across 12-yr campaign!
+  const targetCount = state.era === 4 ? 3 : 4;
+
+  // Strictly prefer unseen letters so a 12-year campaign NEVER repeats a letter
+  const unseen = eraPool.filter((l) => !seenIds.has(l.id));
   const fresh = eraPool.filter((l) => !prevIds.has(l.id));
   const stale = eraPool.filter((l) => prevIds.has(l.id));
   const picked = [];
@@ -204,20 +212,29 @@ function generateLettersForYear(state) {
     return true;
   };
 
-  // Prioritize 1 fresh Heirloom and 1 fresh Nuisance when not used last year
-  takeOne(fresh.filter((l) => l.tag === 'heirloom'));
-  takeOne(fresh.filter((l) => l.tag === 'nuisance'));
+  // Prioritize 1 unseen Heirloom and 1 unseen Nuisance when available
+  takeOne(unseen.filter((l) => l.tag === 'heirloom'));
+  takeOne(unseen.filter((l) => l.tag === 'nuisance'));
 
-  // Fill remaining slots (up to 4) from fresh era-appropriate letters first
-  while (picked.length < 4 && takeOne(fresh)) {
-    // keep drawing distinct fresh letters
+  // Fill remaining slots from unseen era-appropriate letters first
+  while (picked.length < targetCount && takeOne(unseen)) {
+    // keep drawing distinct unseen letters
   }
-  // Only fall back to stale letters if an era ever had fewer than 4 fresh candidates
-  while (picked.length < 4 && takeOne(stale)) {
-    // fallback
+  // Only after exhausting all 12 letters in an era (post-Year 12 endless play), draw non-consecutive fresh letters
+  while (picked.length < targetCount && takeOne(fresh)) {
+    // endless fallback
+  }
+  while (picked.length < targetCount && takeOne(stale)) {
+    // last-resort fallback
   }
 
   state.lastLetterIds = picked.map((l) => l.id);
+  for (const l of picked) {
+    if (!seenIds.has(l.id)) {
+      seenIds.add(l.id);
+      state.seenLetterIds.push(l.id);
+    }
+  }
 
   return picked.map((l, idx) => ({
     ...l,
@@ -360,6 +377,18 @@ function createInitialHq(era = 1, startFromScratch = false) {
     grid,
   };
   syncHqForEra(hq, era);
+  // Fast-start Era 2+ comes with a starter Small Dormitory (+2 beds -> 4/4 beds for the 4 Era-2 elves)
+  if (!startFromScratch && era >= 2 && hq.grid[2] && hq.grid[2][1]) {
+    hq.grid[2][1] = {
+      row: 2,
+      col: 1,
+      status: 'built',
+      type: 'dormitory',
+      level: 1,
+      size: 'small',
+      unlockEra: 2,
+    };
+  }
   return hq;
 }
 
@@ -764,6 +793,7 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     toyTier: 1,
     festivalUsedThisYear: false,
     lastLetterIds: [],
+    seenLetterIds: [],
     letters: [],
     regions: REGIONS.map((r) => ({ ...r })),
     focusRegionId: REGIONS[0].id,
@@ -972,7 +1002,8 @@ export function stampLetter(state, letterId, verdict) {
 export function getAvailableElfCandidates(state) {
   const activeIds = new Set((state?.helpers || []).map((h) => h.id));
   const era = Math.max(1, Math.floor(Number(state?.era) || 1));
-  return HIREABLE_ELVES.filter(
+  const pool = [...HIREABLE_ELVES, ...INITIAL_HELPERS];
+  return pool.filter(
     (c) => !activeIds.has(c.id) && (c.eraIntroduced || 1) <= era
   );
 }
@@ -1670,6 +1701,11 @@ export function buildClimaxRun(state) {
       Math.max(0.5, 1 - athleticsMod)
   );
 
+  const eraLetters =
+    state.era >= 2 && Array.isArray(state.letters) && state.letters.length > 0
+      ? state.letters
+      : [];
+
   const stops = templates.map((tpl, index) => {
     const slotSize = (durationSec - 3.0) / stopCount;
     const jitter = (runRng() - 0.5) * 0.55;
@@ -1689,6 +1725,42 @@ export function buildClimaxRun(state) {
     const share = Math.max(1, Math.round(totalDemand / stopCount));
     const weatherGust = round2((runRng() - 0.5) * 0.4 * effectiveWindGustMult);
 
+    const linkedLetter = index < eraLetters.length ? eraLetters[index] : null;
+    if (linkedLetter) {
+      const verdict =
+        linkedLetter.verdict === 'nice' || linkedLetter.verdict === 'coal'
+          ? linkedLetter.verdict
+          : 'unread';
+      const consequenceLine =
+        verdict === 'nice'
+          ? linkedLetter.niceNote
+          : verdict === 'coal'
+            ? linkedLetter.coalNote
+            : 'Unanswered letter — rode past in silence.';
+      const payloadType =
+        verdict === 'coal' ? 'coal' : verdict === 'unread' ? 'skip' : 'gift';
+
+      return {
+        index,
+        id: `letter_${linkedLetter.id}`,
+        name: linkedLetter.sender,
+        family: linkedLetter.family,
+        arriveSec,
+        windowSec,
+        demand: verdict === 'coal' ? 0 : Math.max(1, Number(linkedLetter.giftDemand) || share),
+        isHeirloom: linkedLetter.tag === 'heirloom',
+        isNuisance: linkedLetter.tag === 'nuisance',
+        weatherGust,
+        letterId: linkedLetter.id,
+        instanceId: linkedLetter.instanceId || linkedLetter.id,
+        sender: linkedLetter.sender,
+        verdict,
+        wish: linkedLetter.text,
+        consequenceLine,
+        payloadType,
+      };
+    }
+
     return {
       index,
       id: tpl.id,
@@ -1700,6 +1772,13 @@ export function buildClimaxRun(state) {
       isHeirloom: tpl.isHeirloom,
       isNuisance: tpl.isNuisance,
       weatherGust,
+      letterId: null,
+      instanceId: null,
+      sender: null,
+      verdict: null,
+      wish: null,
+      consequenceLine: null,
+      payloadType: 'gift',
     };
   });
 
@@ -1843,9 +1922,9 @@ export function resolveChristmasEve(state, liveActions = {}) {
     actualWasted = Math.min(requestedWasted, Math.max(0, next.resources.gifts - deliveredGifts));
 
     const accBonus =
-      accuracy >= 0.6 ? ((accuracy - 0.6) / 0.4) * 0.15 : -((0.6 - accuracy) / 0.6) * 0.08;
+      accuracy >= 0.6 ? ((accuracy - 0.6) / 0.4) * 0.15 : -((0.6 - accuracy) / 0.6) * 0.1;
     const streakBonus = clamp(manualMaxStreak * 0.01, 0, 0.05);
-    manualSkillMult = round2(clamp(1 + accBonus + streakBonus, 0.92, 1.2));
+    manualSkillMult = round2(clamp(1 + accBonus + streakBonus, 0.9, 1.2));
 
     if (actualWasted > 0) {
       events.push(`${actualWasted} gift${actualWasted === 1 ? '' : 's'} tumbled into snowdrifts from missed chimneys.`);
@@ -1853,8 +1932,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
       events.push('Pinpoint chimney drops! Kids woke to spotless footprints on the hearth.');
     }
   } else if (mode === 'simulate') {
-    // Seeded ballpark variance (±12% delivery efficiency) plus Santa Athletics stability edge
-    simEfficiency = round2(clamp(0.88 + stepRng(next) * 0.24 + athleticsMod * 0.2, 0.82, 1.18));
+    // Auto-Deliver ballpark: realistic 0.68-0.80 efficiency (always capped below skilled manual perfection!)
+    simEfficiency = round2(clamp(0.68 + stepRng(next) * 0.12 + athleticsMod * 0.1, 0.68, 0.80));
     deliveredGifts = clamp(Math.round(preview.projectedDelivered * simEfficiency), 0, next.resources.gifts);
     actualWasted = 0;
     manualSkillMult = 1.0;
@@ -1933,9 +2012,56 @@ export function resolveChristmasEve(state, liveActions = {}) {
   const baseCurvature = Math.max(0.8, (diff.curvatureMod || 1.6) - hqSummary.hearthCoreCount * 0.12);
   const curvature = baseCurvature + (G > 1.0 ? upg.spoilPenaltyBonus : 0);
   const invertedU = 1 - curvature * Math.pow(G - 1.0, 2);
+
+  // Real Delivery Ratio & Cold Hearth Disappointment Penalty (missing >=30% of kids bleeds Belief sharply!)
+  const deliveryRatio =
+    typeof liveActions.forceRatio === 'number' && Number.isFinite(liveActions.forceRatio)
+      ? clamp(liveActions.forceRatio, 0, 2.5)
+      : demand > 0
+        ? deliveredGifts / demand
+        : 0;
+  const coldHearthPenalty =
+    deliveryRatio < 0.7 ? round2((0.7 - deliveryRatio) * 32) : 0;
+  if (coldHearthPenalty > 0) {
+    events.push(
+      `Cold hearths across the route (${Math.round(deliveryRatio * 100)}% of kids reached): -${coldHearthPenalty} Belief disappointment.`
+    );
+  }
+
+  // Sick or severely exhausted Santa Belief drag (-5)
+  const santaConditionDrag = santaSickBeforeRun || santaFatigueBeforeRun >= 75 ? 5 : 0;
+  if (santaConditionDrag > 0) {
+    events.push(
+      'A sick or overworked Santa dimmed the sleigh’s magic (-5 extra Belief drag).'
+    );
+  }
+
+  // Overcrowded beds penalty (-4 Elf Morale & -3 Belief drag)
+  const bedCapacity = getDormitoryCapacity(next);
+  const isOvercrowded = next.helpers.length > bedCapacity;
+  const overcrowdedDrag = isOvercrowded ? 3 : 0;
+  const overcrowdedMoraleHit = isOvercrowded ? 4 : 0;
+  if (isOvercrowded) {
+    events.push(
+      `Overcrowded bunks (${next.helpers.length}/${bedCapacity} beds): -4 Elf Morale & -3 Belief drag. Build or expand a Dormitory!`
+    );
+  }
+
+  // High-Belief complacency decay (>80% Belief requires active craft & care to hold)
+  const complacencyDecay = next.belief > 80 ? round2((next.belief - 80) * 0.22) : 0;
+  if (complacencyDecay >= 0.5) {
+    events.push(
+      `High-Belief complacency pulled -${complacencyDecay} Belief (holding above 80% takes active craft & judging).`
+    );
+  }
+
   let joyDelta =
     baseMagic * invertedU -
-    diff.decayRate +
+    diff.decayRate -
+    coldHearthPenalty -
+    santaConditionDrag -
+    overcrowdedDrag -
+    complacencyDecay +
     hqSummary.hearthCoreCount * 1.5 +
     charmBeliefBonus +
     (preview.cheerBeliefBonus || 0) +
@@ -1943,10 +2069,18 @@ export function resolveChristmasEve(state, liveActions = {}) {
 
   // 4. Era 2 Letter Judgment Fallout & Heirloom / Nuisance Reactions
   let letterDelta = 0;
+  let unstampedCount = 0;
   if (next.era >= 2 && Array.isArray(next.letters) && next.letters.length > 0) {
     const santaJrBonus = next.santa.generation >= 2 ? 1.08 : 1.0;
     for (const letter of next.letters) {
-      const verdict = letter.verdict || 'nice'; // unstamped defaults to hasty nice
+      if (!letter.verdict) {
+        // Ignored / unstamped letter: Santa rode past in silence (-2.5 Belief each!)
+        unstampedCount += 1;
+        letterDelta -= 2.5;
+        events.push(`Unanswered letter from ${letter.sender} — rode past in silence (-2.5 Belief).`);
+        continue;
+      }
+      const verdict = letter.verdict;
       if (letter.tag === 'heirloom') {
         if (verdict === 'nice') {
           next.lineage.millerTrust = clamp(next.lineage.millerTrust + 1, 0, 10);
@@ -2132,7 +2266,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
       upg.robotUnrestMoraleDelta +
       hqAdj.moraleBonus +
       hqSummary.messHallCount * 3 -
-      pushMoraleHit;
+      pushMoraleHit -
+      overcrowdedMoraleHit;
     if (h.id === 'nora' && h.role === 'gather') {
       moraleDelta += 2;
     }
@@ -2262,15 +2397,28 @@ export function resolveChristmasEve(state, liveActions = {}) {
     newEra = 2;
     next.tutorial.active = false;
     next.tutorial.hint = '';
+    const era2BedCap = getDormitoryCapacity(next);
     const newHelpers = INITIAL_HELPERS.filter((h) => h.eraIntroduced === 2).map((h) => hydrateHelper(h));
+    const joinedNames = [];
+    const waitingNames = [];
     for (const nh of newHelpers) {
-      if (next.helpers.length < 6 && !next.helpers.some((existing) => existing.id === nh.id)) {
+      if (next.helpers.some((existing) => existing.id === nh.id)) continue;
+      if (next.helpers.length < era2BedCap) {
         nh.roomCoord = findBestBuiltRoomForElf(next.hq, nh.role);
         next.helpers.push(nh);
+        joinedNames.push(nh.name);
+      } else {
+        waitingNames.push(nh.name);
       }
     }
+    const joinSummary =
+      joinedNames.length > 0 ? `${joinedNames.join(', ')} joined the hearth` : 'Camp beds full';
+    const waitSummary =
+      waitingNames.length > 0
+        ? ` (${waitingNames.join(', ')} waiting at Hiring Camp — build a Dormitory for more beds!)`
+        : '';
     events.push(
-      'ERA 2 UNLOCKED — Age of Letters: Adults stopped looking up. Santa’s Desk, Wooden Toys, Oona, Pip & Marta, and Trade-Off Upgrades are now open.'
+      `ERA 2 UNLOCKED — Age of Letters: Adults stopped looking up. Santa’s Desk, Wooden Toys, and Trade-Off Upgrades are now open. ${joinSummary}${waitSummary}.`
     );
   } else if (resolvedEra === 2 && next.year >= 6) {
     next.era = 3;
@@ -2354,6 +2502,12 @@ export function resolveChristmasEve(state, liveActions = {}) {
     era: resolvedEra,
     mode,
     G: round2(G),
+    deliveryRatio: round2(deliveryRatio),
+    coldHearthPenalty,
+    unstampedCount,
+    santaConditionDrag,
+    overcrowdedDrag,
+    complacencyDecay,
     joyDelta,
     beliefBefore,
     beliefAfter: next.belief,
@@ -2398,6 +2552,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
     giftsDelivered: report.giftsDelivered,
     mallPressure: resolvedEra >= 4 ? next.mallPressure : 0,
     G: report.G,
+    deliveryRatio: report.deliveryRatio,
     joyDelta: report.joyDelta,
   });
 
@@ -2413,6 +2568,14 @@ export function evaluateDynastyLegacy(state) {
   const era = Number.isFinite(Number(safeState.era)) ? Number(safeState.era) : 1;
   const unlocked = year >= 12;
 
+  const avgDeliveryRatio =
+    history.length > 0
+      ? history.reduce((sum, h) => {
+          const r = Number(h.deliveryRatio ?? h.G);
+          return sum + (Number.isFinite(r) ? r : 1);
+        }, 0) / history.length
+      : 1.0;
+
   const hasOutsourced = upgrades.includes('outsourced_toy_crates');
   const hasUncharteredRobots =
     upgrades.includes('toy_robots') && !upgrades.includes('elf_charter');
@@ -2425,6 +2588,18 @@ export function evaluateDynastyLegacy(state) {
     Number(safeState.mallPressure) || 0,
     ...history.map((h) => Number(h.mallPressure) || 0)
   );
+
+  // 0. The Hollow Chimney — Belief faltered (<55), Santa remained sick, or sleigh flew half-empty (avgDeliveryRatio < 0.65)
+  if (belief < 55 || Boolean(safeState.santaSick) || avgDeliveryRatio < 0.65) {
+    return {
+      id: 'hollow_chimney',
+      title: 'The Hollow Chimney',
+      epitaph:
+        'Too many quiet hearths went cold while the sleigh flew half-empty.',
+      unlocked,
+      redeemed: false,
+    };
+  }
 
   // 1. The Bargain Claus — Commercial Outsourcing or Unchartered Robots
   // Era 4 Redemption Path: Tier 3 Heirloom Starlight + Fair Elf Rights Charter redeems prior outsourcing!
@@ -2441,7 +2616,7 @@ export function evaluateDynastyLegacy(state) {
 
   const redeemed = Boolean(hasOutsourced && hasRedemption);
 
-  // 2. The Stubborn Miracle — Weathered Fading Hearth winters and kept Christmas alive
+  // 2. The Stubborn Miracle — Weathered Fading Hearth winters and recovered to keep Christmas alive
   if (everFadingHearth) {
     return {
       id: 'stubborn_miracle',
@@ -2556,6 +2731,7 @@ export function deserializeState(json) {
     toyTier: clamp(Math.floor(Number(parsed.toyTier) || 1), 1, 3),
     festivalUsedThisYear: Boolean(parsed.festivalUsedThisYear),
     lastLetterIds: Array.isArray(parsed.lastLetterIds) ? [...parsed.lastLetterIds] : [],
+    seenLetterIds: Array.isArray(parsed.seenLetterIds) ? [...parsed.seenLetterIds] : [],
     helpers: Array.isArray(parsed.helpers) ? parsed.helpers.map((h) => hydrateHelper(h)) : base.helpers,
     letters: Array.isArray(parsed.letters) ? parsed.letters.map((l) => ({ ...l })) : [],
     regions:

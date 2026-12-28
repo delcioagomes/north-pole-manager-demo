@@ -104,7 +104,7 @@ function resizeStage() {
   const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
   const vh = window.innerHeight || document.documentElement.clientHeight || 720;
   const scale = Math.max(0.1, Math.min(vw / 1280, vh / 720));
-  gameFrameEl.style.transform = `scale(${scale})`;
+  gameFrameEl.style.transform = `translate(-50%, -50%) scale(${scale})`;
 }
 
 window.addEventListener('resize', resizeStage);
@@ -136,6 +136,8 @@ const app = {
   confirmReleaseElfId: null,
   confirmReleaseTimer: null,
   xrayOpen: false,
+  milestoneOpen: false,
+  milestoneData: null,
   hqDrawerTab: 'room', // 'room' | 'elves' | 'toys'
   selectedBuildSize: 'small', // 'small' | 'medium' | 'large'
   editingElfId: null,
@@ -240,6 +242,18 @@ const btnToybenchStamp = document.getElementById('btn-toybench-stamp');
 const toybenchCountLabel = document.getElementById('toybench-count-label');
 const toybenchStarsLabel = document.getElementById('toybench-stars-label');
 const toybenchBonusLabel = document.getElementById('toybench-bonus-label');
+
+const modalMilestone = document.getElementById('modal-milestone');
+const milestoneTitleEl = document.getElementById('milestone-title');
+const milestoneYearBadgeEl = document.getElementById('milestone-year-badge');
+const canvasMilestoneLeft = document.getElementById('canvas-milestone-left');
+const canvasMilestoneRight = document.getElementById('canvas-milestone-right');
+const milestoneLeftNameEl = document.getElementById('milestone-left-name');
+const milestoneRightNameEl = document.getElementById('milestone-right-name');
+const milestoneEmblemEl = document.getElementById('milestone-emblem');
+const milestoneStoryEl = document.getElementById('milestone-story');
+const milestoneBlessingEl = document.getElementById('milestone-blessing');
+const btnCloseMilestone = document.getElementById('btn-close-milestone');
 
 const toybenchCtrl = createToybenchController({
   modalEl: modalToybench,
@@ -498,11 +512,118 @@ function getUnreadLetterCount(state) {
 
 function anyModalOpen() {
   return (
+    app.milestoneOpen ||
     app.xrayOpen ||
     menuCtrl.isSaveModalOpen() ||
     menuCtrl.isOptionsModalOpen() ||
     toybenchCtrl.isOpen()
   );
+}
+
+function openMilestoneModal(data) {
+  if (!modalMilestone || !data) return;
+  app.milestoneData = data;
+  app.milestoneOpen = true;
+  if (milestoneTitleEl) milestoneTitleEl.textContent = data.title;
+  if (milestoneYearBadgeEl) milestoneYearBadgeEl.textContent = data.yearBadge;
+  if (milestoneLeftNameEl) milestoneLeftNameEl.textContent = data.leftName;
+  if (milestoneRightNameEl) milestoneRightNameEl.textContent = data.rightName;
+  if (milestoneEmblemEl) milestoneEmblemEl.textContent = data.emblem;
+  if (milestoneStoryEl) milestoneStoryEl.textContent = data.story;
+  if (milestoneBlessingEl) milestoneBlessingEl.textContent = data.blessing;
+  modalMilestone.classList.remove('hidden');
+  playEraFanfare();
+  drawLiveCanvases(app.elapsedSec);
+}
+
+function closeMilestoneModal() {
+  if (!app.milestoneOpen) return;
+  app.milestoneOpen = false;
+  app.milestoneData = null;
+  if (modalMilestone) modalMilestone.classList.add('hidden');
+  playSleighBell();
+  if (app.screen === 'hub' && app.state) {
+    checkMilestoneModal(app.state);
+  }
+}
+
+if (btnCloseMilestone) {
+  btnCloseMilestone.addEventListener('click', () => {
+    closeMilestoneModal();
+  });
+}
+
+function checkMilestoneModal(st) {
+  if (!st || app.milestoneOpen) return;
+
+  // Year 3: Santa marries Mrs. Claus!
+  if (st.mrsClaus && !st.milestoneShownY3) {
+    st.milestoneShownY3 = true;
+    const activeSanta =
+      (st.santa?.generation > 1 ? st.santa.name : null) ||
+      st.santaName ||
+      st.santa?.name ||
+      'Original Santa';
+    openMilestoneModal({
+      title: 'SANTA MARRIES MRS. CLAUS!',
+      yearBadge: `YEAR ${st.year} · WEDDING`,
+      leftName: activeSanta,
+      rightName: 'MRS. CLAUS',
+      emblem: '♥',
+      leftPortrait: { isSanta: true, profile: { era: st.era, santaSick: false } },
+      rightPortrait: { isSanta: false, profile: { isMrsClaus: true, id: 'mrs_claus' } },
+      story:
+        'Beneath the northern lights, Santa and Mrs. Claus exchange vows beside the hearth as the whole workshop raises warm mugs of cider. With her steady hand at the stove and kindness in every room, the North Pole finally feels like home.',
+      blessing: '+3 Food/yr Hearth Cooking · -30% Fatigue · Instant Soup Cure',
+    });
+    return;
+  }
+
+  // Year 5 / 8 / 11 Generational Santa Handoffs
+  const gen = Number(st.santa?.generation || 1);
+  if (gen === 2 && !st.milestoneShownGen2) {
+    st.milestoneShownGen2 = true;
+    openMilestoneModal({
+      title: 'PASSING THE RED COAT!',
+      yearBadge: `YEAR ${st.year} · GEN 2`,
+      leftName: 'ORIGINAL SANTA',
+      rightName: st.santa.name || 'SANTA JR.',
+      emblem: '❄→',
+      leftPortrait: { isSanta: true, profile: { era: 1, santaSick: false } },
+      rightPortrait: { isSanta: true, profile: { era: st.era, santaSick: false } },
+      story:
+        'Original Santa hangs the heavy crimson coat by the hearth and presses the Snowflake Wax Stamp into Santa Jr.’s waiting hand. A new generation steps to the desk, ready to answer every child’s letter with heart.',
+      blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
+    });
+  } else if (gen === 3 && !st.milestoneShownGen3) {
+    st.milestoneShownGen3 = true;
+    openMilestoneModal({
+      title: 'PASSING THE RED COAT!',
+      yearBadge: `YEAR ${st.year} · GEN 3`,
+      leftName: 'SANTA JR.',
+      rightName: st.santa.name || 'NEPHEW NICHOLAS',
+      emblem: '❄→',
+      leftPortrait: { isSanta: true, profile: { era: 2, santaSick: false } },
+      rightPortrait: { isSanta: true, profile: { era: st.era, santaSick: false } },
+      story:
+        'Santa Jr. passes the Snowflake Wax Stamp and brass compass to Nephew Nicholas, Guildmaster of the Five Routes. Across winter seas and alpine ridges, the North Pole’s promise now spans the whole world.',
+      blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
+    });
+  } else if (gen === 4 && !st.milestoneShownGen4) {
+    st.milestoneShownGen4 = true;
+    openMilestoneModal({
+      title: 'PASSING THE RED COAT!',
+      yearBadge: `YEAR ${st.year} · GEN 4`,
+      leftName: 'NEPHEW NICHOLAS',
+      rightName: st.santa.name || 'CLARA CLAUS',
+      emblem: '❄→',
+      leftPortrait: { isSanta: true, profile: { era: 3, santaSick: false } },
+      rightPortrait: { isSanta: true, profile: { era: st.era, santaSick: false } },
+      story:
+        'Nephew Nicholas hands the Snowflake Wax Stamp and starlight coat to Clara Claus, Guardian of the Modern Hearth. Even beneath bright mall lights, she vows that handmade wonder will never go dark.',
+      blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
+    });
+  }
 }
 
 function showScreen(name) {
@@ -516,7 +637,10 @@ function showScreen(name) {
   }
   syncPaletteForScreen();
   if (name === 'menu') menuCtrl.renderMenu();
-  if (name === 'hub') renderHub();
+  if (name === 'hub') {
+    renderHub();
+    checkMilestoneModal(app.state);
+  }
   if (name === 'debrief') almanacCtrl.render();
 }
 
@@ -583,6 +707,15 @@ function renderHub() {
 
 function renderTopBar(container, st, showHubButtons) {
   const eraDef = ERAS[st.era] || ERAS[1];
+  const eraShort =
+    st.era >= 4
+      ? 'Modern Era'
+      : eraDef.name.replace(/^Era \d+:\s*/, '');
+  const activeSantaName =
+    (st.santa?.generation > 1 ? st.santa.name : null) ||
+    st.santaName ||
+    st.santa?.name ||
+    'Original Santa';
   const diffLabel = resolveDifficulty(st.difficulty).label;
   const beliefCls = st.belief < 35 ? 'stat-belief-cold' : '';
   const woodVal = st.economy?.wood ?? st.resources.materials;
@@ -601,7 +734,8 @@ function renderTopBar(container, st, showHubButtons) {
 
   container.innerHTML = `
     <div class="topbar-group">
-      <span class="stat-pill">YR <strong>${st.year}</strong> · <strong>${esc(eraDef.name.replace(/^Era \d+:\s*/, ''))}</strong></span>
+      <span class="stat-pill">YR <strong>${st.year}</strong> · <strong>${esc(eraShort)}</strong></span>
+      <span id="${showHubButtons ? 'top-santa' : 'climax-top-santa'}" class="stat-pill top-santa-pill"><strong>${esc(activeSantaName)}</strong></span>
       ${st.era < 3 ? `<span class="stat-pill">${esc(diffLabel)}</span>` : ''}
     </div>
     <div class="topbar-group">
@@ -900,7 +1034,7 @@ function walkSantaTo(row, col) {
         playGrumble();
         setBark('Santa: "Caught a cold! Rest in Quarters or feed."');
       } else if (app.state.santaSick) {
-        setBark(`Santa: "Feeling sick (${newFatigue}% fat) — rest in Quarters!"`);
+        setBark(`Santa: "Feeling sick (${newFatigue}% tired) — rest in Quarters!"`);
       } else if (newFatigue >= 65 && newFatigue > prevFatigue) {
         setBark(`Santa: "Steep stairs! ${newFatigue}% fatigue (Elevator Age 3)."`);
       }
@@ -1179,7 +1313,7 @@ function patchSantaCard(st) {
         <button id="btn-feed-santa" type="button" class="snes-btn btn-feed-snack" ${canFeed ? '' : 'disabled'}>FEED 2F</button>
       </div>
       <div class="santa-bar-row">
-        <span class="santa-bar-lbl">FAT</span>
+        <span class="santa-bar-lbl">TIRED</span>
         <div class="fatigue-track santa-bar-track">
           <div class="fatigue-fill ${fatigue >= 70 ? 'is-hot' : ''}" style="width:${fatigue}%;"></div>
         </div>
@@ -1661,7 +1795,7 @@ function patchElvesTab(body, st) {
             </div>
           </div>
           <div class="xcom-elf-fatigue">
-            <span>${exhausted ? '<strong class="exhausted-tag">EXHAUSTED</strong>' : `FAT ${fatigue}%`}</span>
+            <span>${exhausted ? '<strong class="exhausted-tag">EXHAUSTED</strong>' : `TIRED ${fatigue}%`}</span>
             <div class="fatigue-track fatigue-track-inline">
               <div class="fatigue-fill ${exhausted ? 'is-hot' : ''}" style="width:${fatigue}%;"></div>
             </div>
@@ -2707,6 +2841,14 @@ function handleSnesAction(action, meta) {
   }
 
   // 3. Global Cancel / Back closes open modals first (otherwise falls through to stage handlers!)
+  if (app.milestoneOpen) {
+    if (action === 'confirm' || action === 'start' || action === 'cancel') {
+      prevent();
+      closeMilestoneModal();
+    }
+    return;
+  }
+
   if (action === 'cancel') {
     if (toybenchCtrl.isOpen()) {
       prevent();
@@ -3097,6 +3239,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (app.milestoneOpen && (e.code === 'Space' || e.code === 'Enter')) {
+    e.preventDefault();
+    closeMilestoneModal();
+    return;
+  }
+
   if (toybenchCtrl.isOpen() && e.code === 'Space') {
     e.preventDefault();
     toybenchCtrl.stamp();
@@ -3153,6 +3301,20 @@ function drawLiveCanvases(time) {
 
   if (app.screen === 'hub' && app.state) {
     const st = app.state;
+
+    // Animated 96x96 Milestone Story Modal Portraits (Wedding & Generational Handoffs)
+    if (app.milestoneOpen && app.milestoneData) {
+      if (canvasMilestoneLeft) {
+        const lCtx = canvasMilestoneLeft.getContext('2d');
+        const lp = app.milestoneData.leftPortrait;
+        drawCharacterPortrait(lCtx, canvasMilestoneLeft.width, pal, lp.profile, lp.isSanta, time);
+      }
+      if (canvasMilestoneRight) {
+        const rCtx = canvasMilestoneRight.getContext('2d');
+        const rp = app.milestoneData.rightPortrait;
+        drawCharacterPortrait(rCtx, canvasMilestoneRight.width, pal, rp.profile, rp.isSanta, time);
+      }
+    }
 
     // Compact Hearth Arch Strip in top Almanac Bar
     if (liveHearthStripCanvas) {

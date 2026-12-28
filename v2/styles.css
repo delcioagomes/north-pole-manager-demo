@@ -35,11 +35,13 @@
 
 html,
 body {
+  position: fixed;
+  inset: 0;
   margin: 0;
   padding: 0;
   width: 100vw;
   height: 100vh;
-  overflow: hidden;
+  overflow: hidden !important;
   background: var(--npm-bg);
   color: var(--npm-parchment);
   font-family: 'Lucida Console', 'Consolas', 'DejaVu Sans Mono', monospace;
@@ -70,10 +72,7 @@ canvas {
   inset: 0;
   width: 100vw;
   height: 100vh;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  overflow: hidden !important;
   background-color: #140e12;
   background-image:
     repeating-linear-gradient(
@@ -87,13 +86,15 @@ canvas {
 
 .npm-frame,
 .game-frame {
-  position: relative;
+  position: absolute;
+  left: 50%;
+  top: 50%;
   width: 1280px;
   height: 720px;
   min-width: 1280px;
   min-height: 720px;
-  flex: 0 0 auto;
   transform-origin: center center;
+  transform: translate(-50%, -50%);
   background: var(--npm-woodDark);
   border: 4px solid var(--npm-outline);
   box-shadow:
@@ -3055,7 +3056,7 @@ canvas {
 }
 
 .santa-bar-lbl {
-  width: 30px;
+  width: 46px;
   flex-shrink: 0;
   color: var(--npm-parchment);
   font-size: 14px;
@@ -3338,4 +3339,172 @@ canvas {
   font-size: 14px;
   font-weight: 700;
   color: var(--npm-gold);
+}
+
+/* ============================================================================
+ * 16-BIT MILESTONE STORY MODAL, FEATURED LETTER BOX & X-RAY CLARITY
+ * ========================================================================== */
+
+.milestone-modal-box {
+  max-width: 740px;
+  border: 3px solid var(--npm-outline);
+  box-shadow:
+    inset 3px 3px 0 #ffffff,
+    inset -3px -3px 0 var(--npm-parchmentShade),
+    0 0 0 3px var(--npm-gold),
+    6px 6px 0 var(--npm-outline);
+}
+
+.milestone-modal-header {
+  background: var(--npm-crimson);
+  color: var(--npm-gold);
+  padding: 12px 18px;
+}
+
+.milestone-year-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: var(--npm-woodDark);
+  color: var(--npm-gold);
+  border: 2px solid var(--npm-outline);
+  text-shadow: 1px 1px 0 #1b1218;
+}
+
+.milestone-body {
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+  text-align: center;
+}
+
+.milestone-portraits-stage {
+  width: 100%;
+  padding: 14px 20px;
+  background: var(--npm-woodDark);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+}
+
+.milestone-portrait-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.milestone-portrait-card canvas {
+  width: 96px;
+  height: 96px;
+  border: 3px solid var(--npm-gold);
+  box-shadow: 0 0 0 2px var(--npm-outline);
+  background: var(--npm-uiPanel);
+}
+
+.milestone-portrait-name {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--npm-gold);
+  text-shadow: 1px 1px 0 #1b1218;
+  text-transform: uppercase;
+}
+
+.milestone-emblem {
+  font-size: 32px;
+  font-weight: 700;
+  color: var(--npm-gold);
+  text-shadow:
+    2px 2px 0 #1b1218,
+    0 0 0 #1b1218;
+  padding: 6px 12px;
+  background: var(--npm-crimson);
+  border: 2px solid var(--npm-outline);
+  box-shadow: inset 2px 2px 0 var(--npm-crimsonBright);
+}
+
+.milestone-story {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--npm-ink);
+  max-width: 640px;
+}
+
+.milestone-blessing {
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--npm-gold);
+  text-shadow: 1px 1px 0 #1b1218;
+  text-align: center;
+}
+
+.milestone-actions {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  padding-top: 2px;
+}
+
+.top-santa-pill strong {
+  color: var(--npm-gold);
+}
+
+.chronicle-featured-letter {
+  padding: 9px 12px;
+  background: #fff8e7;
+  border: 2px solid var(--npm-crimson);
+  box-shadow:
+    inset 2px 2px 0 #ffffff,
+    2px 2px 0 var(--npm-outline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.chronicle-featured-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--npm-crimson);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.chronicle-featured-stamp {
+  padding: 1px 7px;
+  font-size: 14px;
+  font-weight: 700;
+  background: var(--npm-woodDark);
+  color: var(--npm-gold);
+  border: 1px solid var(--npm-outline);
+}
+
+.chronicle-featured-quote {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--npm-ink);
+  line-height: 1.35;
+}
+
+.xray-complacency-note {
+  margin-top: 4px;
+  padding: 4px 8px;
+  background: var(--npm-woodDark);
+  color: var(--npm-gold);
+  border: 2px solid var(--npm-outline);
+  font-size: 14px;
+  font-weight: 700;
 }

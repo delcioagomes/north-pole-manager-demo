@@ -12,8 +12,10 @@ const ASSET_MANIFEST = {
   diff_nightmare: './assets/diff_nightmare.png',
   hq_cutaway_bg: './assets/hq_cutaway_bg.png',
   rooftop_skyline: './assets/rooftop_skyline.png',
+  world_map: './assets/world_map.png',
   portrait_santa: './assets/portrait_santa.png',
   portrait_elves_sheet: './assets/portrait_elves_sheet.png',
+  portrait_kids_sheet: './assets/portrait_kids_sheet.png',
 };
 
 const cache = new Map();

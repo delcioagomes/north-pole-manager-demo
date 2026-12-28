@@ -2,7 +2,7 @@
 // Extracted from game.js (Sprint 13B).
 
 import { evaluateDynastyLegacy } from '../sim/sim.js';
-import { ERAS } from '../sim/data.js';
+import { ERAS, LETTER_POOL } from '../sim/data.js';
 import {
   drawChronicleVignette,
   drawDynastyPostcard,
@@ -100,22 +100,42 @@ export function createAlmanacController({
     const deltaSign = roundedDelta >= 0 ? '+' : '';
     const eraName = ERAS[r.era]?.name || `Era ${r.era}`;
 
-    // Warm storybook narrative (exact G ratio lives inside [TAB] X-Ray Ledger)
+    // Truthful storybook narrative (exact G ratio lives inside [TAB] X-Ray Ledger)
+    const deliveryRatio = Number(
+      r.deliveryRatio ?? (r.demand > 0 ? r.giftsDelivered / r.demand : 1)
+    );
+    const gRatio = Number(r.G ?? deliveryRatio);
+    const fellShort = deliveryRatio < 0.70 || gRatio < 0.75;
+    const overheated = gRatio > 1.25;
+
     let headline = 'The Hearth Burned Warm Gold Till Dawn';
     let storyBody =
       'Every stocking held just enough wonder to keep eyes bright and fires tended through the long frost.';
-    if (roundedDelta >= 5) {
-      headline = 'A Golden Dawn Across the Valley';
+
+    if (r.fadingHearth || beliefAfterRounded < 30) {
+      headline = 'Fading Hearth in the Deep Frost';
       storyBody =
-        'Lanterns glowed from ridge to ridge as children woke to joyful stockings—wonder surged warmly across every hearth.';
-    } else if (roundedDelta < 0 && r.G < 0.75) {
-      headline = 'A Chilly Dawn Across the Valley';
+        'Embers shrank low across the snowbound valley. Only a few stubborn lanterns kept the winter spark from going dark.';
+    } else if (fellShort) {
+      headline = 'Thin Stockings Across the Valley';
       storyBody =
-        'Too many hearths woke to thin stockings. Villagers murmured in the snow, wondering if the fire had grown faint.';
-    } else if (roundedDelta < 0 && r.G > 1.25) {
+        'Too many hearths woke to empty or half-filled stockings. Villagers murmured in the snow, wondering if the sleigh had fallen short.';
+    } else if (roundedDelta < 0 && overheated) {
       headline = 'Overheated Porches, Careless Wishes';
       storyBody =
         'Presents spilled over every doorstep—so abundant that half the valley took the magic for granted before noon.';
+    } else if (roundedDelta < 0) {
+      headline = 'A Fading Hearth Across the Valley';
+      storyBody =
+        'Winter headwinds cooled the valley’s wonder—Belief slipped despite the sleigh’s run. Tend letters, morale, and balance next winter.';
+    } else if (roundedDelta >= 5 && deliveryRatio >= 0.70 && gRatio >= 0.75 && !overheated) {
+      headline = 'A Golden Dawn Across the Valley';
+      storyBody =
+        'Lanterns glowed from ridge to ridge as children woke to joyful stockings—wonder surged warmly across every hearth.';
+    } else if (overheated) {
+      headline = 'Brimming Porches, Restless Wonder';
+      storyBody =
+        'Stockings overflowed on every stoop—warm for now, though too much excess can dull the magic if left unchecked.';
     }
 
     let runNote = '';
@@ -173,8 +193,55 @@ export function createAlmanacController({
       `);
     }
 
-    const eventsHtml = (r.events || [])
-      .slice(0, 6)
+    const allEvents = Array.isArray(r.events) ? r.events : [];
+
+    // Extract standout stamped letter outcome for the Featured Letter Story Box
+    let featuredLetter = null;
+    for (const ev of allEvents) {
+      const match = LETTER_POOL.find((l) => l.niceNote === ev || l.coalNote === ev);
+      if (match) {
+        const isPriority = match.tag === 'heirloom' || match.tag === 'nuisance';
+        const candidate = {
+          eventText: ev,
+          sender: match.sender,
+          stampLabel: match.niceNote === ev ? 'NICE STAMP' : 'COAL STAMP',
+          isPriority,
+        };
+        if (!featuredLetter || (isPriority && !featuredLetter.isPriority)) {
+          featuredLetter = candidate;
+        }
+      }
+    }
+    if (!featuredLetter) {
+      const unansweredEv = allEvents.find((ev) => ev.startsWith('Unanswered letter from '));
+      if (unansweredEv) {
+        featuredLetter = {
+          eventText: unansweredEv,
+          sender: 'SANTA’S DESK',
+          stampLabel: 'UNANSWERED',
+          isPriority: false,
+        };
+      }
+    }
+
+    const remainingEvents = featuredLetter
+      ? allEvents.filter((ev) => ev !== featuredLetter.eventText)
+      : allEvents;
+
+    const featuredLetterHtml = featuredLetter
+      ? `
+        <div id="chronicle-featured-letter" class="chronicle-featured-letter">
+          <div class="chronicle-featured-head">
+            <span>FEATURED LETTER · ${esc(featuredLetter.sender)}</span>
+            <span class="chronicle-featured-stamp">${esc(featuredLetter.stampLabel)}</span>
+          </div>
+          <div class="chronicle-featured-quote">“${esc(featuredLetter.eventText)}”</div>
+        </div>
+      `
+      : '';
+
+    const eventsHtml = remainingEvents
+      .slice(0, featuredLetter ? 4 : 6)
       .map((ev) => `<div class="debrief-event-item">${esc(ev)}</div>`)
       .join('');
 
@@ -206,6 +273,7 @@ export function createAlmanacController({
 
         <div class="chronicle-page-right">
           <div class="panel-heading">VILLAGE, HEIRLOOM &amp; CREW NOTES</div>
+          ${featuredLetterHtml}
           <div class="chronicle-events-list">
             ${eventsHtml || '<div class="debrief-event-item">Snow settled quietly across the valley.</div>'}
           </div>

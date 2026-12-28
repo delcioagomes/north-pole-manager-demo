@@ -53,6 +53,41 @@ export function createClimaxController({
    * MANUAL CHIMNEY GIFT-DROP MINI-GAME (EXACT AIM-ARC + HIT-STOP)
    * ======================================================================== */
 
+  function computeManualTriggerX(m) {
+    const pushed = m.elapsed < m.pushActiveUntil;
+    const scrollSpeed = m.baseScrollSpeed * (pushed ? 1.38 : 1.0);
+    const dropX0 = m.sleighX - 4;
+    const dropY0 = m.sleighY + 12;
+    const initVy = m.dropInitVy || 95;
+    const gravity = m.gravity || 720;
+    const targetHouse =
+      m.houses.find((h) => !h.hit && h.verdict !== 'unread' && h.chimneyX + h.chimneyW >= m.sleighX - 40) ||
+      m.houses.find((h) => !h.hit && h.verdict !== 'unread') ||
+      m.houses[0];
+    const chimneyY = targetHouse
+      ? m.groundY - targetHouse.h - 22 - targetHouse.chimneyH + 10
+      : m.groundY - 122;
+    const dy = Math.max(8, chimneyY - dropY0);
+    const tHit = (-initVy + Math.sqrt(Math.max(0, initVy * initVy + 2 * gravity * dy))) / Math.max(1, gravity);
+    return dropX0 + m.wind * tHit + scrollSpeed * tHit;
+  }
+
+  function isNextDropCoal(m) {
+    if (!m) return false;
+    const triggerX = computeManualTriggerX(m);
+    const nearCoal = m.houses.find(
+      (h) =>
+        !h.hit &&
+        h.verdict === 'coal' &&
+        Math.abs(h.chimneyX + h.chimneyW * 0.5 - triggerX) <= 105
+    );
+    if (nearCoal) return true;
+    const nextDeliverable = m.houses.find(
+      (h) => !h.hit && h.verdict !== 'unread' && h.chimneyX + h.chimneyW >= triggerX - 60
+    );
+    return Boolean(nextDeliverable && nextDeliverable.verdict === 'coal');
+  }
+
   function updateManualHudUI() {
     if (!manual) return;
 
@@ -60,7 +95,8 @@ export function createClimaxController({
     if (manualHitsLabelEl) manualHitsLabelEl.textContent = `${manual.hits} / ${manual.houses.length}`;
     if (manualStreakLabelEl) manualStreakLabelEl.textContent = String(manual.streak);
 
-    if (btnManualDropEl) btnManualDropEl.disabled = manual.finished || manual.giftsLeft <= 0;
+    const coalReady = isNextDropCoal(manual);
+    if (btnManualDropEl) btnManualDropEl.disabled = manual.finished || (!coalReady && manual.giftsLeft <= 0);
 
     const pushCd = Math.max(0, manual.pushCooldownUntil - manual.elapsed);
     if (btnManualPushEl) {
@@ -101,6 +137,10 @@ export function createClimaxController({
         id: stop.id,
         name: stop.name,
         family: stop.family,
+        sender: stop.sender || stop.name,
+        verdict: stop.verdict || 'nice',
+        payloadType: stop.payloadType || 'gift',
+        consequenceLine: stop.consequenceLine || null,
         x: hx,
         w: hw,
         h: hh,
@@ -110,6 +150,7 @@ export function createClimaxController({
         chimneyH: chimH,
         weatherGust: stop.weatherGust,
         hit: false,
+        coalHit: false,
       };
     });
 
@@ -128,7 +169,8 @@ export function createClimaxController({
       sleighY: Math.round(ch * 0.21),
       scrollX: 0,
       baseScrollSpeed: 165 * (run.sleighSpeedMult || 1.0) * (tune.speedMod || 1.0),
-      gravity: 540,
+      gravity: 720,
+      dropInitVy: 95,
       wind: initialWind,
       targetWind: initialWind,
       groundY,
@@ -164,11 +206,14 @@ export function createClimaxController({
 
   function dropGift() {
     if (!manual || manual.finished || !isClimaxScreen() || mode !== 'manual') return;
-    if (manual.giftsLeft <= 0) return;
-    if (manual.elapsed - manual.lastDropAt < 0.2) return;
+    const coalDrop = isNextDropCoal(manual);
+    if (!coalDrop && manual.giftsLeft <= 0) return;
+    if (manual.elapsed - manual.lastDropAt < 0.18) return;
 
     manual.lastDropAt = manual.elapsed;
-    manual.giftsLeft -= 1;
+    if (!coalDrop) {
+      manual.giftsLeft -= 1;
+    }
     manual.dropsMade += 1;
     playClick();
 
@@ -176,8 +221,9 @@ export function createClimaxController({
       x: manual.sleighX - 4,
       y: manual.sleighY + 12,
       vx: manual.wind,
-      vy: 24,
+      vy: manual.dropInitVy || 95,
       colorIdx: manual.dropsMade,
+      payloadType: coalDrop ? 'coal' : 'gift',
     });
 
     updateManualHudUI();
@@ -200,19 +246,21 @@ export function createClimaxController({
       const isBurst = kind === 'christmas' || kind === 'gold';
       const speed = kind === 'christmas'
         ? 85 + (k % 5) * 42
-        : kind === 'gold'
-          ? 70 + (k % 4) * 38
-          : 45 + (k % 3) * 28;
+        : kind === 'soot'
+          ? 52 + (k % 4) * 32
+          : kind === 'gold'
+            ? 70 + (k % 4) * 38
+            : 45 + (k % 3) * 28;
       m.particles.push({
         x,
         y,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - (isBurst ? 68 : 30),
-        size: kind === 'christmas' ? (k % 3 === 0 ? 6 : 4) : kind === 'gold' ? 5 : 4,
+        vy: Math.sin(angle) * speed - (isBurst ? 68 : kind === 'soot' ? 74 : 30),
+        size: kind === 'christmas' ? (k % 3 === 0 ? 6 : 4) : kind === 'soot' ? (5 + (k % 3) * 2) : kind === 'gold' ? 5 : 4,
         kind,
         colorKey: kind === 'christmas' ? christmasPalette[k % christmasPalette.length] : null,
         star: kind === 'christmas' && k % 3 === 0,
-        life: (kind === 'christmas' ? 0.62 : 0.55) + (k % 3) * 0.12,
+        life: (kind === 'christmas' ? 0.62 : kind === 'soot' ? 0.72 : 0.55) + (k % 3) * 0.12,
       });
     }
   }
@@ -276,50 +324,84 @@ export function createClimaxController({
         const hy = m.groundY - h.h;
         const roofTopY = hy - 22;
         const chimTopY = roofTopY - h.chimneyH + 10;
+        const chimCx = h.chimneyX + h.chimneyW * 0.5;
+        const hitHalfW = Math.max(28, h.chimneyW * 0.5 + 10);
 
         if (
-          g.x >= h.chimneyX - 12 &&
-          g.x <= h.chimneyX + h.chimneyW + 12 &&
-          g.y >= chimTopY - 8 &&
-          g.y <= chimTopY + 26
+          Math.abs(g.x - chimCx) <= hitHalfW &&
+          g.y >= chimTopY - 12 &&
+          g.y <= chimTopY + 30
         ) {
           resolved = true;
-          if (!h.hit) {
+          if (h.verdict === 'unread') {
+            m.banners.push({
+              x: chimCx,
+              y: chimTopY - 26,
+              text: `UNANSWERED — RODE PAST ${String(h.sender || h.name).toUpperCase()}`,
+              kind: 'miss',
+              life: 1.0,
+            });
+            spawnParticles(m, chimCx, chimTopY, 'snow', 8);
+            playClick();
+          } else if (!h.hit) {
+            const isCoalStop = h.verdict === 'coal' || g.payloadType === 'coal';
             h.hit = true;
+            h.coalHit = isCoalStop;
             m.hits += 1;
             m.streak += 1;
             m.maxStreak = Math.max(m.maxStreak, m.streak);
             m.hitStopUntil = m.elapsed + 0.04;
             m.shakeTimer = 0.18;
             m.shakeDuration = 0.18;
-            m.shakeAmp = 6;
-            const chimCx = h.chimneyX + h.chimneyW / 2;
-            m.banners.push({
-              x: chimCx,
-              y: chimTopY - 26,
-              text: `${(h.family || 'CHIMNEY').toUpperCase()} HIT!`,
-              kind: 'hit',
-              life: 1.1,
-            });
-            m.banners.push({
-              x: chimCx,
-              y: chimTopY - 54,
-              text: m.streak >= 2 ? `+STREAK x${m.streak}!` : '+STREAK!',
-              kind: 'streak',
-              life: 1.05,
-            });
-            spawnParticles(m, chimCx, chimTopY, 'christmas', 18);
-            playDeliveryChime(true);
+            m.shakeAmp = isCoalStop ? 5 : 6;
+
+            if (isCoalStop) {
+              const coalText = h.consequenceLine || `Dropped coal at ${h.name}!`;
+              m.banners.push({
+                x: chimCx,
+                y: chimTopY - 26,
+                text: String(coalText).slice(0, 56),
+                kind: 'coal',
+                life: 1.35,
+              });
+              m.banners.push({
+                x: chimCx,
+                y: chimTopY - 54,
+                text: 'POOF! LUMP OF COAL!',
+                kind: 'coal',
+                life: 1.05,
+              });
+              spawnParticles(m, chimCx, chimTopY, 'soot', 18);
+              playDeliveryChime(true);
+            } else {
+              const niceText = h.consequenceLine || `Delivered to ${h.name}!`;
+              m.banners.push({
+                x: chimCx,
+                y: chimTopY - 26,
+                text: String(niceText).slice(0, 56),
+                kind: 'hit',
+                life: 1.25,
+              });
+              m.banners.push({
+                x: chimCx,
+                y: chimTopY - 54,
+                text: m.streak >= 2 ? `+STREAK x${m.streak}!` : '+STREAK!',
+                kind: 'streak',
+                life: 1.05,
+              });
+              spawnParticles(m, chimCx, chimTopY, 'christmas', 18);
+              playDeliveryChime(true);
+            }
           } else {
             // Prevent double-dipping already-lit chimneys from inflating m.hits
             m.banners.push({
-              x: h.chimneyX + h.chimneyW / 2,
+              x: chimCx,
               y: chimTopY - 26,
-              text: 'ALREADY LIT!',
-              kind: 'hit',
+              text: h.coalHit ? 'ALREADY SOOTED!' : 'ALREADY LIT!',
+              kind: h.coalHit ? 'coal' : 'hit',
               life: 0.85,
             });
-            spawnParticles(m, h.chimneyX + h.chimneyW / 2, chimTopY, 'gold', 6);
+            spawnParticles(m, chimCx, chimTopY, h.coalHit ? 'soot' : 'gold', 6);
             playClick();
           }
           break;
@@ -386,7 +468,8 @@ export function createClimaxController({
 
     const lastHouse = m.houses[m.houses.length - 1];
     const allHousesPassed = lastHouse && lastHouse.x + lastHouse.w < 40;
-    const allOut = m.giftsLeft <= 0 && m.gifts.length === 0;
+    const hasCoalRemaining = m.houses.some((h) => !h.hit && h.verdict === 'coal' && h.x + h.w > m.sleighX - 40);
+    const allOut = m.giftsLeft <= 0 && m.gifts.length === 0 && !hasCoalRemaining;
     if (allOut && m.emptySince === null) {
       m.emptySince = m.elapsed;
       m.banners.push({
@@ -444,7 +527,17 @@ export function createClimaxController({
       nextStopIdx: 0,
       stopsHit: 0,
       simGiftsLeft,
-      houses: run.stops.map((s) => ({ id: s.id, name: s.name, lit: false, delivered: false, coal: false })),
+      houses: run.stops.map((s) => ({
+        id: s.id,
+        name: s.name,
+        sender: s.sender || s.name,
+        verdict: s.verdict || null,
+        payloadType: s.payloadType || 'gift',
+        lit: false,
+        delivered: false,
+        coal: false,
+        unread: s.verdict === 'unread',
+      })),
       currentRegion: run.stops[0]?.name || 'North Pole Takeoff',
       finished: false,
     };
@@ -480,7 +573,27 @@ export function createClimaxController({
       const dispT = ((sim.elapsed / sim.run.durationSec) * sim.displayDurationSec).toFixed(1);
 
       const toughGust = stop.weatherGust < -0.09;
-      if (sim.simGiftsLeft <= 0) {
+      if (stop.verdict === 'unread' || stop.payloadType === 'skip') {
+        house.lit = false;
+        house.delivered = false;
+        house.coal = false;
+        house.unread = true;
+        playClick();
+        appendTicker(
+          `${dispT}s — Unanswered letter from ${stop.sender || stop.name} — rode past in silence.`,
+          'warn'
+        );
+      } else if (stop.verdict === 'coal' || stop.payloadType === 'coal') {
+        house.lit = false;
+        house.delivered = false;
+        house.coal = true;
+        sim.stopsHit += 1;
+        playDeliveryChime(false);
+        appendTicker(
+          `${dispT}s — ${stop.consequenceLine || `Dropped coal at ${stop.name}!`}`,
+          'warn'
+        );
+      } else if (sim.simGiftsLeft <= 0) {
         house.lit = false;
         house.delivered = false;
         house.coal = false;
@@ -497,7 +610,10 @@ export function createClimaxController({
         house.delivered = true;
         sim.stopsHit += 1;
         playDeliveryChime(true);
-        appendTicker(`${dispT}s — ${stop.name}: Clean chimney drop!`, 'good');
+        appendTicker(
+          `${dispT}s — ${stop.consequenceLine || `Delivered to ${stop.name}!`}`,
+          'good'
+        );
       }
       sim.nextStopIdx += 1;
     }
@@ -554,7 +670,8 @@ export function createClimaxController({
           wind: m.wind,
           gravity: m.gravity,
           dropInitVx: 0,
-          dropInitVy: 24,
+          dropInitVy: m.dropInitVy || 95,
+          nextDropCoal: isNextDropCoal(m),
           reindeer: st?.upgrades.includes('twin_runner_sleigh') ? 4 : 3,
           pushed,
           houses: m.houses,

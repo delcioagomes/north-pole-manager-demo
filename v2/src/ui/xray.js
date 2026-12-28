@@ -48,12 +48,12 @@ export function drawXrayBeliefChart(canvas, history, palKey) {
 
   const yFor = (pct) => Math.round(padT + plotH * (1 - Math.max(0, Math.min(100, pct)) / 100));
 
-  // Sweet-spot band (35% - 75%)
-  const y75 = yFor(75);
-  const y35 = yFor(35);
+  // Thriving Zone band (50% - 85%)
+  const y85 = yFor(85);
+  const y50 = yFor(50);
   ctx.fillStyle = pal.pine;
   ctx.globalAlpha = 0.24;
-  ctx.fillRect(padL, y75, plotW, y35 - y75);
+  ctx.fillRect(padL, y85, plotW, y50 - y85);
   ctx.globalAlpha = 1;
 
   // Horizontal guide lines (25, 50, 75)
@@ -145,7 +145,7 @@ export function drawXrayBeliefChart(canvas, history, palKey) {
   ctx.textBaseline = 'top';
   ctx.fillStyle = pal.gold;
   ctx.fillText(
-    hasMalls ? 'GOLD: BELIEF · RED: MALLS' : 'GOLD: BELIEF · BAND: SWEET SPOT',
+    hasMalls ? 'GOLD: BELIEF · RED: MALLS · THRIVING (50–85%)' : 'GOLD: BELIEF · THRIVING ZONE (50–85%)',
     w - 10,
     2
   );
@@ -235,7 +235,8 @@ export function renderXrayLedger(container, st, paletteKey) {
     <div class="xray-grid">
       <div class="xray-card">
         <h3>BELIEF DRIVERS (INVERTED-U)</h3>
-        <div>Current Belief: <strong>${Math.round(st.belief)}%</strong> (Sweet Spot: 35–75%)</div>
+        <div>Current Belief: <strong>${Math.round(st.belief)}%</strong> · <strong>THRIVING ZONE (50–85%)</strong></div>
+        <div class="xray-complacency-note">Above 80% Belief: natural complacency pulls harder — stay active!</div>
         <div>Forecast Generosity Ratio (G): <strong>${forecast.minRatio.toFixed(2)} – ${forecast.maxRatio.toFixed(2)}</strong> (Target ~1.00)</div>
         <div>Last Winter Exact Ratio (G): <strong>${lastG}</strong></div>
         <div>Delivery Mode: <strong>${esc(mode.label)}</strong> (${Math.round(mode.beliefMult * 100)}% magic)</div>

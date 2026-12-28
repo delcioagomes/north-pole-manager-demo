@@ -59,7 +59,14 @@ export function createAlmanacController({
 
   function draw(time) {
     const st = getState();
+    if (!liveChronicleCanvas || !liveChronicleCanvas.isConnected) {
+      liveChronicleCanvas = containerEl?.querySelector('#canvas-chronicle-vignette') || null;
+    }
     if (!liveChronicleCanvas || !st?.lastReport) return;
+    if (liveChronicleCanvas.width !== 520 || liveChronicleCanvas.height !== 160) {
+      liveChronicleCanvas.width = 520;
+      liveChronicleCanvas.height = 160;
+    }
     const ctx = liveChronicleCanvas.getContext('2d');
     if (!ctx) return;
     drawChronicleVignette(
@@ -87,7 +94,9 @@ export function createAlmanacController({
     const r = st?.lastReport;
     if (!containerEl || !st || !r) return;
 
-    const roundedDelta = Math.round(Number(r.joyDelta) || 0);
+    const beliefBeforeRounded = Math.round(Number(r.beliefBefore) || 0);
+    const beliefAfterRounded = Math.round(Number(r.beliefAfter) || 0);
+    const roundedDelta = beliefAfterRounded - beliefBeforeRounded;
     const deltaSign = roundedDelta >= 0 ? '+' : '';
     const eraName = ERAS[r.era]?.name || `Era ${r.era}`;
 
@@ -95,12 +104,16 @@ export function createAlmanacController({
     let headline = 'The Hearth Burned Warm Gold Till Dawn';
     let storyBody =
       'Every stocking held just enough wonder to keep eyes bright and fires tended through the long frost.';
-    if (r.G < 0.75) {
+    if (roundedDelta >= 5) {
+      headline = 'A Golden Dawn Across the Valley';
+      storyBody =
+        'Lanterns glowed from ridge to ridge as children woke to joyful stockings—wonder surged warmly across every hearth.';
+    } else if (roundedDelta < 0 && r.G < 0.75) {
       headline = 'A Chilly Dawn Across the Valley';
       storyBody =
         'Too many hearths woke to thin stockings. Villagers murmured in the snow, wondering if the fire had grown faint.';
-    } else if (r.G > 1.25) {
-      headline = 'Brimming Porches, Careless Wishes';
+    } else if (roundedDelta < 0 && r.G > 1.25) {
+      headline = 'Overheated Porches, Careless Wishes';
       storyBody =
         'Presents spilled over every doorstep—so abundant that half the valley took the magic for granted before noon.';
     }
@@ -185,7 +198,7 @@ export function createAlmanacController({
           <p class="chronicle-story-text">${esc(storyBody)}</p>
           <p class="chronicle-story-text">${esc(runNote)}</p>
           <div class="chronicle-ledger-lines">
-            <div><strong>Belief:</strong> ${Math.round(r.beliefBefore)}% → ${Math.round(r.beliefAfter)}% (${deltaSign}${roundedDelta}%)</div>
+            <div><strong>Belief:</strong> ${beliefBeforeRounded}% → ${beliefAfterRounded}% (${deltaSign}${roundedDelta}%)</div>
             <div><strong>Presents Delivered:</strong> ${r.giftsDelivered} of ~${r.demand} wished${r.wastedGifts > 0 ? ` (${r.wastedGifts} lost in snowdrifts)` : ''}</div>
             <div><strong>Larder &amp; Reindeer:</strong> ${r.foodShortfall > 0 ? `Short ${r.foodShortfall} rations` : 'Crew well fed'} · Stamina ${r.reindeerStamina ?? 100}%</div>
           </div>
@@ -215,9 +228,6 @@ export function createAlmanacController({
       </div>
     `;
 
-    liveChronicleCanvas = containerEl.querySelector('#canvas-chronicle-vignette');
-    draw(typeof getElapsedSec === 'function' ? getElapsedSec() : 0);
-
     const xrayBtn = containerEl.querySelector('#btn-debrief-xray');
     if (xrayBtn) {
       xrayBtn.addEventListener('click', () => {
@@ -244,6 +254,13 @@ export function createAlmanacController({
     if (nextBtn) {
       nextBtn.addEventListener('click', advanceToNextChristmas);
     }
+
+    liveChronicleCanvas = containerEl.querySelector('#canvas-chronicle-vignette');
+    if (liveChronicleCanvas) {
+      liveChronicleCanvas.width = 520;
+      liveChronicleCanvas.height = 160;
+    }
+    draw(typeof getElapsedSec === 'function' ? getElapsedSec() : 0);
   }
 
   return {

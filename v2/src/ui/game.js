@@ -101,11 +101,15 @@ const gameFrameEl = document.getElementById('game-frame');
 
 function resizeStage() {
   if (!gameFrameEl) return;
-  const scale = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+  const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+  const scale = Math.max(0.1, Math.min(vw / 1280, vh / 720));
   gameFrameEl.style.transform = `scale(${scale})`;
 }
 
 window.addEventListener('resize', resizeStage);
+window.addEventListener('orientationchange', resizeStage);
+window.addEventListener('DOMContentLoaded', resizeStage);
 resizeStage();
 
 /* ============================================================================
@@ -148,6 +152,7 @@ const app = {
   santaActor: { row: 1, col: 1, targetRow: 1, targetCol: 1, walking: false },
   lastFrameMs: performance.now(),
   elapsedSec: 0,
+  titleTime: 0,
 };
 
 function syncPaletteForScreen() {
@@ -210,7 +215,6 @@ const climaxManualControls = document.getElementById('climax-manual-controls');
 const manualGiftsLeftEl = document.getElementById('manual-gifts-left');
 const manualHitsLabelEl = document.getElementById('manual-hits-label');
 const manualStreakLabelEl = document.getElementById('manual-streak-label');
-const manualWindLabelEl = document.getElementById('manual-wind-label');
 const btnManualDrop = document.getElementById('btn-manual-drop');
 const btnManualPush = document.getElementById('btn-manual-push');
 const btnManualSkip = document.getElementById('btn-manual-skip');
@@ -306,7 +310,6 @@ const climaxCtrl = createClimaxController({
   manualGiftsLeftEl,
   manualHitsLabelEl,
   manualStreakLabelEl,
-  manualWindLabelEl,
   btnManualDropEl: btnManualDrop,
   btnManualPushEl: btnManualPush,
   btnManualSkipEl: btnManualSkip,
@@ -504,6 +507,10 @@ function anyModalOpen() {
 
 function showScreen(name) {
   app.screen = name;
+  if (name === 'title') {
+    app.titleTime = 0;
+    screens.title?.classList.remove('title-revealed');
+  }
   for (const [key, el] of Object.entries(screens)) {
     el.classList.toggle('hidden', key !== name);
   }
@@ -519,6 +526,13 @@ function showScreen(name) {
 
 function handlePressStart() {
   if (app.screen !== 'title') return;
+  if (app.titleTime < 1.95) {
+    app.titleTime = 1.96;
+    screens.title?.classList.add('title-revealed');
+    unlockAudio();
+    playClick();
+    return;
+  }
   unlockAudio();
   playSleighBell();
   if (isMusicEnabled()) {
@@ -529,6 +543,13 @@ function handlePressStart() {
 }
 
 btnPressStart.addEventListener('click', handlePressStart);
+if (canvasTitle) {
+  canvasTitle.addEventListener('click', () => {
+    if (app.screen === 'title' && app.titleTime < 1.95) {
+      handlePressStart();
+    }
+  });
+}
 
 /* ============================================================================
  * 2. GAMEPLAY HUB — ADVENT ALMANAC STEPPER & ZERO-THRASH CANVAS HOSTING
@@ -589,7 +610,7 @@ function renderTopBar(container, st, showHubButtons) {
       ${metalPill}
       ${plasticPill}
       <span class="stat-pill">GIFTS <strong>${st.resources.gifts}</strong></span>
-      <span class="stat-pill ${beliefCls}">BELIEF <strong>${Math.round(st.belief)}%</strong></span>
+      <span id="stat-belief" class="stat-pill ${beliefCls}">BELIEF <strong>${Math.round(st.belief)}%</strong></span>
       ${mallPill}
     </div>
     ${
@@ -1118,7 +1139,11 @@ function patchSantaCard(st) {
   const statPts = Math.max(0, Math.floor(Number(st.santaStatPoints) || 0));
   const stats = st.santaStats || { smarts: 6, athletics: 6, charm: 6, endurance: 6 };
   const canFeed = (st.resources?.food || 0) >= 2 && (fed < 100 || fatigue > 0);
-  const santaName = st.santaName || st.santa?.name || 'Original Santa';
+  const santaName =
+    (st.santa?.generation > 1 ? st.santa.name : null) ||
+    st.santaName ||
+    st.santa?.name ||
+    'Original Santa';
 
   const statsHtml = SANTA_STAT_KEYS.map((key) => {
     const val = Math.max(1, Math.min(10, Math.round(Number(stats[key] ?? 6))));
@@ -1625,7 +1650,7 @@ function patchElvesTab(body, st) {
       return `
         <div class="parchment-panel xcom-elf-card">
           <div class="elf-card-row">
-            <canvas class="elf-portrait-canvas" width="52" height="52" data-elf-portrait="${esc(h.id)}"></canvas>
+            <canvas class="elf-portrait-canvas" width="46" height="46" data-elf-portrait="${esc(h.id)}"></canvas>
             <div class="elf-card-details">
               ${nameRowHtml}
               <div class="xcom-elf-meta">${esc(h.country || 'North')} · ${esc(h.trait || 'Steady')}</div>
@@ -1656,7 +1681,7 @@ function patchElvesTab(body, st) {
             const cs = cand.stats || { craft: 5, speed: 5, cheer: 5, stamina: 5 };
             return `
               <div class="parchment-panel hire-cand-row">
-                <canvas class="hire-portrait-canvas" width="44" height="44" data-cand-portrait="${esc(cand.id)}"></canvas>
+                <canvas class="hire-portrait-canvas" width="36" height="36" data-cand-portrait="${esc(cand.id)}"></canvas>
                 <div class="hire-cand-info">
                   <div class="hire-cand-name">${esc(cand.name)} · ${esc(cand.country || 'Guild')}</div>
                   <div class="hire-cand-stats">C:${cs.craft} S:${cs.speed} Ch:${cs.cheer} St:${cs.stamina}</div>
@@ -1899,14 +1924,26 @@ function patchToysTab(body, st) {
   }
 }
 
+const DELIVERY_MODE_SUBLABELS = {
+  solo: 'Max Magic · Slower',
+  split: 'Faster · -Belief',
+};
+
+const SLEIGH_TUNE_SUBLABELS = {
+  balanced: 'Steady Flight',
+  swift: '+Speed · Tighter Drop',
+  heavy: '+2 Gifts · Slower',
+};
+
 function patchSleighRoutePanel(rightSlot, st) {
   const modeBtns = Object.values(DELIVERY_MODES)
     .map(
       (m) => `
       <button type="button"
-        class="snes-btn ${st.preFlight.deliveryMode === m.id ? 'is-active' : ''}"
+        class="snes-btn strategy-btn ${st.preFlight.deliveryMode === m.id ? 'is-active' : ''}"
         data-delivery-mode="${esc(m.id)}">
-        ${esc(m.id === 'solo' ? 'SOLO SANTA' : 'SPLIT ELVES')}
+        <span class="strategy-btn-title">${esc(m.id === 'solo' ? 'SOLO' : 'SPLIT')}</span>
+        <span class="strategy-btn-sub">${esc(DELIVERY_MODE_SUBLABELS[m.id] || '')}</span>
       </button>`
     )
     .join('');
@@ -1915,9 +1952,10 @@ function patchSleighRoutePanel(rightSlot, st) {
     .map(
       (t) => `
       <button type="button"
-        class="snes-btn ${st.preFlight.sleighTune === t.id ? 'is-active' : ''}"
+        class="snes-btn strategy-btn ${st.preFlight.sleighTune === t.id ? 'is-active' : ''}"
         data-sleigh-tune="${esc(t.id)}">
-        ${esc(t.id.toUpperCase())}
+        <span class="strategy-btn-title">${esc(t.id.toUpperCase())}</span>
+        <span class="strategy-btn-sub">${esc(SLEIGH_TUNE_SUBLABELS[t.id] || '')}</span>
       </button>`
     )
     .join('');
@@ -1935,12 +1973,12 @@ function patchSleighRoutePanel(rightSlot, st) {
       }
       <div class="preflight-row">
         <span class="preflight-label">DELIVERY ROUTE:</span>
-        <div class="preflight-btn-group">${modeBtns}</div>
+        <div class="preflight-btn-stack">${modeBtns}</div>
         <div>${esc(activeMode.desc)}</div>
       </div>
       <div class="preflight-row">
         <span class="preflight-label">SLEIGH RUNNERS:</span>
-        <div class="preflight-btn-group">${tuneBtns}</div>
+        <div class="preflight-btn-stack">${tuneBtns}</div>
         <div>${esc(activeTune.desc)}</div>
       </div>
       <div style="padding-top:8px; border-top:2px solid var(--npm-outline);">
@@ -1976,9 +2014,23 @@ function patchSleighRoutePanel(rightSlot, st) {
   applySleighFocus({ scroll: false });
 }
 
+const DELIVER_MODE_SUBS = {
+  solo: 'Max Magic',
+  split: 'Fast · -Bel',
+};
+
+const DELIVER_TUNE_SUBS = {
+  balanced: 'Steady',
+  swift: '+Speed',
+  heavy: '+2 Gifts',
+};
+
 function patchDeliverPanel(rightSlot, st, forecast) {
   const preflightUnlocked = Boolean(st.unlocks?.preflight);
   const unread = getUnreadLetterCount(st);
+  const total = Math.max(0, Math.round(Number(forecast.projectedGifts) || 0));
+  const stored = Math.max(0, Math.min(total, Math.round(Number(st.resources?.gifts) || 0)));
+  const crafted = Math.max(0, total - stored);
 
   let inlineSleighHtml = '';
   if (preflightUnlocked) {
@@ -1986,9 +2038,10 @@ function patchDeliverPanel(rightSlot, st, forecast) {
       .map(
         (m) => `
         <button type="button"
-          class="snes-btn snes-btn-sm ${st.preFlight.deliveryMode === m.id ? 'is-active' : ''}"
+          class="snes-btn snes-btn-sm deliver-compact-btn ${st.preFlight.deliveryMode === m.id ? 'is-active' : ''}"
           data-delivery-mode="${esc(m.id)}">
-          ${esc(m.id === 'solo' ? 'SOLO' : 'SPLIT')}
+          <span class="strategy-btn-title">${esc(m.id === 'solo' ? 'SOLO' : 'SPLIT')}</span>
+          <span class="strategy-btn-sub">${esc(DELIVER_MODE_SUBS[m.id] || '')}</span>
         </button>`
       )
       .join('');
@@ -1996,16 +2049,17 @@ function patchDeliverPanel(rightSlot, st, forecast) {
       .map(
         (t) => `
         <button type="button"
-          class="snes-btn snes-btn-sm ${st.preFlight.sleighTune === t.id ? 'is-active' : ''}"
+          class="snes-btn snes-btn-sm deliver-compact-btn ${st.preFlight.sleighTune === t.id ? 'is-active' : ''}"
           data-sleigh-tune="${esc(t.id)}">
-          ${esc(t.id.toUpperCase())}
+          <span class="strategy-btn-title">${esc(t.id.toUpperCase())}</span>
+          <span class="strategy-btn-sub">${esc(DELIVER_TUNE_SUBS[t.id] || '')}</span>
         </button>`
       )
       .join('');
     inlineSleighHtml = `
-      <div class="parchment-panel preflight-panel" style="padding:8px 10px; gap:6px;">
-        <div class="preflight-btn-group">${modeBtns}</div>
-        <div class="preflight-btn-group">${tuneBtns}</div>
+      <div class="parchment-panel preflight-panel deliver-preflight-compact">
+        <div class="deliver-mode-grid">${modeBtns}</div>
+        <div class="deliver-tune-grid">${tuneBtns}</div>
       </div>
     `;
   }
@@ -2018,9 +2072,9 @@ function patchDeliverPanel(rightSlot, st, forecast) {
   rightSlot.innerHTML = `
     <div class="wood-panel deliver-stage-panel">
       <div>
-        <div class="panel-heading" style="margin-bottom:8px;">CHRISTMAS EVE DEPARTURE</div>
+        <div class="panel-heading deliver-panel-heading">CHRISTMAS EVE DEPARTURE</div>
         <div class="launch-summary">
-          <span>SACK: <strong>${forecast.projectedGifts} GIFTS</strong></span>
+          <span>SACK: <strong>${total} GIFTS</strong> (${stored}S + ${crafted}C)</span>
           ${warnText}
         </div>
       </div>
@@ -2031,8 +2085,8 @@ function patchDeliverPanel(rightSlot, st, forecast) {
           <span class="btn-sub">CHIMNEY SKILL · UP TO +20% BELIEF</span>
         </button>
         <button id="btn-launch-sim" class="wax-btn wax-btn-pine" type="button">
-          SIMULATE RUN (3s)
-          <span class="btn-sub">AUTO-DELIVER (3s BALLPARK)</span>
+          AUTO-DELIVER (3s BALLPARK)
+          <span class="btn-sub">CREW SIMULATES ROOFTOP ROUTE</span>
         </button>
       </div>
     </div>
@@ -2707,6 +2761,9 @@ function handleSnesAction(action, meta) {
     if (action === 'confirm') {
       prevent();
       climaxCtrl.dropGift();
+    } else if (action === 'r') {
+      prevent();
+      climaxCtrl.pushReindeer();
     }
     return;
   }
@@ -3046,10 +3103,19 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (app.screen === 'climax' && climaxCtrl.getMode() === 'manual' && !anyModalOpen() && e.code === 'Space') {
-    e.preventDefault();
-    climaxCtrl.dropGift();
-    return;
+  if (app.screen === 'climax' && climaxCtrl.getMode() === 'manual' && !anyModalOpen()) {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      climaxCtrl.dropGift();
+      return;
+    }
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyR') {
+      if (!e.repeat) {
+        e.preventDefault();
+        climaxCtrl.pushReindeer();
+      }
+      return;
+    }
   }
 
   if (anyModalOpen()) return;
@@ -3076,7 +3142,7 @@ function drawLiveCanvases(time) {
 
   if (app.screen === 'title' && canvasTitle) {
     const ctx = canvasTitle.getContext('2d');
-    drawTitleScene(ctx, canvasTitle.width, canvasTitle.height, pal, time);
+    drawTitleScene(ctx, canvasTitle.width, canvasTitle.height, pal, app.titleTime);
     return;
   }
 
@@ -3202,6 +3268,9 @@ function tick(nowMs) {
   const dt = Math.min(0.1, Math.max(0, (nowMs - app.lastFrameMs) / 1000));
   app.lastFrameMs = nowMs;
   app.elapsedSec += dt;
+  if (app.screen === 'title') {
+    app.titleTime += dt;
+  }
 
   if (app.screen === 'hub' && app.mountedHubLayout === 'workshop_stage') {
     stepSantaActor(dt);

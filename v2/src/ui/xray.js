@@ -185,6 +185,16 @@ export function renderXrayLedger(container, st, paletteKey) {
   const lastG = st.lastReport ? st.lastReport.G.toFixed(2) : 'N/A';
   const legacy = evaluateDynastyLegacy(st);
   const toyTierDef = TOY_TIERS[st.toyTier || 1] || TOY_TIERS[1];
+  const woodStock = st.economy?.wood ?? st.resources.materials;
+  const metalStock = st.economy?.metal ?? 0;
+  const plasticStock = st.economy?.plastics ?? 0;
+  const stockLineHtml = [
+    `Wood: <strong>${woodStock}</strong>`,
+    st.era >= 3 ? `Metal: <strong>${metalStock}</strong>` : '',
+    st.era >= 4 ? `Plastic: <strong>${plasticStock}</strong>` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   const helperRows = st.helpers
     .map(
@@ -218,7 +228,7 @@ export function renderXrayLedger(container, st, paletteKey) {
 
   container.innerHTML = `
     <div class="xray-seed-bar">
-      <span>RUN SEED: <strong style="color:var(--npm-gold);">Seed: #${esc(st.seed)}</strong> · SHARE FOR IDENTICAL DETERMINISTIC WINTERS</span>
+      <span>RUN SEED: <strong style="color:var(--npm-gold);">#${esc(st.seed)}</strong> · SHARE FOR IDENTICAL DETERMINISTIC WINTERS</span>
       <button id="btn-xray-copy-seed" type="button" class="snes-btn snes-btn-pine snes-btn-sm">COPY SEED</button>
     </div>
 
@@ -235,7 +245,7 @@ export function renderXrayLedger(container, st, paletteKey) {
       <div class="xray-card">
         <h3>FOOD, GIFTS, REGIONS &amp; MALLS</h3>
         <div>Food Stock: <strong>${st.resources.food}</strong> vs Base Crew Upkeep: <strong>${totalUpkeep}</strong></div>
-        <div>Materials Stock: <strong>${st.resources.materials}</strong> · Stored Gifts: <strong>${st.resources.gifts}</strong></div>
+        <div>${stockLineHtml} · Stored Gifts: <strong>${st.resources.gifts}</strong></div>
         <div>Projected Sleigh Load: <strong>${forecast.projectedGifts} / ${forecast.sleighCapacity}</strong> (Est. Demand: ${forecast.estimatedDemand})</div>
         <div>Toy Line: <strong>Tier ${toyTierDef.tier} — ${esc(toyTierDef.name)}</strong></div>
         <div>Reindeer Stamina: <strong>${Math.round(st.reindeerStamina ?? 100)}%</strong> · Miller Trust: <strong>${st.lineage.millerTrust}/10</strong></div>

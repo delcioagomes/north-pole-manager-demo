@@ -196,17 +196,35 @@ export function drawTitleScene(ctx, w, h, palOrKey, time = 0) {
 
   // BEAT 1 (0.0s -> 1.95s): Chrono Trigger pendulum + Zelda golden North Star descent
   if (time < INTRO_REVEAL_T) {
-    px(ctx, 0, 0, w, h, '#0b1026');
-    // Subtle deep winter sky bands
-    px(ctx, 0, i(h * 0.55), w, i(h * 0.25), '#111a3d');
-    px(ctx, 0, i(h * 0.78), w, i(h * 0.22), '#192957');
+    // Smooth 16-bit Chrono Trigger dithered midnight-indigo starry sky
+    px(ctx, 0, 0, w, h, '#090d1f');
+    const skyStops = [
+      { frac: 0.30, col: '#0c122a' },
+      { frac: 0.50, col: '#101836' },
+      { frac: 0.68, col: '#142044' },
+      { frac: 0.84, col: '#192852' },
+    ];
+    for (const st of skyStops) {
+      const sy = i(h * st.frac);
+      drawDitherBand(ctx, 0, sy - 10, w, 6, st.col, 4, 0.45);
+      drawDitherBand(ctx, 0, sy - 4, w, 6, st.col, 4, 0.85);
+      px(ctx, 0, sy + 2, w, h - (sy + 2), st.col);
+    }
 
-    // Twinkling pixel stars
-    for (let s = 0; s < 56; s++) {
+    // Twinkling pixel stars (multi-tier depth + occasional 4-point sparkle)
+    for (let s = 0; s < 72; s++) {
       const sx = (s * 97 + 31) % w;
-      const sy = (s * 53 + 17) % i(h * 0.85);
-      const twinkle = ((Math.floor(time * 5) + s) % 4) === 0;
-      px(ctx, sx, sy, twinkle ? 3 : 2, twinkle ? 3 : 2, twinkle ? '#fff6d6' : '#8ec5ff');
+      const sy = (s * 53 + 17) % i(h * 0.90);
+      const phase = (Math.floor(time * 4.5) + s) % 6;
+      if (s % 11 === 0 && phase === 0) {
+        px(ctx, sx - 2, sy, 5, 1, '#fff6d6');
+        px(ctx, sx, sy - 2, 1, 5, '#fff6d6');
+        px(ctx, sx, sy, 1, 1, '#ffffff');
+      } else {
+        const twinkle = phase === 0;
+        const col = twinkle ? '#fff6d6' : s % 3 === 0 ? '#c8e7ff' : '#8ec5ff';
+        px(ctx, sx, sy, twinkle ? 3 : 2, twinkle ? 3 : 2, col);
+      }
     }
 
     // Swinging Chrono Trigger golden pendulum bell from top-center
@@ -926,13 +944,6 @@ export function drawWorkshopArea(ctx, rect, palOrKey, state = {}, time = 0) {
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
-  // Micro screen-shake on manual chimney bullseye impact
-  const shakeX = i(manualState.shakeX || 0);
-  const shakeY = i(manualState.shakeY || 0);
-  if (shakeX !== 0 || shakeY !== 0) {
-    ctx.translate(shakeX, shakeY);
-  }
-
   const rawEra = state.era !== undefined ? Number(state.era) : (state.eraIndex !== undefined ? Number(state.eraIndex) + 1 : 1);
   const era = Math.max(1, Math.min(4, rawEra === 0 ? 1 : rawEra));
   const belief = Number(state.belief ?? 55);
@@ -1534,13 +1545,6 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
-  // Micro screen-shake on manual chimney bullseye impact
-  const shakeX = i(manualState.shakeX || 0);
-  const shakeY = i(manualState.shakeY || 0);
-  if (shakeX !== 0 || shakeY !== 0) {
-    ctx.translate(shakeX, shakeY);
-  }
-
   const progress = Math.max(0, Math.min(1, Number(climaxState.progress ?? ((time * 0.12) % 1))));
   const deliveredCount = Number(climaxState.delivered ?? Math.floor(progress * 8));
   const reindeerCount = Math.min(4, Math.max(2, Number(climaxState.reindeer ?? 3)));
@@ -1596,8 +1600,12 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
     }
   }
 
-  // Curved Foreground Snowdrifts
-  drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, scrollX * 0.35, pal);
+  // Curved Foreground Snowdrifts (or cohesive dark-indigo/snowy pixel edge over rooftop_skyline.png)
+  if (skylineImg) {
+    drawSkylineGroundEdge(ctx, rx, rw, groundY, ry + rh, scrollX * 0.35);
+  } else {
+    drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, scrollX * 0.35, pal);
+  }
 
   // 2. Varied Cozy Village Cottages + Pitched Snow Roofs + Rising Chimney Smoke
   const houseCount = Math.max(5, Math.min(8, Math.floor(rw / 72)));
@@ -1915,6 +1923,22 @@ function drawCurvedSnowdrifts(ctx, rx, rw, groundY, bottomY, scrollX, pal) {
   }
 }
 
+function drawSkylineGroundEdge(ctx, rx, rw, groundY, bottomY, scrollX) {
+  const edgeH = Math.max(4, bottomY - groundY - 2);
+  // Subtle dark-indigo twilight ground base harmonized with rooftop_skyline.png
+  ctx.fillStyle = 'rgba(13, 20, 42, 0.78)';
+  ctx.fillRect(rx + 2, groundY + 2, rw - 4, Math.max(2, edgeH - 2));
+  // Gentle stepped snowy pixel horizon ridge along groundY (NO flat lavender slab!)
+  for (let sx = rx + 2; sx < rx + rw - 2; sx += 4) {
+    const wx = sx + scrollX;
+    const ridge = Math.round(Math.sin(wx * 0.025) * 2 + Math.cos(wx * 0.055) * 1);
+    const y0 = groundY - Math.max(0, ridge);
+    px(ctx, sx, y0, 4, 2, '#dceeff');
+    px(ctx, sx, y0 + 2, 4, 2, '#7fa4cf');
+    px(ctx, sx, y0 + 4, 4, 2, '#24355e');
+  }
+}
+
 export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time = 0) {
   const pal = getPalette(palOrKey);
   const rx = i(rect?.x ?? 0);
@@ -1929,8 +1953,8 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   ctx.clip();
 
   // Micro screen-shake on manual chimney bullseye impact
-  const shakeX = i(manualState.shakeX || 0);
-  const shakeY = i(manualState.shakeY || 0);
+  const shakeX = i(manualState?.shakeX || 0);
+  const shakeY = i(manualState?.shakeY || 0);
   if (shakeX !== 0 || shakeY !== 0) {
     ctx.translate(shakeX, shakeY);
   }
@@ -1991,31 +2015,14 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     }
   }
 
-  // Curved Foreground Snowdrifts
-  drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, scrollX, pal);
-
-  // 2. Dotted Aim Arc (exact rooftop-relative lead prediction: accounts for scrollSpeed + wind + initVy)
-  const giftsLeft = Number(manualState.giftsLeft ?? 0);
-  if (giftsLeft > 0 && !manualState.finished) {
-    const dropX0 = sleighX - 4;
-    const dropY0 = sleighY + 12;
-    const scrollSpeed = Number(manualState.scrollSpeed ?? 0);
-    const initVx = Number(manualState.dropInitVx ?? 0);
-    const initVy = Number(manualState.dropInitVy ?? 24);
-    for (let step = 1; step <= 13; step++) {
-      const t = step * 0.085;
-      // Rooftops scroll left by -scrollSpeed*t, so the rooftop point that meets the gift at time t
-      // is currently at dropX0 + (initVx + scrollSpeed)*t + 0.5*wind*t^2!
-      const ax = dropX0 + (initVx + scrollSpeed) * t + 0.5 * wind * t * t;
-      const ay = dropY0 + initVy * t + 0.5 * gravity * t * t;
-      if (ay >= groundY - 6) break;
-      const dotSz = step % 2 === 0 ? 4 : 3;
-      px(ctx, ax - 1, ay - 1, dotSz + 2, dotSz + 2, pal.outline);
-      px(ctx, ax, ay, dotSz, dotSz, step % 2 === 0 ? pal.gold : pal.parchment);
-    }
+  // Curved Foreground Snowdrifts (or cohesive dark-indigo/snowy pixel ground edge over rooftop_skyline.png)
+  if (skylineImg) {
+    drawSkylineGroundEdge(ctx, rx, rw, groundY, ry + rh, scrollX);
+  } else {
+    drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, scrollX, pal);
   }
 
-  // 3. Scrolling Village Houses & Prominent Glowing Chimneys
+  // 2. Scrolling Village Houses & Prominent Glowing Chimneys
   const houses = Array.isArray(manualState.houses) ? manualState.houses : [];
   for (const h of houses) {
     const hx = rx + i(h.x);
@@ -2102,17 +2109,94 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       px(ctx, cx + i(cw / 2) - 1, starY, 2, 4, pal.parchment);
     }
 
-    // Crisp house nameplate on snow below (widened generously so Miller Hearth-Cave NEVER clips!)
+    // Crisp house nameplate cleanly below the house base (NEVER overlaps house sprite or clips bottom margin!)
     const label = String(h.name || `Stop ${h.index + 1}`).slice(0, 26);
     ctx.font = 'bold 14px monospace';
     const textW = Math.ceil(ctx.measureText(label).width);
     const tw = Math.max(hw + 14, textW + 22);
     const plateX = hx + i(hw / 2) - i(tw / 2);
-    box(ctx, plateX, groundY + 6, tw, 22, h.hit ? pal.pine : pal.uiPanel, pal.outline, 2);
+    const plateY = Math.max(groundY + 6, Math.min(ry + rh - 26, groundY + 10));
+    box(ctx, plateX, plateY, tw, 22, h.hit ? pal.pine : pal.uiPanel, pal.outline, 2);
     ctx.fillStyle = h.hit ? pal.gold : pal.parchment;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, plateX + i(tw / 2), groundY + 17);
+    ctx.fillText(label, plateX + i(tw / 2), plateY + 11);
+  }
+
+  // 3. Exact Honest Aiming Arc & Pulsing Golden Target Crosshair (matches dropped gift physics 1:1)
+  const giftsLeft = Number(manualState.giftsLeft ?? 0);
+  if (giftsLeft > 0 && !manualState.finished) {
+    const dropX0 = sleighX - 4;
+    const dropY0 = sleighY + 12;
+    const initVy = Number(manualState.dropInitVy ?? 24);
+    const targetHouse =
+      houses.find((h) => !h.hit && rx + i(h.chimneyX + h.chimneyW) >= sleighX - 60) ||
+      houses.find((h) => !h.hit) ||
+      houses[0];
+    const chimneyY = targetHouse
+      ? groundY - i(targetHouse.h) - 22 - i(targetHouse.chimneyH) + 10
+      : groundY - 122;
+
+    const dy = Math.max(8, chimneyY - dropY0);
+    const disc = initVy * initVy + 2 * gravity * dy;
+    const tHit = (-initVy + Math.sqrt(Math.max(0, disc))) / Math.max(1, gravity);
+
+    const arcSteps = 10;
+    for (let step = 1; step < arcSteps; step++) {
+      const t = (step / arcSteps) * tHit;
+      const ax = dropX0 + wind * t;
+      const ay = dropY0 + initVy * t + 0.5 * gravity * t * t;
+      if (ay >= chimneyY) break;
+      const dotSz = step % 2 === 0 ? 4 : 3;
+      px(ctx, ax - 1, ay - 1, dotSz + 2, dotSz + 2, pal.outline);
+      px(ctx, ax, ay, dotSz, dotSz, step % 2 === 0 ? pal.gold : pal.parchment);
+    }
+
+    // Crisp pulsing golden target crosshair right where the gift physically hits chimneyY
+    const landX = i(dropX0 + wind * tHit);
+    const landY = i(chimneyY);
+    const pulse = Math.round(Math.sin(time * 8) * 2);
+    const r = 10 + pulse;
+    const arm = 5;
+    const isOverChimney = houses.some(
+      (h) =>
+        !h.hit &&
+        landX >= rx + i(h.chimneyX) - 12 &&
+        landX <= rx + i(h.chimneyX + h.chimneyW) + 12
+    );
+    const crossCol = isOverChimney ? pal.parchment : pal.gold;
+
+    // 4 cardinal crosshair arms with dark pixel outline
+    // Top arm
+    px(ctx, landX - 2, landY - r - arm - 1, 5, arm + 2, pal.outline);
+    px(ctx, landX - 1, landY - r - arm, 3, arm, crossCol);
+    // Bottom arm
+    px(ctx, landX - 2, landY + r - 1, 5, arm + 2, pal.outline);
+    px(ctx, landX - 1, landY + r, 3, arm, crossCol);
+    // Left arm
+    px(ctx, landX - r - arm - 1, landY - 2, arm + 2, 5, pal.outline);
+    px(ctx, landX - r - arm, landY - 1, arm, 3, crossCol);
+    // Right arm
+    px(ctx, landX + r - 1, landY - 2, arm + 2, 5, pal.outline);
+    px(ctx, landX + r, landY - 1, arm, 3, crossCol);
+
+    // Corner L-brackets for retro target lock feel
+    const br = r - 2;
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const bx = landX + sx * br;
+        const by = landY + sy * br;
+        px(ctx, bx - (sx > 0 ? 3 : 1), by - 1, 5, 3, pal.outline);
+        px(ctx, bx - 1, by - (sy > 0 ? 3 : 1), 3, 5, pal.outline);
+        px(ctx, bx - (sx > 0 ? 2 : 0), by, 3, 1, pal.gold);
+        px(ctx, bx, by - (sy > 0 ? 2 : 0), 1, 3, pal.gold);
+      }
+    }
+
+    // Center bullseye pip
+    px(ctx, landX - 3, landY - 3, 7, 7, pal.outline);
+    px(ctx, landX - 2, landY - 2, 5, 5, pal.gold);
+    px(ctx, landX - 1, landY - 1, 3, 3, pal.parchment);
   }
 
   // 4. Santa's Sleigh & Reindeer Team
@@ -2252,7 +2336,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   }
 
   // Subtle drop prompt in top-center
-  const promptText = giftsLeft > 0 ? 'PRESS [SPACE] OR CLICK TO DROP GIFT' : 'SACK EMPTY — GLIDING HOME';
+  const promptText = giftsLeft > 0 ? 'PRESS [SPACE] OR CLICK TO DROP GIFT' : 'SACK EMPTY — GLIDING HOME!';
   ctx.font = 'bold 14px monospace';
   const ptw = Math.ceil(ctx.measureText(promptText).width) + 20;
   bevelBox(ctx, rx + i(rw / 2) - i(ptw / 2), ry + 12, ptw, 26, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
@@ -2287,13 +2371,6 @@ export function drawChronicleVignette(ctx, rect, palOrKey, debrief = {}, state =
   ctx.beginPath();
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
-
-  // Micro screen-shake on manual chimney bullseye impact
-  const shakeX = i(manualState.shakeX || 0);
-  const shakeY = i(manualState.shakeY || 0);
-  if (shakeX !== 0 || shakeY !== 0) {
-    ctx.translate(shakeX, shakeY);
-  }
 
   const G = Number(debrief?.G ?? 1.0);
   const outcome = G < 0.75 ? 'cold' : G > 1.25 ? 'hot' : 'warm';
@@ -2345,8 +2422,12 @@ export function drawChronicleVignette(ctx, rect, palOrKey, debrief = {}, state =
     drawJaggedAlpineRange(ctx, rx + 2, rw - 4, groundY - 2, (Number(state?.year) || 1) * 47, pal, 0.52);
   }
 
-  // Curved Foreground Snowdrifts
-  drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, (Number(state?.year) || 1) * 31, pal);
+  // Curved Foreground Snowdrifts (or cohesive dark-indigo/snowy edge over rooftop_skyline.png)
+  if (skylineImg) {
+    drawSkylineGroundEdge(ctx, rx, rw, groundY, ry + rh, (Number(state?.year) || 1) * 31);
+  } else {
+    drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, (Number(state?.year) || 1) * 31, pal);
+  }
 
   // Varied Framing Pines (distinct heights & shapes)
   drawVariedPineTree(ctx, rx + 20, groundY + 5, 34, 11, 0, pal);
@@ -2519,13 +2600,6 @@ export function drawWorldMap(ctx, rect, palOrKey, regions = null, selectedId = n
   ctx.beginPath();
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
-
-  // Micro screen-shake on manual chimney bullseye impact
-  const shakeX = i(manualState.shakeX || 0);
-  const shakeY = i(manualState.shakeY || 0);
-  if (shakeX !== 0 || shakeY !== 0) {
-    ctx.translate(shakeX, shakeY);
-  }
 
   // 1. Deep Winter Ocean & Stepped Lat/Lon Gridlines
   bevelBox(ctx, rx, ry, rw, rh, pal.skyDeep, pal.coldBlue, pal.outline, pal.outline, 2);
@@ -3923,10 +3997,10 @@ export function drawXcomHqCutaway(
     px(ctx, bgX, bgTop, bgW, Math.max(40, surfY - bgTop), pal.skyDeep);
     px(ctx, bgX, surfY, bgW, ugH, strataBase);
 
-    // Align hq_cutaway_bg.jpg so its snowy ground line (~38% from top) sits dead-on Row 0's bottom snowline (surfY)!
+    // Align hq_cutaway_bg.png so its snowy ground-to-soil line (~42.5% from top) sits flush right underneath Row 0's floor (surfY)!
     const iw = hqBgImg.naturalWidth;
     const ih = hqBgImg.naturalHeight;
-    const imgHorizonY = Math.round(ih * 0.38);
+    const imgHorizonY = Math.round(ih * 0.425);
     const needAbove = Math.max(80, surfY - (ry - 48));
     const needBelow = Math.max(140, (ry + rh + 64) - surfY);
     const scale = Math.max(
@@ -3942,8 +4016,8 @@ export function drawXcomHqCutaway(
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(hqBgImg, drawX, drawY, drawW, drawH);
 
-    // Subtle darkened overlay on underground strata so built rooms, stairs/elevator, glowing `+` connectors, Santa & elves pop!
-    ctx.fillStyle = 'rgba(14, 10, 18, 0.34)';
+    // Light veil on underground strata so Chrono Trigger permafrost rock, ice crystals, timber supports & lanterns shine through!
+    ctx.fillStyle = 'rgba(14, 10, 18, 0.16)';
     ctx.fillRect(bgX, surfY, bgW, ugH);
   } else {
     const skyH = Math.max(40, surfY - bgTop);
@@ -4089,11 +4163,18 @@ export function drawXcomHqCutaway(
     );
   }
 
-  // Thick Sculpted Snow Surface Crust + Frozen Topsoil dividing Row 0 and Rows 1-3
-  px(ctx, bgX, surfY - 6, bgW, 8, pal.snow);
-  px(ctx, bgX, surfY - 6, bgW, 2, pal.parchment);
-  px(ctx, bgX, surfY + 2, bgW, 3, pal.coldBlue);
-  px(ctx, bgX, surfY + 5, bgW, 2, pal.outline);
+  // Thick Sculpted Snow Surface Crust (procedural fallback) or subtle ground contact line over hq_cutaway_bg.png
+  if (hqBgImg) {
+    ctx.fillStyle = 'rgba(232, 246, 255, 0.40)';
+    ctx.fillRect(bgX, surfY - 2, bgW, 2);
+    ctx.fillStyle = 'rgba(12, 10, 20, 0.55)';
+    ctx.fillRect(bgX, surfY, bgW, 2);
+  } else {
+    px(ctx, bgX, surfY - 6, bgW, 8, pal.snow);
+    px(ctx, bgX, surfY - 6, bgW, 2, pal.parchment);
+    px(ctx, bgX, surfY + 2, bgW, 3, pal.coldBlue);
+    px(ctx, bgX, surfY + 5, bgW, 2, pal.outline);
+  }
 
   // 3. DRAW ALL 4x5 HQ CELLS
   const grid = state?.hq?.grid;
@@ -4266,19 +4347,34 @@ export function drawXcomHqCutaway(
         continue;
       }
 
-      // EXCAVATABLE CAVE ROCK (Rich multi-shade hewn cave boulders + glittering ore/ice pockets)
+      // EXCAVATABLE CAVE ROCK (Semi-transparent framed overlay over hq_cutaway_bg.png, or procedural boulders fallback)
       if (data.status === 'excavatable') {
-        bevelBox(ctx, cell.x, cell.y, cell.w, cell.h, pal.hearthBrickDark, pal.hearthBrick, pal.outline, pal.outline, 2);
-        // Layered jagged rock boulders with top highlights and deep crevice shadows
-        const b1w = i(cell.w * 0.44);
-        const b1h = i(cell.h * 0.4);
-        box(ctx, cell.x + 5, cell.y + 5, b1w, b1h, pal.woodDark, pal.outline, 2);
-        px(ctx, cell.x + 7, cell.y + 7, b1w - 6, 3, pal.hearthBrick);
-        box(ctx, cell.x + b1w + 6, cell.y + 7, cell.w - b1w - 11, b1h - 2, pal.hearthBrick, pal.outline, 2);
-        px(ctx, cell.x + b1w + 8, cell.y + 9, Math.max(6, cell.w - b1w - 17), 3, pal.woodLight);
-        box(ctx, cell.x + 8, cell.y + b1h + 6, i(cell.w * 0.42), cell.h - b1h - 11, pal.hearthBrick, pal.outline, 2);
-        px(ctx, cell.x + 10, cell.y + b1h + 8, i(cell.w * 0.34), 3, pal.woodMid);
-        box(ctx, cell.x + i(cell.w * 0.5), cell.y + b1h + 5, i(cell.w * 0.43), cell.h - b1h - 10, pal.woodDark, pal.outline, 2);
+        if (hqBgImg) {
+          ctx.fillStyle = 'rgba(18, 12, 24, 0.28)';
+          ctx.fillRect(cell.x + 1, cell.y + 1, cell.w - 2, cell.h - 2);
+          // Subtle crisp outer border + golden/timber corner brackets
+          ctx.strokeStyle = 'rgba(228, 192, 128, 0.32)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cell.x + 1.5, cell.y + 1.5, cell.w - 3, cell.h - 3);
+          const arm = 8;
+          const x0 = cell.x + 1, y0 = cell.y + 1, x1 = cell.x + cell.w - 1, y1 = cell.y + cell.h - 1;
+          px(ctx, x0, y0, arm, 2, pal.woodLight); px(ctx, x0, y0, 2, arm, pal.woodLight);
+          px(ctx, x1 - arm, y0, arm, 2, pal.woodLight); px(ctx, x1 - 2, y0, 2, arm, pal.woodLight);
+          px(ctx, x0, y1 - 2, arm, 2, pal.woodLight); px(ctx, x0, y1 - arm, 2, arm, pal.woodLight);
+          px(ctx, x1 - arm, y1 - 2, arm, 2, pal.woodLight); px(ctx, x1 - 2, y1 - arm, 2, arm, pal.woodLight);
+        } else {
+          bevelBox(ctx, cell.x, cell.y, cell.w, cell.h, pal.hearthBrickDark, pal.hearthBrick, pal.outline, pal.outline, 2);
+          // Layered jagged rock boulders with top highlights and deep crevice shadows
+          const b1w = i(cell.w * 0.44);
+          const b1h = i(cell.h * 0.4);
+          box(ctx, cell.x + 5, cell.y + 5, b1w, b1h, pal.woodDark, pal.outline, 2);
+          px(ctx, cell.x + 7, cell.y + 7, b1w - 6, 3, pal.hearthBrick);
+          box(ctx, cell.x + b1w + 6, cell.y + 7, cell.w - b1w - 11, b1h - 2, pal.hearthBrick, pal.outline, 2);
+          px(ctx, cell.x + b1w + 8, cell.y + 9, Math.max(6, cell.w - b1w - 17), 3, pal.woodLight);
+          box(ctx, cell.x + 8, cell.y + b1h + 6, i(cell.w * 0.42), cell.h - b1h - 11, pal.hearthBrick, pal.outline, 2);
+          px(ctx, cell.x + 10, cell.y + b1h + 8, i(cell.w * 0.34), 3, pal.woodMid);
+          box(ctx, cell.x + i(cell.w * 0.5), cell.y + b1h + 5, i(cell.w * 0.43), cell.h - b1h - 10, pal.woodDark, pal.outline, 2);
+        }
         // Embedded amber/ice glint
         const glint = Math.floor(time * 3 + r + c) % 3 === 0;
         if (glint) {
@@ -4301,39 +4397,53 @@ export function drawXcomHqCutaway(
         continue;
       }
 
-      // LOCKED PERMAFROST STRATA (ZERO flat neon blue boxes — authentic subterranean rock + ice veins + roots!)
-      const rockSeed = r * 11 + c * 7;
-      box(ctx, cell.x, cell.y, cell.w, cell.h, pal.bg, pal.outline, 2);
-      // Deep jagged subterranean rock slabs with crevice shading
-      const slabH = Math.max(12, i((cell.h - 6) / 3));
-      for (let sr = 0; sr < 3; sr++) {
-        const sy = cell.y + 3 + sr * slabH;
-        const sh = Math.min(slabH, cell.y + cell.h - 3 - sy);
-        const splitX = cell.x + i(cell.w * (sr % 2 === 0 ? 0.52 : 0.42));
-        // Left rock block
-        px(ctx, cell.x + 3, sy, splitX - cell.x - 4, sh - 2, sr % 2 === 0 ? pal.hearthBrickDark : pal.woodDark);
-        px(ctx, cell.x + 4, sy + 1, Math.max(4, splitX - cell.x - 8), 2, pal.hearthBrick);
-        // Right rock block
-        px(ctx, splitX + 1, sy, cell.x + cell.w - splitX - 4, sh - 2, sr % 2 === 0 ? pal.woodDark : pal.hearthBrickDark);
-        px(ctx, splitX + 2, sy + 1, Math.max(4, cell.x + cell.w - splitX - 8), 2, pal.woodMid);
-        // Dark horizontal rock crevice
-        px(ctx, cell.x + 3, sy + sh - 2, cell.w - 6, 2, pal.outline);
-      }
+      // LOCKED PERMAFROST STRATA (Semi-transparent framed overlay over hq_cutaway_bg.png, or procedural permafrost fallback)
+      if (hqBgImg) {
+        ctx.fillStyle = 'rgba(12, 10, 22, 0.48)';
+        ctx.fillRect(cell.x + 1, cell.y + 1, cell.w - 2, cell.h - 2);
+        ctx.strokeStyle = 'rgba(142, 197, 255, 0.24)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cell.x + 1.5, cell.y + 1.5, cell.w - 3, cell.h - 3);
+        const arm = 7;
+        const x0 = cell.x + 1, y0 = cell.y + 1, x1 = cell.x + cell.w - 1, y1 = cell.y + cell.h - 1;
+        px(ctx, x0, y0, arm, 2, pal.coldBlue); px(ctx, x0, y0, 2, arm, pal.coldBlue);
+        px(ctx, x1 - arm, y0, arm, 2, pal.coldBlue); px(ctx, x1 - 2, y0, 2, arm, pal.coldBlue);
+        px(ctx, x0, y1 - 2, arm, 2, pal.coldBlue); px(ctx, x0, y1 - arm, 2, arm, pal.coldBlue);
+        px(ctx, x1 - arm, y1 - 2, arm, 2, pal.coldBlue); px(ctx, x1 - 2, y1 - arm, 2, arm, pal.coldBlue);
+      } else {
+        const rockSeed = r * 11 + c * 7;
+        box(ctx, cell.x, cell.y, cell.w, cell.h, pal.bg, pal.outline, 2);
+        // Deep jagged subterranean rock slabs with crevice shading
+        const slabH = Math.max(12, i((cell.h - 6) / 3));
+        for (let sr = 0; sr < 3; sr++) {
+          const sy = cell.y + 3 + sr * slabH;
+          const sh = Math.min(slabH, cell.y + cell.h - 3 - sy);
+          const splitX = cell.x + i(cell.w * (sr % 2 === 0 ? 0.52 : 0.42));
+          // Left rock block
+          px(ctx, cell.x + 3, sy, splitX - cell.x - 4, sh - 2, sr % 2 === 0 ? pal.hearthBrickDark : pal.woodDark);
+          px(ctx, cell.x + 4, sy + 1, Math.max(4, splitX - cell.x - 8), 2, pal.hearthBrick);
+          // Right rock block
+          px(ctx, splitX + 1, sy, cell.x + cell.w - splitX - 4, sh - 2, sr % 2 === 0 ? pal.woodDark : pal.hearthBrickDark);
+          px(ctx, splitX + 2, sy + 1, Math.max(4, cell.x + cell.w - splitX - 8), 2, pal.woodMid);
+          // Dark horizontal rock crevice
+          px(ctx, cell.x + 3, sy + sh - 2, cell.w - 6, 2, pal.outline);
+        }
 
-      // Embedded Ice-Crystal Veins snaking diagonally through deep permafrost
-      const veinX = cell.x + 10 + ((rockSeed * 9) % Math.max(12, cell.w - 36));
-      const veinY = cell.y + 8 + ((rockSeed * 5) % Math.max(10, cell.h - 24));
-      px(ctx, veinX, veinY, 14, 3, pal.coldBlue);
-      px(ctx, veinX + 8, veinY + 3, 12, 2, pal.coldBlue);
-      px(ctx, veinX + 3, veinY, 6, 2, pal.coldGlow);
-      px(ctx, veinX + 12, veinY + 3, 4, 1, pal.snow);
+        // Embedded Ice-Crystal Veins snaking diagonally through deep permafrost
+        const veinX = cell.x + 10 + ((rockSeed * 9) % Math.max(12, cell.w - 36));
+        const veinY = cell.y + 8 + ((rockSeed * 5) % Math.max(10, cell.h - 24));
+        px(ctx, veinX, veinY, 14, 3, pal.coldBlue);
+        px(ctx, veinX + 8, veinY + 3, 12, 2, pal.coldBlue);
+        px(ctx, veinX + 3, veinY, 6, 2, pal.coldGlow);
+        px(ctx, veinX + 12, veinY + 3, 4, 1, pal.snow);
 
-      // Ancient Frozen Tree Roots creeping from top edge on Row 2
-      if (r === 2) {
-        const rootX = cell.x + i(cell.w * 0.25) + (c % 2) * 20;
-        px(ctx, rootX, cell.y + 2, 3, 12, pal.woodMid);
-        px(ctx, rootX - 4, cell.y + 10, 5, 2, pal.woodDark);
-        px(ctx, rootX + 2, cell.y + 12, 6, 2, pal.woodMid);
+        // Ancient Frozen Tree Roots creeping from top edge on Row 2
+        if (r === 2) {
+          const rootX = cell.x + i(cell.w * 0.25) + (c % 2) * 20;
+          px(ctx, rootX, cell.y + 2, 3, 12, pal.woodMid);
+          px(ctx, rootX - 4, cell.y + 10, 5, 2, pal.woodDark);
+          px(ctx, rootX + 2, cell.y + 12, 6, 2, pal.woodMid);
+        }
       }
 
       // Subtle Carved Stone Age-Marker Plaque (`AGE II` / `AGE III` etched softly into rock, >= 14px!)

@@ -34,7 +34,6 @@ export function createClimaxController({
   manualGiftsLeftEl,
   manualHitsLabelEl,
   manualStreakLabelEl,
-  manualWindLabelEl,
   btnManualDropEl,
   btnManualPushEl,
   btnManualSkipEl,
@@ -60,10 +59,6 @@ export function createClimaxController({
     if (manualGiftsLeftEl) manualGiftsLeftEl.textContent = String(manual.giftsLeft);
     if (manualHitsLabelEl) manualHitsLabelEl.textContent = `${manual.hits} / ${manual.houses.length}`;
     if (manualStreakLabelEl) manualStreakLabelEl.textContent = String(manual.streak);
-
-    const mag = Math.abs(manual.wind);
-    const wText = mag < 18 ? 'CALM' : manual.wind > 0 ? `→ ${Math.round(mag)}` : `← ${Math.round(mag)}`;
-    if (manualWindLabelEl) manualWindLabelEl.textContent = wText;
 
     if (btnManualDropEl) btnManualDropEl.disabled = manual.finished || manual.giftsLeft <= 0;
 
@@ -180,7 +175,7 @@ export function createClimaxController({
     manual.gifts.push({
       x: manual.sleighX - 4,
       y: manual.sleighY + 12,
-      vx: 0,
+      vx: manual.wind,
       vy: 24,
       colorIdx: manual.dropsMade,
     });
@@ -189,7 +184,8 @@ export function createClimaxController({
   }
 
   function pushReindeer() {
-    if (!manual || manual.finished || manual.elapsed < manual.pushCooldownUntil) return;
+    if (!manual || manual.finished || !isClimaxScreen() || mode !== 'manual') return;
+    if (manual.elapsed < manual.pushCooldownUntil) return;
     playPushReindeer();
     manual.pushCount += 1;
     manual.pushActiveUntil = manual.elapsed + 2.8;
@@ -270,7 +266,7 @@ export function createClimaxController({
 
     const remainingGifts = [];
     for (const g of m.gifts) {
-      g.vx += m.wind * dt;
+      g.vx = m.wind;
       g.vy += m.gravity * dt;
       g.x += g.vx * dt;
       g.y += g.vy * dt;
@@ -393,6 +389,13 @@ export function createClimaxController({
     const allOut = m.giftsLeft <= 0 && m.gifts.length === 0;
     if (allOut && m.emptySince === null) {
       m.emptySince = m.elapsed;
+      m.banners.push({
+        x: Math.round((canvasEl?.width || 960) * 0.5),
+        y: Math.round((canvasEl?.height || 540) * 0.34),
+        text: 'SACK EMPTY — GLIDING HOME!',
+        kind: 'hit',
+        life: 0.9,
+      });
     }
     const emptyGraceDone = m.emptySince !== null && m.elapsed - m.emptySince >= 0.85;
 

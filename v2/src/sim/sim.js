@@ -2306,18 +2306,21 @@ export function resolveChristmasEve(state, liveActions = {}) {
 
   if (next.year === 5 && next.santa.generation < 2) {
     next.santa = { ...SANTA_LINEAGE[2] };
+    next.santaName = next.santa.name;
     santaHandoff = true;
     events.push(
       'GENERATIONAL HANDOFF — Original Santa hangs up the heavy coat. Santa Jr. inherits the Red Stamp and the Miller Heirloom Ledger.'
     );
   } else if (next.year === 8 && next.santa.generation < 3) {
     next.santa = { ...SANTA_LINEAGE[3] };
+    next.santaName = next.santa.name;
     santaHandoff = true;
     events.push(
       'GENERATIONAL HANDOFF — Santa Jr. passes the compass to Nephew Nicholas, Guildmaster of the Five Routes.'
     );
   } else if (next.year === 11 && next.santa.generation < 4) {
     next.santa = { ...SANTA_LINEAGE[4] };
+    next.santaName = next.santa.name;
     santaHandoff = true;
     events.push(
       'GENERATIONAL HANDOFF — Nephew Nicholas hands the starlight sleigh to Clara Claus, Guardian of the Modern Hearth.'

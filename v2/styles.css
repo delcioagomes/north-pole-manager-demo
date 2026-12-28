@@ -66,6 +66,8 @@ canvas {
  * ========================================================================== */
 
 .npm-viewport {
+  position: fixed;
+  inset: 0;
   width: 100vw;
   height: 100vh;
   overflow: hidden;
@@ -88,7 +90,9 @@ canvas {
   position: relative;
   width: 1280px;
   height: 720px;
-  flex-shrink: 0;
+  min-width: 1280px;
+  min-height: 720px;
+  flex: 0 0 auto;
   transform-origin: center center;
   background: var(--npm-woodDark);
   border: 4px solid var(--npm-outline);
@@ -185,16 +189,17 @@ canvas {
 
 .snes-btn:disabled,
 .snes-btn-primary:disabled,
-.snes-btn-pine:disabled {
-  background: var(--npm-uiPanel);
-  color: var(--npm-parchment);
-  text-shadow: 1px 1px 0 var(--npm-outline);
+.snes-btn-pine:disabled,
+.recipe-card .snes-btn:disabled {
+  background: #4a3a35;
+  color: #b9a99a;
+  text-shadow: none;
   border-color: var(--npm-outline);
   box-shadow:
-    inset 2px 2px 0 var(--npm-woodLight),
+    inset 2px 2px 0 #5c4b45,
     inset -2px -2px 0 var(--npm-outline),
     2px 2px 0 var(--npm-outline);
-  opacity: 0.94;
+  opacity: 0.65;
   cursor: not-allowed;
 }
 
@@ -230,16 +235,29 @@ canvas {
 
 .snes-btn-pine {
   background: var(--npm-pine);
-  color: var(--npm-parchment);
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #1b1218;
   box-shadow:
     inset 2px 2px 0 var(--npm-pineLight),
     inset -2px -2px 0 var(--npm-outline),
     2px 2px 0 var(--npm-outline);
 }
 
+.snes-btn-pine .btn-sub {
+  color: #fff6d6;
+  text-shadow: 1px 1px 0 #1b1218;
+  opacity: 1;
+}
+
 .snes-btn-pine:hover:not(:disabled) {
   background: var(--npm-pineLight);
   color: var(--npm-outline);
+  text-shadow: none;
+}
+
+.snes-btn-pine:hover:not(:disabled) .btn-sub {
+  color: var(--npm-outline);
+  text-shadow: none;
 }
 
 .snes-btn-muted {
@@ -333,16 +351,27 @@ canvas {
 
 .wax-btn-pine {
   background: var(--npm-pine);
-  color: var(--npm-parchment);
-  text-shadow: 1px 1px 0 var(--npm-outline);
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #1b1218;
   box-shadow:
     inset 3px 3px 0 var(--npm-pineLight),
     inset -3px -3px 0 var(--npm-outline),
     4px 4px 0 var(--npm-outline);
 }
 
+.wax-btn-pine .btn-sub {
+  color: #fff6d6;
+  text-shadow: 1px 1px 0 #1b1218;
+  opacity: 1;
+}
+
 .wax-btn-pine:hover:not(:disabled) {
   background: var(--npm-pineLight);
+  color: var(--npm-outline);
+  text-shadow: none;
+}
+
+.wax-btn-pine:hover:not(:disabled) .btn-sub {
   color: var(--npm-outline);
   text-shadow: none;
 }
@@ -412,6 +441,12 @@ canvas {
   animation: snesPressReveal 0.35s steps(3) 2.15s forwards;
 }
 
+.screen-title.title-revealed .title-cta-wrap {
+  animation: none;
+  opacity: 1;
+  transform: scale(1);
+}
+
 .snes-press-start-btn {
   appearance: none;
   font-family: inherit;
@@ -422,7 +457,7 @@ canvas {
   padding: 12px 34px;
   cursor: pointer;
   color: #fff6d6;
-  background: rgba(20, 12, 24, 0.78);
+  background: rgba(27, 18, 24, 0.94);
   border: 3px solid #ffd966;
   box-shadow:
     0 0 0 3px #1b1218,
@@ -512,6 +547,12 @@ canvas {
   gap: 12px;
   padding: 10px 14px;
   flex-shrink: 0;
+}
+
+#menu-btn-continue,
+#btn-continue-save {
+  padding: 6px 18px;
+  white-space: nowrap;
 }
 
 .menu-section-title {
@@ -660,7 +701,8 @@ canvas {
   gap: 6px;
 }
 
-.stat-pill {
+.stat-pill,
+#stat-belief {
   background: var(--npm-woodDark);
   border: 2px solid var(--npm-outline);
   box-shadow: inset 1px 1px 0 var(--npm-woodLight);
@@ -668,21 +710,31 @@ canvas {
   font-size: 14px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: var(--npm-parchment);
+  color: #fff6d6;
+  text-shadow: 1px 1px 0 #1b1218;
   white-space: nowrap;
 }
 
-.stat-pill strong {
+.stat-pill strong,
+#stat-belief strong {
   color: var(--npm-gold);
   text-shadow: 1px 1px 0 #1b1218;
 }
 
-.stat-pill.stat-belief-cold strong {
-  color: var(--npm-skyMid);
+.stat-pill.stat-belief-cold,
+#stat-belief.stat-belief-cold {
+  color: #fff6d6;
+}
+
+.stat-pill.stat-belief-cold strong,
+#stat-belief.stat-belief-cold strong {
+  color: #ff9b9b;
+  text-shadow: 1px 1px 0 #1b1218;
 }
 
 .stat-pill.stat-mall-hot strong {
-  color: var(--npm-crimsonBright);
+  color: #ff9b9b;
+  text-shadow: 1px 1px 0 #1b1218;
 }
 
 /* Advent Almanac Top Stepper Bar (48px) + Compact Hearth Arch Strip */
@@ -1070,6 +1122,71 @@ canvas {
   flex: 1;
 }
 
+.preflight-btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.strategy-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  text-align: left;
+}
+
+.strategy-btn-title {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.strategy-btn-sub {
+  font-size: 14px;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+  opacity: 0.92;
+}
+
+.deliver-preflight-compact {
+  padding: 4px 6px;
+  gap: 4px;
+}
+
+.deliver-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+
+.deliver-tune-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.deliver-compact-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 3px 2px;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.deliver-panel-heading {
+  padding: 3px 8px;
+  margin-bottom: 4px;
+}
+
 .preflight-label {
   font-size: 14px;
   font-weight: 700;
@@ -1077,22 +1194,26 @@ canvas {
 }
 
 .deliver-stage-panel {
-  padding: 14px;
+  padding: 6px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px;
   flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .launch-summary {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  font-size: 15px;
-  color: var(--npm-parchment);
-  padding: 8px 10px;
+  gap: 2px 6px;
+  font-size: 14px;
+  line-height: 1.2;
+  color: #fff6d6;
+  padding: 4px 6px;
   background: var(--npm-woodDark);
   border: 2px solid var(--npm-outline);
 }
@@ -1104,12 +1225,13 @@ canvas {
 .launch-btn-stack {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 5px;
 }
 
 .launch-btn-stack .wax-btn {
-  padding: 14px 16px;
-  font-size: 17px;
+  padding: 6px 8px;
+  font-size: 15px;
+  line-height: 1.15;
   width: 100%;
 }
 
@@ -2301,8 +2423,9 @@ canvas {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  overflow: hidden;
+  gap: 4px;
+  overflow-y: auto;
+  padding-bottom: 16px;
 }
 
 .drawer-card {
@@ -2475,15 +2598,16 @@ canvas {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   overflow-y: auto;
+  padding-bottom: 6px;
 }
 
 .xcom-elf-card {
-  padding: 5px 8px;
+  padding: 4px 7px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
@@ -2817,13 +2941,20 @@ canvas {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   overflow: hidden;
+  padding-bottom: 4px;
+  border-bottom: 2px solid var(--npm-outline);
+  box-shadow:
+    inset 0 -8px 10px -6px rgba(27, 18, 24, 0.55),
+    0 2px 0 rgba(27, 18, 24, 0.35);
 }
 
 .hq-santa-card {
   height: 164px;
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 2;
   padding: 6px 8px;
   display: flex;
   align-items: stretch;
@@ -3051,19 +3182,24 @@ canvas {
   padding: 4px 8px;
   font-size: 14px;
   font-weight: 700;
+  color: #fff6d6;
+  text-shadow: 1px 1px 0 #1b1218;
   flex-shrink: 0;
 }
 
 .dorm-cap-bar strong {
-  color: var(--npm-gold);
+  color: #ffd966;
+  text-shadow: 1px 1px 0 #1b1218;
 }
 
 .dorm-cap-warn {
-  color: var(--npm-crimsonBright);
+  color: #ff9b9b;
+  text-shadow: 1px 1px 0 #1b1218;
 }
 
 .dorm-cap-ok {
-  color: var(--npm-pineLight);
+  color: #ffd966;
+  text-shadow: 1px 1px 0 #1b1218;
 }
 
 .elf-card-row {
@@ -3073,8 +3209,8 @@ canvas {
 }
 
 .elf-portrait-canvas {
-  width: 52px;
-  height: 52px;
+  width: 46px;
+  height: 46px;
   flex-shrink: 0;
   border: 2px solid var(--npm-outline);
   background: var(--npm-woodDark);
@@ -3144,12 +3280,12 @@ canvas {
 .hire-camp-section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 2px;
+  gap: 3px;
+  margin-top: 0;
 }
 
 .hire-camp-head {
-  padding: 3px 8px;
+  padding: 2px 8px;
   background: var(--npm-woodDark);
   color: var(--npm-gold);
   border: 2px solid var(--npm-outline);
@@ -3159,15 +3295,15 @@ canvas {
 }
 
 .hire-cand-row {
-  padding: 4px 6px;
+  padding: 3px 6px;
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
 .hire-portrait-canvas {
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   flex-shrink: 0;
   border: 2px solid var(--npm-outline);
   background: var(--npm-woodDark);

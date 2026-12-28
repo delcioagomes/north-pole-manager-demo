@@ -2,7 +2,7 @@
 // Extracted from game.js (Sprint 13B): Manual Chimney Drop & 3s Elifoot Simulate Ticker.
 
 import {
-  forecastHearthRange,
+  getEffectiveSleighSack,
   buildClimaxRun,
   resolveChristmasEve,
 } from '../sim/sim.js';
@@ -19,6 +19,52 @@ import {
   playDeliveryChime,
   playPushReindeer,
 } from '../audio/sfx.js';
+
+export function computeManualSkipOutcome(m) {
+  if (!m || !Array.isArray(m.houses)) {
+    return { hits: 0, attempts: 1, maxStreak: 0, wastedGifts: 0, pushCount: 0 };
+  }
+  const sleighX = Number(m.sleighX) || 0;
+  let remGifts = Math.max(0, Math.round(Number(m.giftsLeft) || 0));
+  let simHits = 0;
+  let simMisses = 0;
+  let simAttempts = 0;
+
+  // Preserve ALL hits/misses on already-passed houses; simulate ONLY remaining unvisited houses at ~70% ballpark accuracy
+  const remaining = m.houses.filter(
+    (h) => !h.hit && h.verdict !== 'unread' && h.chimneyX + h.chimneyW >= sleighX - 40
+  );
+
+  remaining.forEach((h, idx) => {
+    const isCoal = h.verdict === 'coal';
+    if (!isCoal && remGifts <= 0) {
+      return;
+    }
+    if (!isCoal) {
+      remGifts -= 1;
+    }
+    simAttempts += 1;
+    // Deterministic ~70% ballpark accuracy (7 of 10 houses hit)
+    const hitRemaining = ((idx + (h.index || 0)) * 7 + 3) % 10 < 7;
+    if (hitRemaining) {
+      simHits += 1;
+    } else if (!isCoal) {
+      simMisses += 1;
+    }
+  });
+
+  const baseHits = Math.max(0, Math.round(Number(m.hits) || 0));
+  const baseDrops = Math.max(0, Math.round(Number(m.dropsMade) || 0));
+  const baseWasted = Math.max(0, Math.round(Number(m.wastedGifts) || 0));
+
+  return {
+    hits: Math.min(m.houses.length, baseHits + simHits),
+    attempts: Math.max(baseDrops + simAttempts, m.houses.length),
+    maxStreak: Math.max(0, Math.round(Number(m.maxStreak) || 0)),
+    wastedGifts: baseWasted + simMisses,
+    pushCount: Math.max(0, Math.round(Number(m.pushCount) || 0)),
+  };
+}
 
 export function createClimaxController({
   topbarEl,
@@ -116,7 +162,7 @@ export function createClimaxController({
     if (!st || !canvasEl) return;
 
     const run = buildClimaxRun(st);
-    const forecast = forecastHearthRange(st);
+    const sack = getEffectiveSleighSack(st);
     const tune = SLEIGH_TUNES[st.preFlight.sleighTune] || SLEIGH_TUNES.balanced;
 
     const cw = canvasEl.width; // 960
@@ -178,7 +224,7 @@ export function createClimaxController({
       gifts: [],
       particles: [],
       banners: [],
-      giftsLeft: Math.max(0, forecast.projectedGifts),
+      giftsLeft: sack.totalGifts,
       dropsMade: 0,
       hits: 0,
       streak: 0,
@@ -515,8 +561,8 @@ export function createClimaxController({
     if (!st) return;
 
     const run = buildClimaxRun(st);
-    const forecast = forecastHearthRange(st);
-    const simGiftsLeft = Math.max(0, Math.round(Number(forecast.projectedGifts ?? st.resources.gifts) || 0));
+    const sack = getEffectiveSleighSack(st);
+    const simGiftsLeft = sack.totalGifts;
 
     mode = 'simulate';
     manual = null;
@@ -723,24 +769,33 @@ export function createClimaxController({
   if (btnManualPushEl) {
     btnManualPushEl.addEventListener('click', pushReindeer);
   }
-  if (btnManualSkipEl) {
-    btnManualSkipEl.addEventListener('click', () => {
-      if (!manual || manual.finished) return;
-      playClick();
-      manual.finished = true;
-      const st = getState();
-      const nextState = resolveChristmasEve(st, {
-        mode: 'simulate',
-        craftPolishBonus: typeof getCraftBonus === 'function' ? getCraftBonus() : 0,
-      });
-      reset();
-      if (typeof onFinishRun === 'function') onFinishRun(nextState);
+  function skipManualToSim() {
+    if (!manual || manual.finished) return;
+    playClick();
+    manual.finished = true;
+    const st = getState();
+    const outcome = computeManualSkipOutcome(manual);
+    const nextState = resolveChristmasEve(st, {
+      mode: 'manual',
+      hits: outcome.hits,
+      attempts: outcome.attempts,
+      maxStreak: outcome.maxStreak,
+      wastedGifts: outcome.wastedGifts,
+      pushCount: outcome.pushCount,
+      craftPolishBonus: typeof getCraftBonus === 'function' ? getCraftBonus() : 0,
     });
+    reset();
+    if (typeof onFinishRun === 'function') onFinishRun(nextState);
+  }
+
+  if (btnManualSkipEl) {
+    btnManualSkipEl.addEventListener('click', skipManualToSim);
   }
 
   return {
     startManual,
     startSimulate,
+    skipManualToSim,
     dropGift,
     pushReindeer,
     step,

@@ -20,6 +20,12 @@ function esc(str) {
     .replace(/"/g, '&quot;');
 }
 
+function formatSignedDelta(val) {
+  const num = Math.round((Number(val) || 0) * 100) / 100;
+  const fixed = Number.isInteger(num) ? String(num) : num.toFixed(1).replace(/\.0$/, '');
+  return num >= 0 ? `+${fixed}` : fixed;
+}
+
 /**
  * Renders the 640x360 16-bit Dynasty Keepsake Postcard to an offscreen canvas
  * and triggers an instant PNG download.
@@ -56,6 +62,8 @@ export function createAlmanacController({
   onNextChristmas,
 }) {
   let liveChronicleCanvas = null;
+  let showAllEvents = false;
+  let lastRenderedYear = null;
 
   function draw(time) {
     const st = getState();
@@ -84,6 +92,8 @@ export function createAlmanacController({
     if (!st) return;
     playHearthPop();
     liveChronicleCanvas = null;
+    showAllEvents = false;
+    lastRenderedYear = null;
     if (typeof onNextChristmas === 'function') {
       onNextChristmas();
     }
@@ -93,6 +103,11 @@ export function createAlmanacController({
     const st = getState();
     const r = st?.lastReport;
     if (!containerEl || !st || !r) return;
+
+    if (lastRenderedYear !== r.year) {
+      showAllEvents = false;
+      lastRenderedYear = r.year;
+    }
 
     const beliefBeforeRounded = Math.round(Number(r.beliefBefore) || 0);
     const beliefAfterRounded = Math.round(Number(r.beliefAfter) || 0);
@@ -240,17 +255,36 @@ export function createAlmanacController({
       `
       : '';
 
-    const eventsHtml = remainingEvents
-      .slice(0, featuredLetter ? 4 : 6)
+    const defaultEventLimit = featuredLetter ? 4 : 6;
+    const hasMoreEvents = remainingEvents.length > defaultEventLimit;
+    const visibleEvents = showAllEvents
+      ? remainingEvents
+      : remainingEvents.slice(0, defaultEventLimit);
+
+    const eventsHtml = visibleEvents
       .map((ev) => `<div class="debrief-event-item">${esc(ev)}</div>`)
       .join('');
+
+    const toggleEventsHtml = hasMoreEvents
+      ? `<button id="btn-chronicle-toggle-events" type="button" class="snes-btn snes-btn-sm" style="margin-top:6px; align-self:flex-start;">
+          ${showAllEvents ? `SHOW FEWER (${defaultEventLimit})` : `SHOW ALL (${remainingEvents.length})`}
+        </button>`
+      : '';
+
+    const breakdownItems = Array.isArray(r.beliefBreakdown) ? r.beliefBreakdown : [];
+    const breakdownLineHtml =
+      breakdownItems.length > 0
+        ? `<div class="chronicle-belief-breakdown"><strong>Breakdown:</strong> ${breakdownItems
+            .map((item) => `${esc(item.label)} ${esc(formatSignedDelta(item.value))}`)
+            .join(' · ')} = <strong>${esc(formatSignedDelta(r.beliefDelta))}</strong></div>`
+        : '';
 
     const showPostcardBtn = r.year >= 12;
 
     containerEl.innerHTML = `
       <header class="wood-header" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
         <div class="menu-brand">WINTER CHRONICLE — DECEMBER 26, YEAR ${r.year}</div>
-        <div>${esc(eraName)} · AUTO-SAVED TO SLOT 1</div>
+        <div>${esc(eraName)} · AUTO-SAVED</div>
       </header>
 
       ${banners.join('')}
@@ -266,6 +300,7 @@ export function createAlmanacController({
           <p class="chronicle-story-text">${esc(runNote)}</p>
           <div class="chronicle-ledger-lines">
             <div><strong>Belief:</strong> ${beliefBeforeRounded}% → ${beliefAfterRounded}% (${deltaSign}${roundedDelta}%)</div>
+            ${breakdownLineHtml}
             <div><strong>Presents Delivered:</strong> ${r.giftsDelivered} of ~${r.demand} wished${r.wastedGifts > 0 ? ` (${r.wastedGifts} lost in snowdrifts)` : ''}</div>
             <div><strong>Larder &amp; Reindeer:</strong> ${r.foodShortfall > 0 ? `Short ${r.foodShortfall} rations` : 'Crew well fed'} · Stamina ${r.reindeerStamina ?? 100}%</div>
           </div>
@@ -274,9 +309,10 @@ export function createAlmanacController({
         <div class="chronicle-page-right">
           <div class="panel-heading">VILLAGE, HEIRLOOM &amp; CREW NOTES</div>
           ${featuredLetterHtml}
-          <div class="chronicle-events-list">
+          <div class="chronicle-events-list" style="overflow-y:auto; max-height:245px;">
             ${eventsHtml || '<div class="debrief-event-item">Snow settled quietly across the valley.</div>'}
           </div>
+          ${toggleEventsHtml}
         </div>
       </div>
 
@@ -295,6 +331,15 @@ export function createAlmanacController({
         </button>
       </div>
     `;
+
+    const toggleEventsBtn = containerEl.querySelector('#btn-chronicle-toggle-events');
+    if (toggleEventsBtn) {
+      toggleEventsBtn.addEventListener('click', () => {
+        playClick();
+        showAllEvents = !showAllEvents;
+        render();
+      });
+    }
 
     const xrayBtn = containerEl.querySelector('#btn-debrief-xray');
     if (xrayBtn) {

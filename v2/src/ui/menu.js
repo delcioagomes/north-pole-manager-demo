@@ -140,6 +140,13 @@ export function deleteSaveSlot(slotIndex) {
   }
 }
 
+export function findFirstEmptySaveSlot() {
+  for (let i = 0; i < SLOT_KEYS.length; i++) {
+    if (!readSaveSlot(i)) return i;
+  }
+  return -1;
+}
+
 export function parseCustomSeed(raw) {
   const cleaned = String(raw || '')
     .trim()
@@ -177,6 +184,8 @@ export function createMenuController({
   btnCloseOptionsEl,
   getState,
   setState,
+  getActiveSaveSlot,
+  setActiveSaveSlot,
   isHubScreen,
   onStartState,
   onShowTitle,
@@ -184,12 +193,71 @@ export function createMenuController({
   onRenderHub,
 }) {
   let menuTab = 'campaign'; // 'campaign' | 'create_santa' | 'saves' | 'options'
+  let campaignFocusMode = 'continue'; // 'continue' | 'cards'
+  let overwriteChooserOpen = false;
+  let pendingDeleteSlot = null;
+  let pendingDeleteTimer = null;
+  let pendingOverwriteSlot = null;
+  let pendingOverwriteTimer = null;
   let skipDawnStart = false;
   let customSeedInput = '';
   let saveModalOpen = false;
   let optionsModalOpen = false;
   let diffCanvases = new Map();
   let santaCreatorCanvas = null;
+
+  function clearPendingDelete() {
+    if (pendingDeleteTimer) {
+      clearTimeout(pendingDeleteTimer);
+      pendingDeleteTimer = null;
+    }
+    pendingDeleteSlot = null;
+  }
+
+  function clearPendingOverwrite() {
+    if (pendingOverwriteTimer) {
+      clearTimeout(pendingOverwriteTimer);
+      pendingOverwriteTimer = null;
+    }
+    pendingOverwriteSlot = null;
+  }
+
+  function findContinueSlot() {
+    const active = typeof getActiveSaveSlot === 'function' ? getActiveSaveSlot() : null;
+    if (Number.isInteger(active) && active >= 0 && active < SLOT_KEYS.length) {
+      const savedActive = readSaveSlot(active);
+      if (savedActive) return { idx: active, state: savedActive };
+    }
+    for (let i = 0; i < SLOT_KEYS.length; i++) {
+      const saved = readSaveSlot(i);
+      if (saved) return { idx: i, state: saved };
+    }
+    return null;
+  }
+
+  function syncContinueFocusUI() {
+    const cont = findContinueSlot();
+    const shouldFocusContinue = menuTab === 'campaign' && Boolean(cont) && campaignFocusMode === 'continue';
+    menuBtnContinueEl.classList.toggle('snes-focused', shouldFocusContinue);
+    const hintEl = menuContentEl.querySelector('#menu-campaign-hint');
+    if (hintEl) {
+      hintEl.textContent = shouldFocusContinue
+        ? '[ENTER] CONTINUE SAVE · [←/→] NEW CAMPAIGN'
+        : '[←/→] SELECT · [A / ENTER] START';
+    }
+  }
+
+  function continueLatestSave() {
+    const cont = findContinueSlot();
+    if (!cont) return false;
+    unlockAudio();
+    if (isMusicEnabled()) startMusic();
+    playSleighBell();
+    if (cont.state.era >= 2) markDawnCleared();
+    if (typeof setActiveSaveSlot === 'function') setActiveSaveSlot(cont.idx);
+    onStartState(cont.state, `Santa: "Welcome back to Year ${cont.state.year}!"`, cont.idx);
+    return true;
+  }
 
   const SANTA_CREATOR_BASE = 6;
   const SANTA_CREATOR_BONUS_POOL = 6;
@@ -225,6 +293,7 @@ export function createMenuController({
     playClick();
     creatorSantaName = 'Original Santa';
     resetCreatorStats();
+    overwriteChooserOpen = false;
     menuTab = 'create_santa';
     renderMenu();
   }
@@ -265,15 +334,8 @@ export function createMenuController({
 
   function confirmCreatorAction() {
     if (menuTab !== 'create_santa') return false;
-    if (creatorCursorIndex === SANTA_STAT_KEYS.length || getCreatorPointsLeft() === 0) {
-      launchSelectedCampaign();
-      return true;
-    }
-    // If points remain and focused on a stat, allocate +1 point
-    const key = SANTA_STAT_KEYS[creatorCursorIndex];
-    if (!adjustCreatorStat(key, 1)) {
-      launchSelectedCampaign();
-    }
+    if (overwriteChooserOpen) return false;
+    launchSelectedCampaign();
     return true;
   }
 
@@ -300,7 +362,20 @@ export function createMenuController({
     }
   }
 
-  function launchSelectedCampaign() {
+  function launchSelectedCampaign(forcedSlotIndex = null) {
+    let targetSlot = forcedSlotIndex;
+    if (targetSlot === null || targetSlot === undefined) {
+      const emptyIdx = findFirstEmptySaveSlot();
+      if (emptyIdx === -1) {
+        playClick();
+        overwriteChooserOpen = true;
+        renderMenuSantaCreator();
+        return;
+      }
+      targetSlot = emptyIdx;
+    }
+
+    overwriteChooserOpen = false;
     const dawnCleared = isDawnCleared();
     const useFastStart = dawnCleared && skipDawnStart;
     unlockAudio();
@@ -313,11 +388,12 @@ export function createMenuController({
       santaName: chosenName,
       santaStats: { ...creatorStats },
     });
-    writeSaveSlot(0, nextState);
+    if (typeof setActiveSaveSlot === 'function') setActiveSaveSlot(targetSlot);
+    writeSaveSlot(targetSlot, nextState);
     const bark = useFastStart
       ? 'Age 2 Ready: Letters, Upgrades & Wooden Toys open!'
       : 'Pick an empty plot to build Quarters or Workshop!';
-    onStartState(nextState, bark);
+    onStartState(nextState, bark, targetSlot);
   }
 
   function syncDifficultySelectionUI() {
@@ -335,6 +411,7 @@ export function createMenuController({
 
   function moveDifficultySelection(dir) {
     if (menuTab !== 'campaign') return false;
+    campaignFocusMode = 'cards';
     const idx = MENU_DIFFICULTY_CARDS.findIndex((c) => c.id === settings.difficulty);
     const cur = idx >= 0 ? idx : 1;
     const nextIdx = (cur + (dir > 0 ? 1 : -1) + MENU_DIFFICULTY_CARDS.length) % MENU_DIFFICULTY_CARDS.length;
@@ -342,6 +419,26 @@ export function createMenuController({
     saveSettings(settings);
     playClick();
     syncDifficultySelectionUI();
+    syncContinueFocusUI();
+    return true;
+  }
+
+  function confirmCampaignAction() {
+    if (menuTab !== 'campaign') return false;
+    if (campaignFocusMode === 'continue' && findContinueSlot()) {
+      return continueLatestSave();
+    }
+    openSantaCreator();
+    return true;
+  }
+
+  function setCampaignFocusMode(mode) {
+    if (menuTab !== 'campaign') return false;
+    if (mode === 'continue' && !findContinueSlot()) return false;
+    if (campaignFocusMode === mode) return false;
+    campaignFocusMode = mode;
+    playClick();
+    syncContinueFocusUI();
     return true;
   }
 
@@ -462,7 +559,7 @@ export function createMenuController({
     menuContentEl.innerHTML = `
       <div class="menu-campaign-head">
         <h2 class="menu-section-title">CHOOSE WINTER CHALLENGE</h2>
-        <span class="menu-control-hint">[←/→] SELECT · [A / ENTER] START</span>
+        <span id="menu-campaign-hint" class="menu-control-hint">[←/→] SELECT · [A / ENTER] START</span>
       </div>
       <div class="difficulty-visual-grid">${diffCards}</div>
       <div class="menu-cta-bar">
@@ -493,9 +590,11 @@ export function createMenuController({
     menuContentEl.querySelectorAll('[data-diff]').forEach((btn) => {
       btn.addEventListener('click', () => {
         playClick();
+        campaignFocusMode = 'cards';
         settings.difficulty = btn.getAttribute('data-diff');
         saveSettings(settings);
         syncDifficultySelectionUI();
+        syncContinueFocusUI();
       });
     });
 
@@ -540,6 +639,21 @@ export function createMenuController({
       `;
     }).join('');
 
+    const overwriteChooserHtml = overwriteChooserOpen
+      ? `
+      <div id="menu-overwrite-chooser" class="audio-controls-box" style="margin-top:8px; border:2px solid #d4a442; background:rgba(92,24,24,0.92); color:#fff7e6; flex-direction:column; align-items:stretch; gap:8px; padding:10px 14px;">
+        <div style="font-weight:700; color:#ffd77a;">All 3 save slots are full — choose which slot to overwrite:</div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          ${SLOT_KEYS.map((_, idx) => {
+            const s = readSaveSlot(idx);
+            const meta = s ? `Yr ${s.year} · ${Math.round(s.belief)}%` : 'Empty';
+            return `<button type="button" class="snes-btn snes-btn-primary snes-btn-sm" data-overwrite-new-slot="${idx}">SLOT ${idx + 1} (${esc(meta)})</button>`;
+          }).join('')}
+          <button type="button" id="btn-cancel-overwrite-new" class="snes-btn snes-btn-muted snes-btn-sm">CANCEL</button>
+        </div>
+      </div>`
+      : '';
+
     menuContentEl.innerHTML = `
       <div class="menu-campaign-head">
         <h2 class="menu-section-title">CREATE YOUR SANTA — ${esc(selectedCard.shortTitle)}</h2>
@@ -566,6 +680,7 @@ export function createMenuController({
           </div>
         </div>
       </div>
+      ${overwriteChooserHtml}
       <div class="menu-cta-bar">
         <button id="btn-creator-back" class="snes-btn snes-btn-muted" type="button">← BACK TO CHALLENGE</button>
         <div style="display:flex; align-items:center; gap:10px;">
@@ -605,6 +720,7 @@ export function createMenuController({
 
     menuContentEl.querySelector('#btn-creator-back').addEventListener('click', () => {
       playClick();
+      overwriteChooserOpen = false;
       menuTab = 'campaign';
       renderMenu();
     });
@@ -618,6 +734,22 @@ export function createMenuController({
     menuContentEl.querySelector('#btn-light-hearth').addEventListener('click', () => {
       launchSelectedCampaign();
     });
+
+    menuContentEl.querySelectorAll('[data-overwrite-new-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-overwrite-new-slot'));
+        launchSelectedCampaign(idx);
+      });
+    });
+
+    const cancelOverwriteBtn = menuContentEl.querySelector('#btn-cancel-overwrite-new');
+    if (cancelOverwriteBtn) {
+      cancelOverwriteBtn.addEventListener('click', () => {
+        playClick();
+        overwriteChooserOpen = false;
+        renderMenuSantaCreator();
+      });
+    }
   }
 
   function renderMenuSaves() {
@@ -638,6 +770,7 @@ export function createMenuController({
       }
       const eraName = ERAS[saved.era]?.name || `Era ${saved.era}`;
       const diffLabel = resolveDifficulty(saved.difficulty).label;
+      const isConfirmingDelete = pendingDeleteSlot === idx;
       return `
         <div class="save-slot-row">
           <div class="save-slot-meta">
@@ -646,7 +779,7 @@ export function createMenuController({
           </div>
           <div class="save-slot-actions">
             <button type="button" class="snes-btn snes-btn-pine snes-btn-sm" data-load-slot="${idx}">LOAD</button>
-            <button type="button" class="snes-btn snes-btn-primary snes-btn-sm" data-del-slot="${idx}">DELETE</button>
+            <button type="button" class="snes-btn snes-btn-primary snes-btn-sm" data-del-slot="${idx}" ${isConfirmingDelete ? 'style="background:#a31621; border-color:#ffd77a; box-shadow:0 0 0 2px #ff5a5f;"' : ''}>${isConfirmingDelete ? 'CONFIRM DELETE?' : 'DELETE'}</button>
           </div>
         </div>
       `;
@@ -655,13 +788,14 @@ export function createMenuController({
     menuContentEl.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:12px;">
         <h2 class="menu-section-title">SAVED GAMES (3 LOCAL SLOTS)</h2>
-        <p class="menu-lead">Slot 1 auto-saves after every December 26 Winter Chronicle.</p>
+        <p class="menu-lead">Active slot auto-saves after every committed action and December 26 Winter Chronicle.</p>
         <div class="save-slot-list">${rows}</div>
       </div>
     `;
 
     menuContentEl.querySelectorAll('[data-load-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        clearPendingDelete();
         const idx = Number(btn.getAttribute('data-load-slot'));
         const loaded = readSaveSlot(idx);
         if (!loaded) return;
@@ -669,7 +803,8 @@ export function createMenuController({
         if (isMusicEnabled()) startMusic();
         playSleighBell();
         if (loaded.era >= 2) markDawnCleared();
-        onStartState(loaded, `Santa: "Back to Year ${loaded.year}. Let's check the hearth."`);
+        if (typeof setActiveSaveSlot === 'function') setActiveSaveSlot(idx);
+        onStartState(loaded, `Santa: "Back to Year ${loaded.year}. Let's check the hearth."`, idx);
       });
     });
 
@@ -677,8 +812,20 @@ export function createMenuController({
       btn.addEventListener('click', () => {
         const idx = Number(btn.getAttribute('data-del-slot'));
         playClick();
-        deleteSaveSlot(idx);
-        renderMenu();
+        if (pendingDeleteSlot === idx) {
+          clearPendingDelete();
+          deleteSaveSlot(idx);
+          renderMenu();
+          return;
+        }
+        clearPendingDelete();
+        pendingDeleteSlot = idx;
+        pendingDeleteTimer = setTimeout(() => {
+          pendingDeleteSlot = null;
+          pendingDeleteTimer = null;
+          if (menuTab === 'saves') renderMenuSaves();
+        }, 4000);
+        renderMenuSaves();
       });
     });
   }
@@ -710,10 +857,13 @@ export function createMenuController({
   }
 
   function renderMenu() {
-    const slot1 = readSaveSlot(0);
-    menuBtnContinueEl.classList.toggle('hidden', !slot1);
-    if (slot1) {
-      menuBtnContinueEl.textContent = `CONTINUE SAVE (YR ${slot1.year})`;
+    if (menuTab !== 'saves') clearPendingDelete();
+    const cont = findContinueSlot();
+    menuBtnContinueEl.classList.toggle('hidden', !cont);
+    if (cont) {
+      menuBtnContinueEl.textContent = `CONTINUE SAVE (YR ${cont.state.year})`;
+    } else {
+      campaignFocusMode = 'cards';
     }
 
     const secondaryBar = menuBtnTitleEl?.parentElement;
@@ -737,33 +887,40 @@ export function createMenuController({
       santaCreatorCanvas = null;
       renderMenuOptions();
     }
+
+    syncContinueFocusUI();
   }
 
   function openSaveModal() {
     if (!getState()) return;
+    clearPendingOverwrite();
     saveModalOpen = true;
     modalSaveEl.classList.remove('hidden');
     renderSaveModal();
   }
 
   function closeSaveModal() {
+    clearPendingOverwrite();
     saveModalOpen = false;
     modalSaveEl.classList.add('hidden');
   }
 
   function renderSaveModal() {
+    const activeSlot = typeof getActiveSaveSlot === 'function' ? getActiveSaveSlot() : null;
     const rows = SLOT_KEYS.map((_, idx) => {
       const existing = readSaveSlot(idx);
       const label = existing
         ? `Year ${existing.year} · ${ERAS[existing.era]?.name || 'Era ' + existing.era} · ${Math.round(existing.belief)}% Belief`
         : 'Empty Slot';
+      const isConfirmingOverwrite = Boolean(existing) && pendingOverwriteSlot === idx;
+      const activeTag = activeSlot === idx ? ' · ACTIVE' : '';
       return `
         <div class="save-slot-row">
           <div class="save-slot-meta">
-            <strong>SLOT ${idx + 1}</strong>
+            <strong>SLOT ${idx + 1}${activeTag}</strong>
             <span>${esc(label)}</span>
           </div>
-          <button type="button" class="snes-btn snes-btn-pine snes-btn-sm" data-write-slot="${idx}">SAVE HERE</button>
+          <button type="button" class="snes-btn ${isConfirmingOverwrite ? 'snes-btn-primary' : 'snes-btn-pine'} snes-btn-sm" data-write-slot="${idx}" ${isConfirmingOverwrite ? 'style="background:#a31621; border-color:#ffd77a; box-shadow:0 0 0 2px #d4a442;"' : ''}>${isConfirmingOverwrite ? 'OVERWRITE SLOT?' : 'SAVE HERE'}</button>
         </div>
       `;
     }).join('');
@@ -774,6 +931,21 @@ export function createMenuController({
         const idx = Number(btn.getAttribute('data-write-slot'));
         const st = getState();
         if (!st) return;
+        const existing = readSaveSlot(idx);
+        if (existing && pendingOverwriteSlot !== idx) {
+          clearPendingOverwrite();
+          pendingOverwriteSlot = idx;
+          pendingOverwriteTimer = setTimeout(() => {
+            pendingOverwriteSlot = null;
+            pendingOverwriteTimer = null;
+            if (saveModalOpen) renderSaveModal();
+          }, 4000);
+          playClick();
+          renderSaveModal();
+          return;
+        }
+        clearPendingOverwrite();
+        if (typeof setActiveSaveSlot === 'function') setActiveSaveSlot(idx);
         writeSaveSlot(idx, st);
         playSleighBell();
         onSetBark(`Santa: "Saved Year ${st.year} ledger to Slot ${idx + 1}."`);
@@ -862,13 +1034,7 @@ export function createMenuController({
   });
 
   menuBtnContinueEl.addEventListener('click', () => {
-    const slot1 = readSaveSlot(0);
-    if (!slot1) return;
-    unlockAudio();
-    if (isMusicEnabled()) startMusic();
-    playSleighBell();
-    if (slot1.era >= 2) markDawnCleared();
-    onStartState(slot1, `Santa: "Welcome back to Year ${slot1.year}!"`);
+    continueLatestSave();
   });
 
   menuBtnSavesEl.addEventListener('click', () => {
@@ -901,11 +1067,25 @@ export function createMenuController({
   return {
     setTab: (tab) => {
       menuTab = tab;
+      if (tab === 'campaign') {
+        overwriteChooserOpen = false;
+        campaignFocusMode = findContinueSlot() ? 'continue' : 'cards';
+      }
     },
     getTab: () => menuTab,
     renderMenu,
     drawMenuCanvases,
     moveDifficultySelection,
+    confirmCampaignAction,
+    setCampaignFocusMode,
+    isOverwriteChooserOpen: () => overwriteChooserOpen,
+    cancelOverwriteChooser: () => {
+      if (!overwriteChooserOpen) return false;
+      overwriteChooserOpen = false;
+      playClick();
+      renderMenuSantaCreator();
+      return true;
+    },
     openSantaCreator,
     moveCreatorCursor,
     adjustFocusedCreatorStat,

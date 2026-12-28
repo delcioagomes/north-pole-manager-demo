@@ -1459,43 +1459,85 @@ export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = nul
   const region = letter.region || letter.town || 'Pinehollow';
   drawMiniKidPortrait(ctx, px0 + 16, py0 + 16, portSize, pal, letter.id || sender, sender);
 
-  // Header metadata
+  // Header metadata (zero truncation: split Name and (Region, Age X) onto clean wrapped lines)
   const textX = px0 + portSize + (bigDesk ? 32 : 18);
+  const headerMaxW = Math.max(120, px0 + pw - textX - (bigDesk ? 22 : 14));
+  const rawSender = String(sender || '').trim();
+  const parenMatch = rawSender.match(/^(.+?)\s*\((.+)\)\s*$/);
+  const senderName = parenMatch ? parenMatch[1].trim() : rawSender;
+  const senderMeta = parenMatch ? parenMatch[2].trim() : '';
+
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
+  let headerY = py0 + (bigDesk ? 16 : 10);
+
   ctx.font = bigDesk ? 'bold 22px monospace' : 'bold 14px monospace';
   ctx.fillStyle = pal.ink;
-  ctx.fillText(String(sender).slice(0, 28), textX, py0 + (bigDesk ? 18 : 12));
+  const nameLines = wrapLines(ctx, senderName, headerMaxW, 2);
+  const nameStep = bigDesk ? 25 : 16;
+  for (const nl of nameLines) {
+    ctx.fillText(nl, textX, headerY);
+    headerY += nameStep;
+  }
+
+  if (senderMeta) {
+    ctx.font = bigDesk ? 'bold 15px monospace' : 'bold 14px monospace';
+    ctx.fillStyle = pal.woodMid;
+    const metaLines = wrapLines(ctx, senderMeta, headerMaxW, 2);
+    const metaStep = bigDesk ? 20 : 16;
+    for (const ml of metaLines) {
+      ctx.fillText(ml, textX, headerY);
+      headerY += metaStep;
+    }
+  }
 
   ctx.font = bigDesk ? 'bold 15px monospace' : '14px monospace';
   ctx.fillStyle = pal.woodMid;
-  ctx.fillText(`FROM: ${String(region).toUpperCase()}`, textX, py0 + (bigDesk ? 48 : 30));
+  const fromLine = `FROM: ${String(region).toUpperCase()}`;
+  const fromLines = wrapLines(ctx, fromLine, headerMaxW, 2);
+  const fromStep = bigDesk ? 20 : 16;
+  for (const fl of fromLines) {
+    ctx.fillText(fl, textX, headerY);
+    headerY += fromStep;
+  }
 
   if (letter.wish) {
     ctx.font = bigDesk ? 'bold 16px monospace' : 'bold 14px monospace';
     ctx.fillStyle = pal.crimson;
-    ctx.fillText(`WISH: ${String(letter.wish).slice(0, 26)}`, textX, py0 + (bigDesk ? 74 : 48));
+    const wishLines = wrapLines(ctx, `WISH: ${String(letter.wish)}`, headerMaxW, 2);
+    const wishStep = bigDesk ? 20 : 16;
+    for (const wl of wishLines) {
+      ctx.fillText(wl, textX, headerY);
+      headerY += wishStep;
+    }
   }
 
-  // Letter body text
+  // Letter body text (full wrap, zero truncation)
   ctx.font = bigDesk ? '19px monospace' : '14px monospace';
   ctx.fillStyle = pal.ink;
   const body = letter.text || letter.body || 'Dear Santa, I shared my scarf with my sister and fed the stray dog.';
-  const lineStep = bigDesk ? 28 : 18;
-  const lines = wrapLines(ctx, body, pw - (bigDesk ? 44 : 26), bigDesk ? 5 : 4);
+  const lineStep = bigDesk ? 26 : 18;
+  const bodyStartY = Math.max(py0 + portSize + (bigDesk ? 28 : 18), headerY + (bigDesk ? 10 : 6));
+  const lines = wrapLines(ctx, body, pw - (bigDesk ? 44 : 26), 6);
   lines.forEach((line, idx) => {
-    ctx.fillText(line, px0 + (bigDesk ? 22 : 14), py0 + portSize + (bigDesk ? 36 : 20) + idx * lineStep);
+    ctx.fillText(line, px0 + (bigDesk ? 22 : 14), bodyStartY + idx * lineStep);
   });
 
-  // Optional moral/deed footnote
+  // Optional moral/deed footnote (full word-wrap across up to 3-4 lines, zero truncation, clears wax seal)
   if (letter.deed || letter.note) {
     ctx.font = bigDesk ? 'bold 15px monospace' : 'bold 14px monospace';
     ctx.fillStyle = pal.pine;
-    ctx.fillText(
-      `ELF NOTE: ${String(letter.deed || letter.note).slice(0, bigDesk ? 62 : 34)}`,
-      px0 + (bigDesk ? 22 : 14),
-      py0 + ph - (bigDesk ? 34 : 24)
+    const noteText = `ELF NOTE: ${String(letter.deed || letter.note)}`;
+    const noteMaxW = Math.max(140, pw - (bigDesk ? 168 : 102));
+    const noteLines = wrapLines(ctx, noteText, noteMaxW, 4);
+    const noteStep = bigDesk ? 20 : 16;
+    const noteStartY = Math.max(
+      bodyStartY + lines.length * lineStep + (bigDesk ? 10 : 6),
+      py0 + ph - (bigDesk ? 16 : 12) - noteLines.length * noteStep
     );
+    noteLines.forEach((nl, idx) => {
+      ctx.fillText(nl, px0 + (bigDesk ? 22 : 14), noteStartY + idx * noteStep);
+    });
   }
 
   // 4. Physical Wax Seal Stamp (animated if stampAnim or letter.decision is set)

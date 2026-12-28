@@ -153,6 +153,7 @@ export const DELIVERY_MODES = {
     id: 'solo',
     label: 'Solo Santa Run',
     beliefMult: 1.12,
+    speedMult: 1.0,
     fatigueCost: 12,
     helperStress: 0,
     desc: '+12% Belief magic (kids hear Santa himself), heavier sleigh fatigue.',
@@ -161,9 +162,10 @@ export const DELIVERY_MODES = {
     id: 'split',
     label: 'Split Elf Squad',
     beliefMult: 0.92,
+    speedMult: 1.15,
     fatigueCost: 4,
     helperStress: 9,
-    desc: 'Easier coverage and low fatigue, but -8% Santa magic and elf stress.',
+    desc: '+15% faster sleigh and low fatigue, but -8% Santa magic and elf stress.',
   },
 };
 
@@ -182,7 +184,7 @@ export const SLEIGH_TUNES = {
     speedMod: 1.25,
     capacityMod: 0.88,
     windowMod: 1.18,
-    desc: '+18% drop window, -12% sack capacity.',
+    desc: '+25% speed, +18% wider drop window, -12% sack capacity.',
   },
   heavy: {
     id: 'heavy',
@@ -190,7 +192,7 @@ export const SLEIGH_TUNES = {
     speedMod: 0.84,
     capacityMod: 1.25,
     windowMod: 0.88,
-    desc: '+25% sack capacity, tighter drop windows.',
+    desc: '+25% sack capacity, slower glide & tighter drop windows.',
   },
 };
 
@@ -266,7 +268,7 @@ export const ELF_RANK_XP = [0, 30, 75, 140];
 export const ELF_TRAITS = {
   Perfectionist: '+1.5 Belief quality when crafting; +15% fatigue gain when overworked.',
   'Night Owl': 'Gains +4 bonus XP on late winter shifts and resists midnight fatigue.',
-  'Sweet Tooth': 'Restores +6 extra fatigue & morale when paired near the Elf Mess Hall.',
+  'Sweet Tooth': '+4 morale when Food >= 10, -3 when Food is low (+6 rest recovery).',
   'Steady Hands': 'Reduces crafting waste and adds steady workshop consistency.',
   Cheerleader: 'Lifts nearby room morale by +3 whenever well-rested.',
   Tinkerer: 'Salvages +1 extra Gear or Magic Dust from workshop benches.',
@@ -1498,5 +1500,36 @@ export const PRESENT_RECIPES = [
     cheerBonus: 0,
     mallReduction: 8,
     desc: '2 Gears + 2 Magic + 1 Cloth + 2 Plastics → +4 Gifts, -8% Mall Pressure & +6% Belief.',
+  },
+];
+
+export const SUPPLY_TRADES = [
+  {
+    id: 'food_to_wood',
+    label: '6 Food → 4 Wood',
+    minEra: 1,
+    give: { resource: 'food', amount: 6 },
+    receive: { resource: 'wood', amount: 4 },
+  },
+  {
+    id: 'wood_to_food',
+    label: '4 Wood → 6 Food',
+    minEra: 1,
+    give: { resource: 'wood', amount: 4 },
+    receive: { resource: 'food', amount: 6 },
+  },
+  {
+    id: 'metal_to_wood',
+    label: '3 Metal → 4 Wood',
+    minEra: 3,
+    give: { resource: 'metal', amount: 3 },
+    receive: { resource: 'wood', amount: 4 },
+  },
+  {
+    id: 'plastic_to_wood',
+    label: '3 Plastic → 4 Wood',
+    minEra: 4,
+    give: { resource: 'plastics', amount: 3 },
+    receive: { resource: 'wood', amount: 4 },
   },
 ];

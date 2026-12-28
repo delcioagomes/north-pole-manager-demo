@@ -25,6 +25,26 @@ function esc(str) {
     .replace(/"/g, '&quot;');
 }
 
+export function getXrayBeliefZone(belief) {
+  const b = Number.isFinite(Number(belief)) ? Number(belief) : 0;
+  if (b < 25) {
+    return { id: 'fading', label: 'FADING HEARTH (< 25%)', showComplacency: false };
+  }
+  if (b < 50) {
+    return { id: 'fragile', label: 'FRAGILE BELIEF (25–49%)', showComplacency: false };
+  }
+  if (b <= 80) {
+    return { id: 'thriving', label: 'THRIVING ZONE (50–80%)', showComplacency: false };
+  }
+  return { id: 'high', label: 'HIGH BELIEF (> 80%) · COMPLACENCY ACTIVE', showComplacency: true };
+}
+
+function formatSignedDelta(val) {
+  const num = Math.round((Number(val) || 0) * 100) / 100;
+  const fixed = Number.isInteger(num) ? String(num) : num.toFixed(1).replace(/\.0$/, '');
+  return num >= 0 ? `+${fixed}` : fixed;
+}
+
 export function drawXrayBeliefChart(canvas, history, palKey) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -48,12 +68,12 @@ export function drawXrayBeliefChart(canvas, history, palKey) {
 
   const yFor = (pct) => Math.round(padT + plotH * (1 - Math.max(0, Math.min(100, pct)) / 100));
 
-  // Thriving Zone band (50% - 85%)
-  const y85 = yFor(85);
+  // Thriving Zone band (50% - 80%)
+  const y80 = yFor(80);
   const y50 = yFor(50);
   ctx.fillStyle = pal.pine;
   ctx.globalAlpha = 0.24;
-  ctx.fillRect(padL, y85, plotW, y50 - y85);
+  ctx.fillRect(padL, y80, plotW, y50 - y80);
   ctx.globalAlpha = 1;
 
   // Horizontal guide lines (25, 50, 75)
@@ -145,7 +165,7 @@ export function drawXrayBeliefChart(canvas, history, palKey) {
   ctx.textBaseline = 'top';
   ctx.fillStyle = pal.gold;
   ctx.fillText(
-    hasMalls ? 'GOLD: BELIEF · RED: MALLS · THRIVING (50–85%)' : 'GOLD: BELIEF · THRIVING ZONE (50–85%)',
+    hasMalls ? 'GOLD: BELIEF · RED: MALLS · THRIVING (50–80%)' : 'GOLD: BELIEF · THRIVING ZONE (50–80%)',
     w - 10,
     2
   );
@@ -183,6 +203,16 @@ export function renderXrayLedger(container, st, paletteKey) {
   const mode = DELIVERY_MODES[st.preFlight.deliveryMode] || DELIVERY_MODES.solo;
   const totalUpkeep = Math.round(st.helpers.reduce((s, h) => s + h.upkeep, 0) * diff.elfUpkeepMod);
   const lastG = st.lastReport ? st.lastReport.G.toFixed(2) : 'N/A';
+  const beliefZone = getXrayBeliefZone(st.belief);
+  const breakdownItems = Array.isArray(st.lastReport?.beliefBreakdown)
+    ? st.lastReport.beliefBreakdown
+    : [];
+  const breakdownHtml =
+    breakdownItems.length > 0
+      ? `<div>Last Winter Belief Delta: <strong>${breakdownItems
+          .map((item) => `${esc(item.label)} ${esc(formatSignedDelta(item.value))}`)
+          .join(' · ')} = ${esc(formatSignedDelta(st.lastReport.beliefDelta))}</strong></div>`
+      : '';
   const legacy = evaluateDynastyLegacy(st);
   const toyTierDef = TOY_TIERS[st.toyTier || 1] || TOY_TIERS[1];
   const woodStock = st.economy?.wood ?? st.resources.materials;
@@ -235,8 +265,13 @@ export function renderXrayLedger(container, st, paletteKey) {
     <div class="xray-grid">
       <div class="xray-card">
         <h3>BELIEF DRIVERS (INVERTED-U)</h3>
-        <div>Current Belief: <strong>${Math.round(st.belief)}%</strong> · <strong>THRIVING ZONE (50–85%)</strong></div>
-        <div class="xray-complacency-note">Above 80% Belief: natural complacency pulls harder — stay active!</div>
+        <div>Current Belief: <strong>${Math.round(st.belief)}%</strong> · <strong>${esc(beliefZone.label)}</strong></div>
+        ${
+          beliefZone.showComplacency
+            ? '<div class="xray-complacency-note">Above 80% Belief: natural complacency pulls harder — stay active!</div>'
+            : ''
+        }
+        ${breakdownHtml}
         <div>Forecast Generosity Ratio (G): <strong>${forecast.minRatio.toFixed(2)} – ${forecast.maxRatio.toFixed(2)}</strong> (Target ~1.00)</div>
         <div>Last Winter Exact Ratio (G): <strong>${lastG}</strong></div>
         <div>Delivery Mode: <strong>${esc(mode.label)}</strong> (${Math.round(mode.beliefMult * 100)}% magic)</div>
@@ -255,10 +290,11 @@ export function renderXrayLedger(container, st, paletteKey) {
     </div>
 
     <div class="legacy-seal-banner">
-      <span class="legacy-seal-badge">${legacy.unlocked ? 'DYNASTY SEAL' : 'LEGACY PREVIEW'}</span>
+      <span class="legacy-seal-badge">${legacy.unlocked ? 'DYNASTY SEAL' : 'PROJECTED LEGACY'}</span>
       <div class="legacy-seal-body">
-        <div class="legacy-seal-title">${esc(legacy.title)}</div>
+        <div class="legacy-seal-title">${legacy.unlocked ? 'Final Legacy' : 'Projected Legacy'}: ${esc(legacy.title)}</div>
         <div class="legacy-seal-epitaph">${esc(legacy.epitaph)}</div>
+        ${legacy.requirement ? `<div class="legacy-seal-req">${esc(legacy.requirement)}</div>` : ''}
       </div>
       <button id="btn-xray-postcard" type="button" class="snes-btn snes-btn-primary snes-btn-sm">SAVE DYNASTY POSTCARD (PNG)</button>
     </div>

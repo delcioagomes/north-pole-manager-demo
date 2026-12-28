@@ -26,9 +26,10 @@ import {
   SANTA_STAT_KEYS,
   SANTA_STAT_LABELS,
   ECONOMY_TIERS,
+  SUPPLY_TRADES,
 } from './data.js';
 
-export { SANTA_STAT_KEYS, SANTA_STAT_LABELS, HQ_ROOM_SIZES, ECONOMY_TIERS };
+export { SANTA_STAT_KEYS, SANTA_STAT_LABELS, HQ_ROOM_SIZES, ECONOMY_TIERS, SUPPLY_TRADES };
 
 export function mulberry32(seed) {
   let a = (Number(seed) >>> 0) || 1;
@@ -109,6 +110,9 @@ function syncEconomy(state) {
   state.economy.wood = state.resources.materials;
   state.economy.metal = Math.max(0, Math.round(Number(state.economy.metal) || 0));
   state.economy.plastics = Math.max(0, Math.round(Number(state.economy.plastics) || 0));
+  if (state.stock && typeof state.stock === 'object') {
+    state.stock.wood = state.resources.materials;
+  }
   state.food = state.resources.food;
   state.materials = state.resources.materials;
   return state;
@@ -457,18 +461,160 @@ function findBestBuiltRoomForElf(hq, role) {
   return { row: 1, col: 2 };
 }
 
+function computeSingleRoomEffects(roomType, level = 1, size = 'small') {
+  const lvl = clamp(Math.floor(Number(level) || 1), 1, 3);
+  const sz = HQ_ROOM_SIZES[size] ? size : 'small';
+  const sizeDef = HQ_ROOM_SIZES[sz];
+  const sizeTier = sz === 'large' ? 3 : sz === 'medium' ? 2 : 1;
+  const sizeBonus = sizeDef.capacityBonus || 0;
+
+  switch (roomType) {
+    case 'workshop': {
+      const bonusGifts = Math.max(0, lvl - 1);
+      const craftPct = Math.round(100 * (1 + sizeBonus));
+      return {
+        bonusGifts,
+        sizeBonus,
+        summary: bonusGifts > 0 ? `${craftPct}% Craft, +${bonusGifts} Gifts` : `${craftPct}% Craft`,
+      };
+    }
+    case 'packaging': {
+      const bonusGifts = lvl;
+      const craftPct = Math.round(sizeBonus * 50);
+      return {
+        bonusGifts,
+        sizeBonus,
+        summary: craftPct > 0 ? `+${bonusGifts} Gifts, +${craftPct}% Craft` : `+${bonusGifts} Gifts`,
+      };
+    }
+    case 'sleigh_bay': {
+      const capFlat = (lvl - 1) * 2;
+      const deliveryEff = round2((lvl - 1) * 0.04);
+      const capPct = Math.round(sizeBonus * 40);
+      const delivPct = Math.round(deliveryEff * 100);
+      const capPart =
+        capFlat > 0 && capPct > 0
+          ? `+${capFlat} Cap (+${capPct}%)`
+          : capPct > 0
+            ? `+${capPct}% Cap`
+            : `+${capFlat} Cap`;
+      return {
+        capFlat,
+        deliveryEff,
+        sizeBonus,
+        summary: `${capPart}, +${delivPct}% Deliv`,
+      };
+    }
+    case 'stables': {
+      const bonusLevels = Math.max(0, lvl - 1);
+      const staminaRec = bonusLevels * 4 + Math.round(sizeBonus * 10);
+      const capPct = Math.round(sizeBonus * 40);
+      const speedPct = Math.round(sizeBonus * 15);
+      return {
+        bonusLevels,
+        sizeBonus,
+        summary: `+${staminaRec} Stam, +${capPct}% Cap, +${speedPct}% Spd`,
+      };
+    }
+    case 'quarters': {
+      const santaRecover = Math.round((30 + lvl * 10) * (1 + sizeBonus * 0.5));
+      const passiveFatigueTrim = (lvl - 1) * 2 + Math.round(sizeBonus * 4);
+      return {
+        lvl,
+        sizeBonus,
+        santaRecover,
+        passiveFatigueTrim,
+        summary: `-${santaRecover} Rest Fat, -${passiveFatigueTrim} Flight Fat`,
+      };
+    }
+    case 'kitchen': {
+      const foodPerYear = Math.round(5 * (sizeDef.outputMult || 1.0)) + Math.max(0, lvl - 1);
+      return {
+        foodPerYear,
+        summary: `+${foodPerYear} Food/yr`,
+      };
+    }
+    case 'dormitory': {
+      const beds = sz === 'large' ? 6 : sz === 'medium' ? 4 : 2;
+      const moraleBonus = (lvl - 1) * 3;
+      const fatigueRecovery = (lvl - 1) * 4;
+      return {
+        beds,
+        moraleBonus,
+        fatigueRecovery,
+        summary: `+${beds} Beds, +${moraleBonus} Mor, -${fatigueRecovery} Fat`,
+      };
+    }
+    case 'mess_hall': {
+      const foodSave = Math.min(3, Math.ceil((sizeTier + lvl - 1) / 2));
+      const moraleBonus = sizeTier + lvl * 2 - 1;
+      return {
+        foodSave,
+        moraleBonus,
+        sizeBonus,
+        summary: `-${foodSave} Food/yr, +${moraleBonus} Mor`,
+      };
+    }
+    case 'mailroom': {
+      const woodSalvage = Math.min(3, Math.ceil((sizeTier + lvl - 1) / 2));
+      const letterBelief = round2(1 + (sizeTier - 1) * 0.5 + (lvl - 1) * 0.5);
+      return {
+        woodSalvage,
+        letterBelief,
+        sizeBonus,
+        summary: `+${woodSalvage} Wood/yr, +${letterBelief} Ltr Bel`,
+      };
+    }
+    case 'rd_lab': {
+      const mallReduction = 2 + (sizeTier - 1) + (lvl - 1);
+      const stockBonus = Math.min(3, Math.ceil((sizeTier + lvl - 1) / 2));
+      return {
+        mallReduction,
+        stockBonus,
+        sizeBonus,
+        summary: `-${mallReduction}% Mall/yr, +${stockBonus} Gear/Mag`,
+      };
+    }
+    case 'hearth_core': {
+      const tolerance = round2(0.05 + (sizeTier - 1) * 0.025 + (lvl - 1) * 0.025);
+      const belief = round2(1.5 + (sizeTier - 1) * 0.75 + (lvl - 1) * 0.75);
+      return {
+        tolerance,
+        belief,
+        sizeBonus,
+        summary: `+${tolerance} SweetSpot, +${belief} Bel`,
+      };
+    }
+    default:
+      return { summary: '' };
+  }
+}
+
+export function getRoomEffectSummary(roomType, level = 1, size = 'small') {
+  return computeSingleRoomEffects(roomType, level, size).summary || '';
+}
+
 function getHqRoomSummary(state) {
   const summary = {
     quartersLevel: 0,
     quartersSizeBonus: 0,
+    quartersPassiveFatigueTrim: 0,
     messHallCount: 0,
     messHallSizeBonus: 0,
+    messHallFoodSave: 0,
+    messHallMoraleBonus: 0,
     mailroomCount: 0,
     mailroomSizeBonus: 0,
+    mailroomWoodSalvage: 0,
+    mailroomBeliefBonus: 0,
     rdLabCount: 0,
     rdLabSizeBonus: 0,
+    rdLabMallReduction: 0,
+    rdLabStockBonus: 0,
     hearthCoreCount: 0,
     hearthCoreSizeBonus: 0,
+    hearthCoreTolerance: 0,
+    hearthCoreBelief: 0,
     workshopBonusLevels: 0,
     workshopSizeBonus: 0,
     packagingLevels: 0,
@@ -476,8 +622,12 @@ function getHqRoomSummary(state) {
     stablesBonusLevels: 0,
     stablesSizeBonus: 0,
     sleighBaySizeBonus: 0,
+    sleighBayCapFlat: 0,
+    sleighBayDeliveryEff: 0,
     kitchenFoodPerYear: 0,
     dormitoryBeds: 0,
+    dormitoryMoraleBonus: 0,
+    dormitoryFatigueRecovery: 0,
   };
   const grid = state?.hq?.grid;
   if (!Array.isArray(grid)) return summary;
@@ -486,40 +636,51 @@ function getHqRoomSummary(state) {
     for (const cell of rowArr) {
       if (!cell || cell.status !== 'built' || !cell.type) continue;
       const lvl = Math.max(1, Number(cell.level) || 1);
-      const sizeDef = HQ_ROOM_SIZES[cell.size] || HQ_ROOM_SIZES.small;
-      const sizeBonus = sizeDef.capacityBonus || 0;
+      const sz = HQ_ROOM_SIZES[cell.size] ? cell.size : 'small';
+      const fx = computeSingleRoomEffects(cell.type, lvl, sz);
       if (cell.type === 'quarters') {
         summary.quartersLevel = Math.max(summary.quartersLevel, lvl);
-        summary.quartersSizeBonus = round2(summary.quartersSizeBonus + sizeBonus);
+        summary.quartersSizeBonus = round2(summary.quartersSizeBonus + fx.sizeBonus);
+        summary.quartersPassiveFatigueTrim += fx.passiveFatigueTrim;
       } else if (cell.type === 'mess_hall') {
         summary.messHallCount += 1;
-        summary.messHallSizeBonus = round2(summary.messHallSizeBonus + sizeBonus);
+        summary.messHallSizeBonus = round2(summary.messHallSizeBonus + fx.sizeBonus);
+        summary.messHallFoodSave += fx.foodSave;
+        summary.messHallMoraleBonus += fx.moraleBonus;
       } else if (cell.type === 'kitchen') {
-        const kitchenFood = Math.round(5 * (sizeDef.outputMult || 1.0)) + Math.max(0, lvl - 1);
-        summary.kitchenFoodPerYear += kitchenFood;
+        summary.kitchenFoodPerYear += fx.foodPerYear;
       } else if (cell.type === 'dormitory') {
-        const beds = cell.size === 'large' ? 6 : cell.size === 'medium' ? 4 : 2;
-        summary.dormitoryBeds += beds;
+        summary.dormitoryBeds += fx.beds;
+        summary.dormitoryMoraleBonus += fx.moraleBonus;
+        summary.dormitoryFatigueRecovery += fx.fatigueRecovery;
       } else if (cell.type === 'mailroom') {
         summary.mailroomCount += 1;
-        summary.mailroomSizeBonus = round2(summary.mailroomSizeBonus + sizeBonus);
+        summary.mailroomSizeBonus = round2(summary.mailroomSizeBonus + fx.sizeBonus);
+        summary.mailroomWoodSalvage += fx.woodSalvage;
+        summary.mailroomBeliefBonus = round2(summary.mailroomBeliefBonus + fx.letterBelief);
       } else if (cell.type === 'rd_lab') {
         summary.rdLabCount += 1;
-        summary.rdLabSizeBonus = round2(summary.rdLabSizeBonus + sizeBonus);
+        summary.rdLabSizeBonus = round2(summary.rdLabSizeBonus + fx.sizeBonus);
+        summary.rdLabMallReduction += fx.mallReduction;
+        summary.rdLabStockBonus += fx.stockBonus;
       } else if (cell.type === 'hearth_core') {
         summary.hearthCoreCount += 1;
-        summary.hearthCoreSizeBonus = round2(summary.hearthCoreSizeBonus + sizeBonus);
+        summary.hearthCoreSizeBonus = round2(summary.hearthCoreSizeBonus + fx.sizeBonus);
+        summary.hearthCoreTolerance = round2(summary.hearthCoreTolerance + fx.tolerance);
+        summary.hearthCoreBelief = round2(summary.hearthCoreBelief + fx.belief);
       } else if (cell.type === 'workshop') {
-        summary.workshopBonusLevels += Math.max(0, lvl - 1);
-        summary.workshopSizeBonus = round2(summary.workshopSizeBonus + sizeBonus);
+        summary.workshopBonusLevels += fx.bonusGifts;
+        summary.workshopSizeBonus = round2(summary.workshopSizeBonus + fx.sizeBonus);
       } else if (cell.type === 'packaging') {
-        summary.packagingLevels += lvl;
-        summary.packagingSizeBonus = round2(summary.packagingSizeBonus + sizeBonus);
+        summary.packagingLevels += fx.bonusGifts;
+        summary.packagingSizeBonus = round2(summary.packagingSizeBonus + fx.sizeBonus);
       } else if (cell.type === 'stables') {
-        summary.stablesBonusLevels += Math.max(0, lvl - 1);
-        summary.stablesSizeBonus = round2(summary.stablesSizeBonus + sizeBonus);
+        summary.stablesBonusLevels += fx.bonusLevels;
+        summary.stablesSizeBonus = round2(summary.stablesSizeBonus + fx.sizeBonus);
       } else if (cell.type === 'sleigh_bay') {
-        summary.sleighBaySizeBonus = round2(summary.sleighBaySizeBonus + sizeBonus);
+        summary.sleighBaySizeBonus = round2(summary.sleighBaySizeBonus + fx.sizeBonus);
+        summary.sleighBayCapFlat += fx.capFlat;
+        summary.sleighBayDeliveryEff = round2(summary.sleighBayDeliveryEff + fx.deliveryEff);
       }
     }
   }
@@ -609,15 +770,31 @@ export function getHqAdjacencyBonuses(state) {
   return result;
 }
 
+function hasHqCraftRoom(state) {
+  const grid = state?.hq?.grid;
+  if (!Array.isArray(grid)) return false;
+  for (const rowArr of grid) {
+    if (!Array.isArray(rowArr)) continue;
+    for (const cell of rowArr) {
+      if (cell && cell.status === 'built' && (cell.type === 'workshop' || cell.type === 'packaging')) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function computeWorkshopPreview(state) {
   const upg = getUpgradeEffects(state.upgrades);
   const hqAdj = getHqAdjacencyBonuses(state);
   const hqSummary = getHqRoomSummary(state);
+  const hasCraftRoom = hasHqCraftRoom(state);
+  const craftMult = hasCraftRoom ? 1.0 : 0.4;
   const santaSmarts = clamp(Number(state.santaStats?.smarts ?? 6), 1, 10);
   const smartsCraftMult = Math.max(0.6, 1 + (santaSmarts - 5) * 0.04);
   const workshopSizeMult = 1 + (hqSummary.workshopSizeBonus || 0) + (hqSummary.packagingSizeBonus || 0) * 0.5;
   let foodGain = (hqSummary.kitchenFoodPerYear || 0) + (state.mrsClaus ? 3 : 0);
-  let materialsGain = upg.materialsPerYear;
+  let materialsGain = upg.materialsPerYear + (hqSummary.mailroomWoodSalvage || 0);
   let rawCraftPotential = 0;
   let martaResting = false;
   let cheerBeliefBonus = 0;
@@ -645,13 +822,15 @@ function computeWorkshopPreview(state) {
       const oonaBonus = h.id === 'oona' ? 2 : 0;
       const noraBonus = h.id === 'nora' ? 2 : 0;
       const bramwellBonus = h.id === 'bramwell' ? 2 : 0;
+      const steadyBonus = h.trait === 'Steady Hands' ? 1 : 0;
       const fGain =
         Math.round(h.gatherSkill * 1.45 * moraleFactor * effMult * speedStatMult) +
         oonaBonus +
         noraBonus;
       const mGain =
         Math.round(h.gatherSkill * 1.35 * moraleFactor * effMult * speedStatMult) +
-        bramwellBonus;
+        bramwellBonus +
+        steadyBonus;
       foodGain += fGain;
       materialsGain += mGain;
       helperYields[h.id] = `+${fGain} Food, +${mGain} Wood`;
@@ -659,12 +838,13 @@ function computeWorkshopPreview(state) {
       const bramBonus = h.id === 'bram' && h.morale >= 60 ? 1 : 0;
       const tinselBonus = h.id === 'tinsel' && state.resources.materials >= 10 ? 1 : 0;
       const craftEff = upg.craftSpeedMult * (1 + hqAdj.craftEfficiency) * smartsCraftMult * workshopSizeMult;
-      const gGain =
+      const baseGGain =
         Math.round(h.craftSkill * 1.35 * moraleFactor * craftEff * effMult * craftStatMult) +
         bramBonus +
         tinselBonus;
+      const gGain = Math.round(baseGGain * craftMult);
       rawCraftPotential += gGain;
-      helperYields[h.id] = `Up to +${gGain} Gifts`;
+      helperYields[h.id] = hasCraftRoom ? `Up to +${gGain} Gifts` : `Up to +${gGain} Gifts (40% — no Workshop)`;
     } else if (h.role === 'rest') {
       const restMorale = 14 + Math.round((cheerStat - 5) * 1.5);
       if (h.id === 'marta') {
@@ -687,10 +867,11 @@ function computeWorkshopPreview(state) {
   const sleighTune = SLEIGH_TUNES[state.preFlight.sleighTune] || SLEIGH_TUNES.balanced;
   const baseCap = state.era === 1 ? 10 : state.era === 2 ? 18 : state.era === 3 ? 24 : 32;
   const stablesCapBonus = (hqSummary.stablesSizeBonus || 0) * 0.4 + (hqSummary.sleighBaySizeBonus || 0) * 0.4;
-  const sleighCapacity = Math.max(
-    4,
-    Math.round(baseCap * sleighTune.capacityMod * (1 + upg.capacityBonus + stablesCapBonus))
-  );
+  const sleighCapacity =
+    Math.max(
+      4,
+      Math.round(baseCap * sleighTune.capacityMod * (1 + upg.capacityBonus + stablesCapBonus))
+    ) + (hqSummary.sleighBayCapFlat || 0);
   const projectedDelivered = Math.min(totalGiftsAvailable, sleighCapacity);
 
   return {
@@ -702,10 +883,29 @@ function computeWorkshopPreview(state) {
     totalGiftsAvailable,
     sleighCapacity,
     projectedDelivered,
+    hasCraftRoom,
+    craftMult,
     martaResting,
-    cheerBeliefBonus: round2(cheerBeliefBonus),
+    cheerBeliefBonus: round2(clamp(cheerBeliefBonus, -3.0, 3.0)),
     traitBeliefBonus: round2(traitBeliefBonus),
     helperYields,
+  };
+}
+
+export function getEffectiveSleighSack(state) {
+  const preview = computeWorkshopPreview(state);
+  const rawStored = Math.max(0, Math.round(Number(state?.resources?.gifts) || 0));
+  const totalGifts = Math.max(0, Math.round(Number(preview.projectedDelivered) || 0));
+  const storedGifts = Math.min(totalGifts, rawStored);
+  const craftedGifts = Math.max(0, totalGifts - storedGifts);
+  return {
+    storedGifts,
+    craftedGifts,
+    totalGifts,
+    hasCraftRoom: preview.hasCraftRoom,
+    craftMult: preview.craftMult,
+    sleighCapacity: preview.sleighCapacity,
+    totalGiftsAvailable: preview.totalGiftsAvailable,
   };
 }
 
@@ -749,6 +949,7 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     difficulty: diff.id,
     year: startYear,
     era: startEra,
+    uiStage: null,
     belief: diff.startingBelief,
     fadingHearth: false,
     reindeerStamina: 100,
@@ -777,8 +978,8 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     food: startFood,
     materials: startWood,
     stock: startEra2
-      ? { wood: 6, cloth: 4, gears: 2, magic: 2 }
-      : { wood: 4, cloth: 2, gears: 1, magic: 1 },
+      ? { wood: startWood, cloth: 4, gears: 2, magic: 2 }
+      : { wood: startWood, cloth: 2, gears: 1, magic: 1 },
     craftedRecipesThisYear: [],
     recipeWarmthBonus: 0,
     hq: createInitialHq(startEra, !startEra2),
@@ -792,6 +993,7 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     upgrades: [],
     toyTier: 1,
     festivalUsedThisYear: false,
+    emergencyDriveUsedThisYear: false,
     lastLetterIds: [],
     seenLetterIds: [],
     letters: [],
@@ -1114,6 +1316,36 @@ export function fundWinterFestival(state) {
   }
 
   next.lastNotice = `Hosted ${focusReg.name} Winter Festival (${focusReg.tradition}): +6 regional Belief, -8% Mall Pressure, +4 Elf Morale!`;
+  return syncEconomy(next);
+}
+
+export function runEmergencyDrive(state) {
+  const next = cloneState(state);
+  syncEconomy(next);
+  const inCrisis = Boolean(next.fadingHearth) || (Number(next.belief) || 0) <= 22;
+  if (!inCrisis) {
+    next.lastNotice = 'Community Drive is only available during a Fading Hearth crisis (Belief <= 22%).';
+    return next;
+  }
+  if (next.emergencyDriveUsedThisYear) {
+    next.lastNotice = 'Community Drive was already held this winter (1/year — resets Dec 26).';
+    return next;
+  }
+  const foodCost = 2;
+  if (next.resources.food < foodCost) {
+    next.lastNotice = `Need ${foodCost} Food (0 Wood) to hold a Community Drive.`;
+    return next;
+  }
+  next.resources.food -= foodCost;
+  next.resources.materials += 5;
+  next.belief = round2(clamp(next.belief + 10, 0, 100));
+  next.emergencyDriveUsedThisYear = true;
+  let reigniteNote = '';
+  if (next.belief >= 30) {
+    next.fadingHearth = false;
+    reigniteNote = ' The North Pole hearth reignited!';
+  }
+  next.lastNotice = `Held Community Drive (0 Wood, 2 Food): +10 Belief (-> ${Math.round(next.belief)}%) & +5 Wood!${reigniteNote}`;
   return syncEconomy(next);
 }
 
@@ -1543,7 +1775,11 @@ export function craftPresentRecipe(state, recipeId) {
     return next;
   }
   for (const [ingredient, qty] of Object.entries(recipe.cost)) {
-    if ((Number(next.stock[ingredient]) || 0) < qty) {
+    const avail =
+      ingredient === 'wood'
+        ? Number(next.resources?.materials) || 0
+        : Number(next.stock[ingredient]) || 0;
+    if (avail < qty) {
       next.lastNotice = `Need ${qty} ${ingredient} to craft ${recipe.name}.`;
       return next;
     }
@@ -1569,7 +1805,11 @@ export function craftPresentRecipe(state, recipeId) {
   }
 
   for (const [ingredient, qty] of Object.entries(recipe.cost)) {
-    next.stock[ingredient] = Math.max(0, (Number(next.stock[ingredient]) || 0) - qty);
+    if (ingredient === 'wood') {
+      next.resources.materials = Math.max(0, (Number(next.resources?.materials) || 0) - qty);
+    } else {
+      next.stock[ingredient] = Math.max(0, (Number(next.stock[ingredient]) || 0) - qty);
+    }
   }
   if (metalCost > 0) {
     next.economy.metal = Math.max(0, next.economy.metal - metalCost);
@@ -1609,37 +1849,51 @@ export function craftPresentRecipe(state, recipeId) {
   return syncEconomy(next);
 }
 
+export function tradeResource(state, tradeId) {
+  const next = cloneState(state);
+  syncEconomy(next);
+  const trade = SUPPLY_TRADES.find((t) => t.id === tradeId);
+  if (!trade) {
+    next.lastNotice = 'Unknown supply barter trade.';
+    return next;
+  }
+  if (next.era < (trade.minEra || 1)) {
+    next.lastNotice = `${trade.label} unlocks in Era ${trade.minEra}.`;
+    return next;
+  }
+
+  const getAmt = (res) => {
+    if (res === 'food') return Number(next.resources.food) || 0;
+    if (res === 'wood') return Number(next.resources.materials) || 0;
+    if (res === 'metal') return Number(next.economy.metal) || 0;
+    if (res === 'plastics') return Number(next.economy.plastics) || 0;
+    return 0;
+  };
+  const addAmt = (res, delta) => {
+    if (res === 'food') next.resources.food = Math.max(0, (Number(next.resources.food) || 0) + delta);
+    else if (res === 'wood') next.resources.materials = Math.max(0, (Number(next.resources.materials) || 0) + delta);
+    else if (res === 'metal') next.economy.metal = Math.max(0, (Number(next.economy.metal) || 0) + delta);
+    else if (res === 'plastics') next.economy.plastics = Math.max(0, (Number(next.economy.plastics) || 0) + delta);
+  };
+
+  if (getAmt(trade.give.resource) < trade.give.amount) {
+    next.lastNotice = `Need ${trade.give.amount} ${trade.give.resource} for barter (${trade.label}).`;
+    return next;
+  }
+  addAmt(trade.give.resource, -trade.give.amount);
+  addAmt(trade.receive.resource, trade.receive.amount);
+  next.lastNotice = `Bartered ${trade.label}!`;
+  return syncEconomy(next);
+}
+
 export function forecastHearthRange(state) {
   const diff = resolveDifficulty(state.difficulty);
   const upg = getUpgradeEffects(state.upgrades);
   const hqSummary = getHqRoomSummary(state);
-  const preview = computeWorkshopPreview(state);
+  const sack = getEffectiveSleighSack(state);
   const estimatedDemand = computeDemand(state);
 
-  // Check if at least one crafting room (workshop or packaging) is built in HQ
-  let hasCraftRoom = false;
-  const grid = state?.hq?.grid;
-  if (Array.isArray(grid)) {
-    for (const rowArr of grid) {
-      if (!Array.isArray(rowArr)) continue;
-      for (const cell of rowArr) {
-        if (cell && cell.status === 'built' && (cell.type === 'workshop' || cell.type === 'packaging')) {
-          hasCraftRoom = true;
-          break;
-        }
-      }
-      if (hasCraftRoom) break;
-    }
-  }
-
-  // Before building a Workshop, only gifts already on hand (+ free gifts) count toward the forecast
-  // so fresh Year 1 camps cleanly read COLD and encourage building a Workshop!
-  const effectiveProjectedGifts = hasCraftRoom
-    ? preview.projectedDelivered
-    : Math.min(
-        Math.max(0, Number(state?.resources?.gifts) || 0) + (preview.freeGifts || 0),
-        preview.sleighCapacity
-      );
+  const effectiveProjectedGifts = sack.totalGifts;
   const trueRatio = clamp(effectiveProjectedGifts / estimatedDemand, 0, 2.5);
 
   // Deterministic per-year jitter so Ghost Needle cannot be exploited for exact sweet-spot camping
@@ -1661,8 +1915,10 @@ export function forecastHearthRange(state) {
     maxRatio,
     zone,
     estimatedDemand,
-    projectedGifts: effectiveProjectedGifts,
-    sleighCapacity: preview.sleighCapacity,
+    projectedGifts: sack.totalGifts,
+    sleighCapacity: sack.sleighCapacity,
+    hasCraftRoom: sack.hasCraftRoom,
+    craftMult: sack.craftMult,
   };
 }
 
@@ -1670,6 +1926,7 @@ export function buildClimaxRun(state) {
   const diff = resolveDifficulty(state.difficulty);
   const eraDef = ERAS[state.era] || ERAS[1];
   const templates = STOP_TEMPLATES[state.era] || STOP_TEMPLATES[1];
+  const deliveryMode = DELIVERY_MODES[state.preFlight.deliveryMode] || DELIVERY_MODES.solo;
   const tune = SLEIGH_TUNES[state.preFlight.sleighTune] || SLEIGH_TUNES.balanced;
   const upg = getUpgradeEffects(state.upgrades);
   const hqAdj = getHqAdjacencyBonuses(state);
@@ -1689,6 +1946,7 @@ export function buildClimaxRun(state) {
   const isRioFocus = state.era >= 3 && state.focusRegionId === 'rio';
   const effectiveSleighSpeedMult = round2(
     (diff.sleighSpeedMult || 1.0) *
+      (deliveryMode.speedMult || 1.0) *
       (isRioFocus ? 1.15 : 1.0) *
       (1 + hqAdj.sleighSpeedBonus + (hqSummary.stablesSizeBonus || 0) * 0.15) *
       Math.max(0.6, 1 + athleticsMod) *
@@ -1830,6 +2088,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
   const hqSummary = getHqRoomSummary(next);
   const deliveryMode = DELIVERY_MODES[next.preFlight.deliveryMode] || DELIVERY_MODES.solo;
   const preview = computeWorkshopPreview(next);
+  const sack = getEffectiveSleighSack(next);
   const events = [];
 
   // 1. Apply workshop production & replenish crafting stock + evolving economy (Metal in Age 3, Plastics in Age 4)
@@ -1840,21 +2099,21 @@ export function resolveChristmasEve(state, liveActions = {}) {
   );
   next.resources.gifts = preview.totalGiftsAvailable;
 
-  let woodGain = 1;
   let clothGain = next.era >= 2 ? 1 : 0;
-  let gearsGain = next.era >= 3 ? 1 : 0;
-  let magicGain = hqAdj.magicDustPerYear + (hqSummary.hearthCoreCount > 0 ? 1 : 0);
+  let gearsGain = (next.era >= 3 ? 1 : 0) + (hqSummary.rdLabStockBonus || 0);
+  let magicGain =
+    hqAdj.magicDustPerYear +
+    (hqSummary.hearthCoreCount > 0 ? 1 : 0) +
+    (hqSummary.rdLabStockBonus || 0);
   let gathererCount = 0;
   let tinkererCount = 0;
   for (const h of next.helpers) {
     if (h.role === 'gather') {
       gathererCount += 1;
-      woodGain += 2;
       clothGain += 1;
       if (next.era >= 2) gearsGain += 1;
       if (next.era >= 3 || h.trait === 'Tinkerer') magicGain += 1;
       if (h.trait === 'Steady Hands') {
-        woodGain += 1;
         gearsGain += 1;
       }
       if (h.trait === 'Tinkerer') {
@@ -1866,7 +2125,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
       tinkererCount += 1;
     }
   }
-  next.stock.wood = Math.min(99, Math.max(0, (Number(next.stock.wood) || 0) + woodGain));
+  next.stock.wood = next.resources.materials;
   next.stock.cloth = Math.min(99, Math.max(0, (Number(next.stock.cloth) || 0) + clothGain));
   next.stock.gears = Math.min(99, Math.max(0, (Number(next.stock.gears) || 0) + gearsGain));
   next.stock.magic = Math.min(99, Math.max(0, (Number(next.stock.magic) || 0) + magicGain));
@@ -1896,7 +2155,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
   const totalStops = runSchedule.stops.length;
 
   const mode = liveActions.mode || 'legacy';
-  let deliveredGifts = preview.projectedDelivered;
+  const sackGifts = sack.totalGifts;
+  let deliveredGifts = sackGifts;
   let actualWasted = 0;
   let manualSkillMult = 1.0;
   let simEfficiency = null;
@@ -1917,14 +2177,16 @@ export function resolveChristmasEve(state, liveActions = {}) {
     if (typeof liveActions.giftsDelivered === 'number' && Number.isFinite(liveActions.giftsDelivered)) {
       deliveredGifts = clamp(Math.round(liveActions.giftsDelivered), 0, next.resources.gifts);
     } else {
-      deliveredGifts = clamp(Math.round(preview.projectedDelivered * accuracy), 0, next.resources.gifts);
+      deliveredGifts = clamp(Math.round(sackGifts * accuracy), 0, next.resources.gifts);
     }
     actualWasted = Math.min(requestedWasted, Math.max(0, next.resources.gifts - deliveredGifts));
 
     const accBonus =
       accuracy >= 0.6 ? ((accuracy - 0.6) / 0.4) * 0.15 : -((0.6 - accuracy) / 0.6) * 0.1;
     const streakBonus = clamp(manualMaxStreak * 0.01, 0, 0.05);
-    manualSkillMult = round2(clamp(1 + accBonus + streakBonus, 0.9, 1.2));
+    manualSkillMult = round2(
+      clamp(1 + accBonus + streakBonus + (hqSummary.sleighBayDeliveryEff || 0), 0.9, 1.28)
+    );
 
     if (actualWasted > 0) {
       events.push(`${actualWasted} gift${actualWasted === 1 ? '' : 's'} tumbled into snowdrifts from missed chimneys.`);
@@ -1932,9 +2194,16 @@ export function resolveChristmasEve(state, liveActions = {}) {
       events.push('Pinpoint chimney drops! Kids woke to spotless footprints on the hearth.');
     }
   } else if (mode === 'simulate') {
-    // Auto-Deliver ballpark: realistic 0.68-0.80 efficiency (always capped below skilled manual perfection!)
-    simEfficiency = round2(clamp(0.68 + stepRng(next) * 0.12 + athleticsMod * 0.1, 0.68, 0.80));
-    deliveredGifts = clamp(Math.round(preview.projectedDelivered * simEfficiency), 0, next.resources.gifts);
+    // Auto-Deliver ballpark: realistic 0.68-0.80 base efficiency + Sleigh Bay Level delivery bonus (+0/+4/+8%)
+    const simCap = (hqSummary.sleighBayDeliveryEff || 0) > 0 ? 0.92 : 0.80;
+    simEfficiency = round2(
+      clamp(
+        0.68 + stepRng(next) * 0.12 + athleticsMod * 0.1 + (hqSummary.sleighBayDeliveryEff || 0),
+        0.68,
+        simCap
+      )
+    );
+    deliveredGifts = clamp(Math.round(sackGifts * simEfficiency), 0, next.resources.gifts);
     actualWasted = 0;
     manualSkillMult = 1.0;
   } else {
@@ -1942,7 +2211,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
       deliveredGifts = clamp(Math.round(liveActions.giftsDelivered), 0, next.resources.gifts);
     } else if (typeof liveActions.stopsHit === 'number' && Number.isFinite(liveActions.stopsHit)) {
       const hitFraction = clamp(liveActions.stopsHit / Math.max(1, totalStops), 0, 1);
-      deliveredGifts = Math.round(preview.projectedDelivered * hitFraction);
+      deliveredGifts = Math.round(sackGifts * hitFraction);
     }
   }
 
@@ -2009,11 +2278,12 @@ export function resolveChristmasEve(state, liveActions = {}) {
     perfectBonusMult *
     (1 + craftPolishBonus + recipeWarmth);
 
-  const baseCurvature = Math.max(0.8, (diff.curvatureMod || 1.6) - hqSummary.hearthCoreCount * 0.12);
+  const baseCurvature = Math.max(0.8, diff.curvatureMod || 1.6);
   const curvature = baseCurvature + (G > 1.0 ? upg.spoilPenaltyBonus : 0);
-  const invertedU = 1 - curvature * Math.pow(G - 1.0, 2);
+  const effectiveDist = Math.max(0, Math.abs(G - 1.0) - (hqSummary.hearthCoreTolerance || 0));
+  const invertedU = 1 - curvature * Math.pow(effectiveDist, 2);
 
-  // Real Delivery Ratio & Cold Hearth Disappointment Penalty (missing >=30% of kids bleeds Belief sharply!)
+  // Real Delivery Ratio & Cold Hearth Disappointment Penalty (delivering <78% of demand bleeds Belief sharply!)
   const deliveryRatio =
     typeof liveActions.forceRatio === 'number' && Number.isFinite(liveActions.forceRatio)
       ? clamp(liveActions.forceRatio, 0, 2.5)
@@ -2021,7 +2291,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
         ? deliveredGifts / demand
         : 0;
   const coldHearthPenalty =
-    deliveryRatio < 0.7 ? round2((0.7 - deliveryRatio) * 32) : 0;
+    deliveryRatio < 0.78 ? round2((0.78 - deliveryRatio) * 52) : 0;
   if (coldHearthPenalty > 0) {
     events.push(
       `Cold hearths across the route (${Math.round(deliveryRatio * 100)}% of kids reached): -${coldHearthPenalty} Belief disappointment.`
@@ -2055,28 +2325,29 @@ export function resolveChristmasEve(state, liveActions = {}) {
     );
   }
 
-  let joyDelta =
-    baseMagic * invertedU -
-    diff.decayRate -
-    coldHearthPenalty -
-    santaConditionDrag -
-    overcrowdedDrag -
-    complacencyDecay +
-    hqSummary.hearthCoreCount * 1.5 +
-    charmBeliefBonus +
-    (preview.cheerBeliefBonus || 0) +
-    (preview.traitBeliefBonus || 0);
+  const deliveryContrib = round2(baseMagic * invertedU - coldHearthPenalty);
+  const santaElvesContrib = round2(
+    (hqSummary.hearthCoreBelief || 0) +
+      charmBeliefBonus +
+      (preview.cheerBeliefBonus || 0) +
+      (preview.traitBeliefBonus || 0) -
+      santaConditionDrag -
+      overcrowdedDrag
+  );
+  const decayContrib = round2(-diff.decayRate - complacencyDecay);
 
-  // 4. Era 2 Letter Judgment Fallout & Heirloom / Nuisance Reactions
+  // 4. Era 2 Letter Judgment Fallout & Heirloom / Nuisance Reactions (flat positive bonus capped at +5.0)
   let letterDelta = 0;
   let unstampedCount = 0;
   if (next.era >= 2 && Array.isArray(next.letters) && next.letters.length > 0) {
+    let positiveLetterBonus = 0;
+    let negativeLetterPenalty = 0;
     const santaJrBonus = next.santa.generation >= 2 ? 1.08 : 1.0;
     for (const letter of next.letters) {
       if (!letter.verdict) {
         // Ignored / unstamped letter: Santa rode past in silence (-2.5 Belief each!)
         unstampedCount += 1;
-        letterDelta -= 2.5;
+        negativeLetterPenalty += 2.5;
         events.push(`Unanswered letter from ${letter.sender} — rode past in silence (-2.5 Belief).`);
         continue;
       }
@@ -2084,23 +2355,23 @@ export function resolveChristmasEve(state, liveActions = {}) {
       if (letter.tag === 'heirloom') {
         if (verdict === 'nice') {
           next.lineage.millerTrust = clamp(next.lineage.millerTrust + 1, 0, 10);
-          letterDelta += 2.2 * santaJrBonus;
+          positiveLetterBonus += 1.2 * santaJrBonus;
           events.push(letter.niceNote);
         } else {
           next.lineage.millerTrust = clamp(next.lineage.millerTrust - 2, 0, 10);
-          letterDelta -= 3.5;
+          negativeLetterPenalty += 3.5;
           events.push(letter.coalNote);
         }
       } else if (letter.tag === 'nuisance') {
         next.lineage.nuisanceStage += 1;
         if (verdict === 'coal' && letter.trueAlignment === 'naughty') {
-          letterDelta += 2.0 * santaJrBonus;
+          positiveLetterBonus += 1.2 * santaJrBonus;
           events.push(letter.coalNote);
         } else if (verdict === 'nice' && letter.trueAlignment === 'naughty') {
-          letterDelta -= 2.5;
+          negativeLetterPenalty += 2.5;
           events.push(letter.niceNote);
         } else {
-          letterDelta += 0.8;
+          positiveLetterBonus += 0.6;
           events.push(verdict === 'nice' ? letter.niceNote : letter.coalNote);
         }
       } else {
@@ -2108,13 +2379,15 @@ export function resolveChristmasEve(state, liveActions = {}) {
           (verdict === 'nice' && letter.trueAlignment === 'nice') ||
           (verdict === 'coal' && letter.trueAlignment === 'naughty')
         ) {
-          letterDelta += 1.4 * santaJrBonus;
+          positiveLetterBonus += 1.2 * santaJrBonus;
         } else if (letter.trueAlignment !== 'ambiguous') {
-          letterDelta -= 1.6;
+          negativeLetterPenalty += 1.6;
         }
         events.push(verdict === 'nice' ? letter.niceNote : letter.coalNote);
       }
     }
+    const cappedPositive = Math.min(5.0, positiveLetterBonus);
+    letterDelta = round2(cappedPositive - negativeLetterPenalty + (hqSummary.mailroomBeliefBonus || 0));
   } else {
     // Era 1 Hearth flavor
     if (G >= 0.78 && G <= 1.22) {
@@ -2162,7 +2435,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
       if (next.era >= 4) {
         const mallClimb = Math.round((4 + stepRng(next) * 4) * diff.elfUpkeepMod * nightmareMallMult);
         const hqMallCounter = round2(
-          (hqAdj.mallPressureReduction + hqSummary.rdLabCount * 2) * smartsRdMult +
+          (hqAdj.mallPressureReduction + (hqSummary.rdLabMallReduction || 0)) * smartsRdMult +
             Math.max(0, (santaSmarts - 5) * 0.35)
         );
         const netMall = mallClimb - upg.mallCounterPerYear - (toyTierDef.mallCounterPerYear || 0) - hqMallCounter;
@@ -2188,8 +2461,9 @@ export function resolveChristmasEve(state, liveActions = {}) {
 
     if (next.era >= 4) {
       const claraMult = next.santa.generation >= 4 ? 0.75 : 1.0;
-      const nightmareDragMult = diff.id === 'nightmare' ? 4.2 : 1.0;
-      mallDrag = round2((next.mallPressure / 100) * 5.2 * claraMult * nightmareDragMult);
+      const cozyMallMult = diff.id === 'cozy' ? 0.5 : 1.0;
+      const nightmareDragMult = diff.id === 'nightmare' ? 3.2 : 1.0;
+      mallDrag = round2((next.mallPressure / 100) * 7.5 * claraMult * cozyMallMult * nightmareDragMult);
       if (next.mallPressure >= 45) {
         events.push(
           `Commercial malls climbed to ${Math.round(next.mallPressure)}% pressure (-${mallDrag} Belief drag).`
@@ -2198,9 +2472,47 @@ export function resolveChristmasEve(state, liveActions = {}) {
     }
   }
 
-  joyDelta = round2(joyDelta + letterDelta + regionDelta - mallDrag);
+  const lettersContrib = round2(letterDelta);
+  const worldMallsContrib = round2(regionDelta - mallDrag);
+  const rawJoyDelta = round2(
+    deliveryContrib +
+      lettersContrib +
+      santaElvesContrib +
+      worldMallsContrib +
+      decayContrib
+  );
+  // P1-8: Soften Year-1 Manual Flight penalty so a rough maiden flight (0 hits) is recoverable in Year 2 (max -20 Belief loss)
+  let year1GraceContrib = 0;
+  if (next.year === 1 && mode === 'manual' && rawJoyDelta < -20) {
+    year1GraceContrib = round2(-20 - rawJoyDelta);
+    events.push(
+      'First-winter grace: the village forgave the rough maiden flight (max -20 Belief loss in Year 1).'
+    );
+  }
+  const joyDelta = round2(rawJoyDelta + year1GraceContrib);
   const beliefBefore = next.belief;
   next.belief = round2(clamp(next.belief + joyDelta, 0, 100));
+  const beliefDelta = round2(next.belief - beliefBefore);
+  const clampingContrib = round2(beliefDelta - joyDelta);
+
+  const beliefBreakdown = [
+    { label: 'Delivery', value: deliveryContrib },
+    { label: 'Letters', value: lettersContrib },
+    { label: 'Santa & Elves', value: santaElvesContrib },
+    { label: 'World & Malls', value: worldMallsContrib },
+    { label: 'Decay & Complacency', value: decayContrib },
+  ].filter(
+    (item) =>
+      item.value !== 0 ||
+      item.label === 'Delivery' ||
+      item.label === 'Decay & Complacency'
+  );
+  if (year1GraceContrib !== 0) {
+    beliefBreakdown.push({ label: 'Year 1 Hearth Grace', value: year1GraceContrib });
+  }
+  if (clampingContrib !== 0) {
+    beliefBreakdown.push({ label: 'Clamping', value: clampingContrib });
+  }
 
   // 5. Elf Morale, Hunger, Fatigue, Aging, XP/Rank-Up, Santa Fatigue, Robot Unrest & Reindeer Push Fatigue
   const pushCount = clamp(Math.round(Number(liveActions.pushCount) || 0), 0, 20);
@@ -2215,8 +2527,12 @@ export function resolveChristmasEve(state, liveActions = {}) {
   next.reindeerStamina = clamp(Math.round(staminaBefore - staminaDrain + staminaRecovery), 30, 100);
   const pushMoraleHit = pushCount > 0 ? Math.round(pushCount * 2.2 * moralePenaltyMult) : 0;
 
-  // Santa fatigue rises after Christmas Eve (scaled by Endurance & Mrs. Claus); resting in Quarters restores it cleanly
-  applySantaFatigue(next, deliveryMode.fatigueCost + pushCount * 4);
+  // Santa fatigue rises after Christmas Eve (scaled by Endurance & Mrs. Claus, trimmed by Quarters); resting in Quarters restores it cleanly
+  const effectiveFlightFatigue = Math.max(
+    1,
+    deliveryMode.fatigueCost + pushCount * 4 - (hqSummary.quartersPassiveFatigueTrim || 0)
+  );
+  applySantaFatigue(next, effectiveFlightFatigue);
 
   if (pushCount >= 2) {
     events.push(
@@ -2239,7 +2555,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
     Math.round(
       next.helpers.reduce((sum, h) => sum + h.upkeep, 0) * diff.elfUpkeepMod +
         upg.upkeepFoodDelta -
-        hqSummary.messHallCount
+        (hqSummary.messHallFoodSave || 0)
     ) + santaFoodNeed
   );
   const foodShortfall = Math.max(0, totalFoodNeed - next.resources.food);
@@ -2265,7 +2581,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
       upg.postRunMoraleDelta +
       upg.robotUnrestMoraleDelta +
       hqAdj.moraleBonus +
-      hqSummary.messHallCount * 3 -
+      (hqSummary.messHallMoraleBonus || 0) +
+      (hqSummary.dormitoryMoraleBonus || 0) -
       pushMoraleHit -
       overcrowdedMoraleHit;
     if (h.id === 'nora' && h.role === 'gather') {
@@ -2278,6 +2595,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
       (other) =>
         other.id !== h.id &&
         other.trait === 'Cheerleader' &&
+        (Number(other.fatigue) || 0) <= 50 &&
         other.roomCoord &&
         h.roomCoord &&
         other.roomCoord.row === h.roomCoord.row &&
@@ -2319,10 +2637,10 @@ export function resolveChristmasEve(state, liveActions = {}) {
     const prevFatigue = clamp(Math.round(Number(h.fatigue) || 0), 0, 100);
     if (h.role === 'rest' || inRestRoom) {
       const sweetBonus = h.trait === 'Sweet Tooth' ? 6 : 0;
-      const recovery = 35 + hqAdj.fatigueRecovery + sweetBonus;
+      const recovery = 35 + hqAdj.fatigueRecovery + (hqSummary.dormitoryFatigueRecovery || 0) + sweetBonus;
       h.fatigue = clamp(prevFatigue - recovery, 0, 100);
     } else {
-      const adjTrim = Math.floor(hqAdj.fatigueRecovery * 0.5);
+      const adjTrim = Math.floor((hqAdj.fatigueRecovery + (hqSummary.dormitoryFatigueRecovery || 0)) * 0.5);
       const baseGain = Math.max(
         4,
         14 + Math.round(deliveryMode.helperStress * 0.6) + pushCount * 3 - adjTrim
@@ -2373,6 +2691,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
   const resolvedEra = next.era;
   const resolvedSantaName = next.santa.name;
   next.year += 1;
+  next.uiStage = null;
 
   let eraTransition = false;
   let newEra = null;
@@ -2490,8 +2809,9 @@ export function resolveChristmasEve(state, liveActions = {}) {
       'Year 2 Guide: Sleigh Strategy unlocked! Pick Solo vs. Split and Sleigh Runners, then balance the Hearth Arch.';
   }
 
-  // Reset annual festival cooldown, Santa Quarters rest cap, recipe trackers & generate next year's era-appropriate letters
+  // Reset annual festival cooldown, emergency drive, Santa Quarters rest cap, recipe trackers & generate next year's era-appropriate letters
   next.festivalUsedThisYear = false;
+  next.emergencyDriveUsedThisYear = false;
   next.santaRestedThisYear = false;
   next.craftedRecipesThisYear = [];
   next.recipeWarmthBonus = 0;
@@ -2509,8 +2829,11 @@ export function resolveChristmasEve(state, liveActions = {}) {
     overcrowdedDrag,
     complacencyDecay,
     joyDelta,
+    beliefDelta,
+    beliefBreakdown,
     beliefBefore,
     beliefAfter: next.belief,
+    sackGifts,
     giftsCrafted: preview.craftedGifts,
     giftsDelivered: deliveredGifts,
     wastedGifts: actualWasted,
@@ -2589,13 +2912,14 @@ export function evaluateDynastyLegacy(state) {
     ...history.map((h) => Number(h.mallPressure) || 0)
   );
 
-  // 0. The Hollow Chimney — Belief faltered (<55), Santa remained sick, or sleigh flew half-empty (avgDeliveryRatio < 0.65)
-  if (belief < 55 || Boolean(safeState.santaSick) || avgDeliveryRatio < 0.65) {
+  // 0. The Hollow Chimney — Aligned 100% with Belief: triggers ONLY when Belief < 45%
+  if (belief < 45) {
     return {
       id: 'hollow_chimney',
       title: 'The Hollow Chimney',
       epitaph:
         'Too many quiet hearths went cold while the sleigh flew half-empty.',
+      requirement: 'Reach 45%+ Belief by Year 12 to keep the North Pole hearth lit.',
       unlocked,
       redeemed: false,
     };
@@ -2609,6 +2933,7 @@ export function evaluateDynastyLegacy(state) {
       title: 'The Bargain Claus',
       epitaph:
         'Factory crates and tireless gears kept every sleigh packed, though the elves still miss the scent of fresh pine shavings.',
+      requirement: 'Moral path: enact Fair Elf Charter + Tier 3 Toys to redeem, or keep automated output.',
       unlocked,
       redeemed: false,
     };
@@ -2623,6 +2948,7 @@ export function evaluateDynastyLegacy(state) {
       title: 'The Stubborn Miracle',
       epitaph:
         'When the embers nearly died in the deepest frost, you cupped the last spark and carried Christmas through.',
+      requirement: 'Survived a Fading Hearth crisis — keep 45%+ Belief through Year 12 to seal this legacy.',
       unlocked,
       redeemed,
     };
@@ -2635,6 +2961,7 @@ export function evaluateDynastyLegacy(state) {
       title: 'The Mall-Buster',
       epitaph:
         'Neon shopping plazas rose on every continent, yet your sleigh outshone them all with true winter wonder.',
+      requirement: 'Holding 60%+ Belief against 35%+ Age-4 Mall Pressure.',
       unlocked,
       redeemed,
     };
@@ -2646,6 +2973,7 @@ export function evaluateDynastyLegacy(state) {
     title: 'The Hearthkeeper',
     epitaph:
       'Hand-crafted toys, fair-treated elves, and a golden hearth that warmed four generations of children.',
+    requirement: 'Hold 45%+ Belief with handmade toys & fair elves (no unredeemed outsourcing/robots).',
     unlocked,
     redeemed,
   };
@@ -2671,6 +2999,7 @@ export function deserializeState(json) {
     belief: clamp(Number(parsed.belief), 0, 100),
     year,
     era,
+    uiStage: typeof parsed.uiStage === 'string' ? parsed.uiStage : null,
     reindeerStamina: clamp(
       Number.isFinite(Number(parsed.reindeerStamina)) ? Number(parsed.reindeerStamina) : 100,
       30,
@@ -2730,6 +3059,7 @@ export function deserializeState(json) {
     upgrades: Array.isArray(parsed.upgrades) ? [...parsed.upgrades] : [],
     toyTier: clamp(Math.floor(Number(parsed.toyTier) || 1), 1, 3),
     festivalUsedThisYear: Boolean(parsed.festivalUsedThisYear),
+    emergencyDriveUsedThisYear: Boolean(parsed.emergencyDriveUsedThisYear),
     lastLetterIds: Array.isArray(parsed.lastLetterIds) ? [...parsed.lastLetterIds] : [],
     seenLetterIds: Array.isArray(parsed.seenLetterIds) ? [...parsed.seenLetterIds] : [],
     helpers: Array.isArray(parsed.helpers) ? parsed.helpers.map((h) => hydrateHelper(h)) : base.helpers,

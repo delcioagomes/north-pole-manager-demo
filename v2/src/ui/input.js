@@ -63,8 +63,12 @@ export function createSnesInput(handler) {
 
   function onKeyDown(e) {
     if (destroyed) return;
+    if (e.__npmConsumed || e.defaultPrevented) return;
     if (isEditableTarget(e.target)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    // Never auto-repeat confirm / Enter / Space on held keys
+    if (e.repeat && (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyZ')) return;
 
     let action = KEY_TO_ACTION[e.code];
     if (!action && (e.key === '+' || e.key === '=')) {

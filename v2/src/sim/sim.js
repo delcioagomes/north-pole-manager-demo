@@ -396,6 +396,38 @@ function getHqCell(hq, row, col) {
   return rowArr[col] || null;
 }
 
+function getPreferredRoomTypesForRole(role) {
+  if (role === 'craft') return ['workshop', 'packaging', 'rd_lab'];
+  if (role === 'gather') return ['stables', 'kitchen', 'sleigh_bay'];
+  if (role === 'rest') return ['quarters', 'dormitory', 'mess_hall'];
+  return ['workshop', 'stables', 'kitchen', 'quarters'];
+}
+
+function roomMatchesElfRole(roomType, role) {
+  if (!roomType || roomType === 'lift') return false;
+  return getPreferredRoomTypesForRole(role).includes(roomType);
+}
+
+function findBestBuiltRoomForElf(hq, role) {
+  const grid = hq?.grid;
+  if (Array.isArray(grid)) {
+    const prefs = getPreferredRoomTypesForRole(role);
+    for (const targetType of prefs) {
+      for (let r = 0; r < grid.length; r++) {
+        const rowArr = grid[r];
+        if (!Array.isArray(rowArr)) continue;
+        for (let c = 0; c < rowArr.length; c++) {
+          const cell = rowArr[c];
+          if (cell && cell.status === 'built' && cell.type === targetType) {
+            return { row: r, col: c };
+          }
+        }
+      }
+    }
+  }
+  return { row: 1, col: 2 };
+}
+
 function getHqRoomSummary(state) {
   const summary = {
     quartersLevel: 0,
@@ -678,6 +710,8 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
   const startFood = startEra2 ? diff.startingFood + 4 : Math.max(12, diff.startingFood);
   const startWood = startEra2 ? diff.startingMaterials + 4 : Math.max(14, diff.startingMaterials);
   const santaStats = sanitizeSantaStats(options?.santaStats);
+  const rawSantaName = typeof options?.santaName === 'string' ? options.santaName.trim().slice(0, 22) : '';
+  const initialSantaName = rawSantaName || SANTA_LINEAGE[1].name;
 
   const state = {
     version: 2,
@@ -692,12 +726,13 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     santaFatigue: 0,
     santaSick: false,
     santaHunger: 100,
+    santaName: initialSantaName,
     santaStats,
     santaStatPoints: 0,
     hasElevator: startEra >= 3,
     mrsClaus: Boolean(startEra2),
     unlocks: computeUnlocksForYear(startYear, startEra),
-    santa: { ...SANTA_LINEAGE[1] },
+    santa: { ...SANTA_LINEAGE[1], name: initialSantaName },
     resources: {
       food: startFood,
       materials: startWood,
@@ -758,6 +793,14 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
 
   if (startEra2) {
     state.letters = generateLettersForYear(state);
+  }
+
+  // Ensure no starting helper stands on an empty BUILD plot
+  for (const h of state.helpers) {
+    const cell = getHqCell(state.hq, h.roomCoord?.row, h.roomCoord?.col);
+    if (!cell || cell.status !== 'built') {
+      h.roomCoord = findBestBuiltRoomForElf(state.hq, h.role);
+    }
   }
 
   return syncEconomy(state);
@@ -958,7 +1001,9 @@ export function hireElf(state, candidateId = null) {
     return next;
   }
   next.resources.materials -= hireCost;
-  next.helpers.push(hydrateHelper(candidate));
+  const hired = hydrateHelper(candidate);
+  hired.roomCoord = findBestBuiltRoomForElf(next.hq, hired.role);
+  next.helpers.push(hired);
   next.lastNotice = `Hired ${candidate.name} (${candidate.title}, ${candidate.country}) — +${candidate.upkeep} Food upkeep/yr.`;
   return syncEconomy(next);
 }
@@ -1167,6 +1212,33 @@ export function buildHqRoom(state, row, col, roomType, size = 'small') {
   cell.type = roomType;
   cell.level = 1;
   cell.size = sizeDef.id;
+
+  // Automatically relocate elves on empty plots, central hearth lift, or mismatched roles into matching newly built rooms
+  const relocateRoomTypes = new Set([
+    'workshop',
+    'kitchen',
+    'stables',
+    'packaging',
+    'quarters',
+    'dormitory',
+    'mess_hall',
+    'rd_lab',
+    'sleigh_bay',
+  ]);
+  if (relocateRoomTypes.has(roomType) && Array.isArray(next.helpers)) {
+    for (const h of next.helpers) {
+      const curCell = getHqCell(next.hq, h.roomCoord?.row, h.roomCoord?.col);
+      const isEmptyOrUnbuilt = !curCell || curCell.status !== 'built';
+      const isLift = curCell && curCell.type === 'lift';
+      const isMismatched = curCell && curCell.status === 'built' && !roomMatchesElfRole(curCell.type, h.role);
+      if (roomMatchesElfRole(roomType, h.role) && (isEmptyOrUnbuilt || isLift || isMismatched)) {
+        h.roomCoord = { row, col };
+      } else if (isEmptyOrUnbuilt) {
+        h.roomCoord = findBestBuiltRoomForElf(next.hq, h.role);
+      }
+    }
+  }
+
   const fatGain = applySantaFatigue(next, 12);
   const sickNote = next.santaSick ? ' Santa caught a winter cold — rest in Quarters!' : '';
   next.lastNotice = `Built ${sizeDef.label} ${roomDef.name} at (${row}, ${col}) for ${cost} Wood (+${fatGain} Santa fatigue).${sickNote}`;
@@ -1433,28 +1505,53 @@ export function forecastHearthRange(state) {
   const hqSummary = getHqRoomSummary(state);
   const preview = computeWorkshopPreview(state);
   const estimatedDemand = computeDemand(state);
-  const trueRatio = clamp(preview.projectedDelivered / estimatedDemand, 0, 2.5);
+
+  // Check if at least one crafting room (workshop or packaging) is built in HQ
+  let hasCraftRoom = false;
+  const grid = state?.hq?.grid;
+  if (Array.isArray(grid)) {
+    for (const rowArr of grid) {
+      if (!Array.isArray(rowArr)) continue;
+      for (const cell of rowArr) {
+        if (cell && cell.status === 'built' && (cell.type === 'workshop' || cell.type === 'packaging')) {
+          hasCraftRoom = true;
+          break;
+        }
+      }
+      if (hasCraftRoom) break;
+    }
+  }
+
+  // Before building a Workshop, only gifts already on hand (+ free gifts) count toward the forecast
+  // so fresh Year 1 camps cleanly read COLD and encourage building a Workshop!
+  const effectiveProjectedGifts = hasCraftRoom
+    ? preview.projectedDelivered
+    : Math.min(
+        Math.max(0, Number(state?.resources?.gifts) || 0) + (preview.freeGifts || 0),
+        preview.sleighCapacity
+      );
+  const trueRatio = clamp(effectiveProjectedGifts / estimatedDemand, 0, 2.5);
 
   // Deterministic per-year jitter so Ghost Needle cannot be exploited for exact sweet-spot camping
   const localRng = mulberry32((state.seed ^ (state.year * 2654435761)) >>> 0);
   const mailroomTighten = hqSummary.mailroomCount * 0.15;
   const rawSpread = diff.forecastSpread * (1 - clamp(upg.forecastTighten + mailroomTighten, 0, 0.75));
-  const bias = (localRng() - 0.5) * rawSpread * 0.7;
+  const bias = (localRng() - 0.5) * rawSpread * 0.35;
 
   const minRatio = round2(clamp(trueRatio + bias - rawSpread, 0, 2.5));
   const maxRatio = round2(clamp(trueRatio + bias + rawSpread, minRatio + 0.05, 2.5));
   const center = (minRatio + maxRatio) / 2;
 
   let zone = 'balanced';
-  if (center < 0.72) zone = 'starving';
-  else if (center > 1.28) zone = 'spoiling';
+  if (center < 0.75) zone = 'starving';
+  else if (center > 1.25) zone = 'spoiling';
 
   return {
     minRatio,
     maxRatio,
     zone,
     estimatedDemand,
-    projectedGifts: preview.projectedDelivered,
+    projectedGifts: effectiveProjectedGifts,
     sleighCapacity: preview.sleighCapacity,
   };
 }
@@ -2087,6 +2184,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
     const newHelpers = INITIAL_HELPERS.filter((h) => h.eraIntroduced === 2).map((h) => hydrateHelper(h));
     for (const nh of newHelpers) {
       if (next.helpers.length < 6 && !next.helpers.some((existing) => existing.id === nh.id)) {
+        nh.roomCoord = findBestBuiltRoomForElf(next.hq, nh.role);
         next.helpers.push(nh);
       }
     }
@@ -2147,6 +2245,12 @@ export function resolveChristmasEve(state, liveActions = {}) {
 
   next.unlocks = computeUnlocksForYear(next.year, next.era);
   syncHqForEra(next.hq, next.era);
+  for (const h of next.helpers) {
+    const cell = getHqCell(next.hq, h.roomCoord?.row, h.roomCoord?.col);
+    if (!cell || cell.status !== 'built') {
+      h.roomCoord = findBestBuiltRoomForElf(next.hq, h.role);
+    }
+  }
 
   if (next.year === 2 && next.tutorial.active) {
     next.tutorial.step = 1;
@@ -2394,6 +2498,14 @@ export function deserializeState(json) {
         if (cell && cell.status === 'built' && !cell.size) {
           cell.size = 'small';
         }
+      }
+    }
+  }
+  if (Array.isArray(merged.helpers)) {
+    for (const h of merged.helpers) {
+      const cell = getHqCell(merged.hq, h.roomCoord?.row, h.roomCoord?.col);
+      if (!cell || cell.status !== 'built') {
+        h.roomCoord = findBestBuiltRoomForElf(merged.hq, h.role);
       }
     }
   }

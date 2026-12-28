@@ -124,7 +124,7 @@ const app = {
   state: null,
   activePaletteKey: 'pineHearth',
   activeMusicEra: null,
-  bark: 'Santa: "Stoke the hearth, assign the crew, and watch the snow."',
+  bark: 'Santa: "Stoke the hearth and assign your crew!"',
   selectedLetterId: null,
   stampAnim: null, // { letterId, decision, startTime, progress, hitStopUntil }
   craftPolishBonus: 0,
@@ -330,7 +330,7 @@ const almanacCtrl = createAlmanacController({
     app.drawerFocusIndex = 0;
     app.upgradeFocusIndex = 0;
     app.sleighFocusIndex = 0;
-    app.bark = `Santa: "Year ${app.state.year} begins! Check the Advent Almanac above."`;
+    app.bark = `Santa: "Year ${app.state.year} begins! Check the Almanac."`;
     showScreen('hub');
   },
 });
@@ -701,7 +701,7 @@ function renderHubFooter(st) {
   if (skipBtn) {
     skipBtn.addEventListener('click', () => {
       playPageTurn();
-      setBark('Santa: "Sleigh runners waxed! Ready for Christmas Eve takeoff."');
+      setBark('Santa: "Sleigh waxed! Ready for takeoff."');
       setActiveHubStep('deliver');
     });
   }
@@ -832,11 +832,11 @@ function walkSantaTo(row, col) {
     if (!app.state.hasElevator) {
       if (app.state.santaSick && !wasSick) {
         playGrumble();
-        setBark('Santa: "Those stairs gave me a winter cold! Rest in Quarters or feed a snack."');
+        setBark('Santa: "Caught a cold! Rest in Quarters or feed."');
       } else if (app.state.santaSick) {
-        setBark(`Santa: "Still under the weather (${newFatigue}% fatigue) — rest in Quarters!"`);
+        setBark(`Santa: "Feeling sick (${newFatigue}% fat) — rest in Quarters!"`);
       } else if (newFatigue >= 65 && newFatigue > prevFatigue) {
-        setBark(`Santa: "Whew, steep permafrost stairs! Fatigue ${newFatigue}% (Elevator unlocks Age 3)."`);
+        setBark(`Santa: "Steep stairs! ${newFatigue}% fatigue (Elevator Age 3)."`);
       }
     }
     patchSantaCard(app.state);
@@ -1073,7 +1073,7 @@ function patchSantaCard(st) {
   const statPts = Math.max(0, Math.floor(Number(st.santaStatPoints) || 0));
   const stats = st.santaStats || { smarts: 6, athletics: 6, charm: 6, endurance: 6 };
   const canFeed = (st.resources?.food || 0) >= 2 && (fed < 100 || fatigue > 0);
-  const santaName = st.santa?.name || 'Original Santa';
+  const santaName = st.santaName || st.santa?.name || 'Original Santa';
 
   const statsHtml = SANTA_STAT_KEYS.map((key) => {
     const val = Math.max(1, Math.min(10, Math.round(Number(stats[key] ?? 6))));
@@ -1093,7 +1093,6 @@ function patchSantaCard(st) {
   card.innerHTML = `
     <div class="santa-card-portrait-col">
       <canvas id="canvas-santa-card" class="santa-card-canvas" width="68" height="68"></canvas>
-      ${st.mrsClaus ? '<div class="mrs-claus-pill">♥ MRS. CLAUS</div>' : ''}
     </div>
     <div class="santa-card-info">
       <div class="santa-card-head">
@@ -1101,6 +1100,7 @@ function patchSantaCard(st) {
         ${isSick ? '<span class="santa-sick-badge">SICK!</span>' : ''}
         ${statPts > 0 ? `<span class="santa-pts-badge">+${statPts} PT</span>` : ''}
       </div>
+      ${st.mrsClaus ? '<div class="mrs-claus-pill">♥ MRS. CLAUS</div>' : ''}
       <div class="santa-bar-row">
         <span class="santa-bar-lbl">FED</span>
         <div class="fatigue-track santa-bar-track">
@@ -1227,9 +1227,9 @@ function patchRoomTab(body, st) {
         <div class="drawer-card-body">
           <p class="drawer-note">Solid ice-bound rock ready for excavation. Clear this cavern to build a new HQ facility.</p>
           <button id="btn-excavate-slot" type="button" class="wax-btn wax-btn-gold drawer-full-btn" ${canAfford ? '' : 'disabled'}>
-            EXCAVATE ROCK (${cost} MAT)
+            EXCAVATE ROCK (${cost} WOOD)
           </button>
-          ${!canAfford ? `<div class="drawer-warn">Need ${cost} MAT (Have ${st.resources.materials}).</div>` : ''}
+          ${!canAfford ? `<div class="drawer-warn">Need ${cost} WOOD (Have ${st.resources.materials}).</div>` : ''}
         </div>
       </div>
     `;
@@ -1309,7 +1309,7 @@ function patchRoomTab(body, st) {
         playCoinClink();
         app.state = buildHqRoom(app.state, row, col, roomType, selectedSize);
         if (app.state.year <= 2) {
-          setBark('Hire a helper by their stats or click [NEXT] to drive the sleigh (SPACE/CLICK drops gifts)!');
+          setBark('Check [ELVES] or click [NEXT] to fly the sleigh!');
         } else {
           setBark(`Workshop: "${app.state.lastNotice || 'Facility constructed!'}"`);
         }
@@ -1382,7 +1382,11 @@ function patchRoomTab(body, st) {
         const newCost = Math.max(1, Math.round(baseCost * HQ_ROOM_SIZES[sz].costMult));
         const diff = newCost - oldCost;
         const canAffordSz = diff <= 0 || st.resources.materials >= diff;
-        const costTag = isCur ? '' : diff > 0 ? ` -${diff}W` : ` +${Math.round(Math.abs(diff) * 0.5)}W`;
+        const costTag = isCur
+          ? ''
+          : diff > 0
+            ? ` (cost ${diff}W)`
+            : ` (+${Math.round(Math.abs(diff) * 0.5)}W refund)`;
         return `
           <button type="button"
             class="snes-btn snes-btn-sm ${isCur ? 'is-active' : ''}"
@@ -1401,7 +1405,7 @@ function patchRoomTab(body, st) {
 
     resizeConvertHtml = `
       <div class="room-manage-row">
-        <span class="room-manage-lbl">SIZE</span>
+        <span class="room-manage-lbl">SIZE:</span>
         <div class="room-size-btns">${sizeRowBtns}</div>
       </div>
       <div class="room-convert-row">
@@ -1546,7 +1550,7 @@ function patchElvesTab(body, st) {
             class="snes-btn snes-btn-sm ${h.role === r.id ? 'is-active' : ''}"
             data-helper-id="${esc(h.id)}"
             data-role-id="${esc(r.id)}">
-            ${esc(r.label.slice(0, 4))}
+            ${esc(r.label.toUpperCase())}
           </button>`
         )
         .join('');
@@ -1575,8 +1579,11 @@ function patchElvesTab(body, st) {
             <canvas class="elf-portrait-canvas" width="52" height="52" data-elf-portrait="${esc(h.id)}"></canvas>
             <div class="elf-card-details">
               ${nameRowHtml}
-              <div class="xcom-elf-meta">${esc(h.country || 'North')} · ${esc(h.trait || 'Steady')} · ${esc(rankLabel)}</div>
-              <div class="xcom-elf-stats">C:${stats.craft} S:${stats.speed} Ch:${stats.cheer} St:${stats.stamina}</div>
+              <div class="xcom-elf-meta">${esc(h.country || 'North')} · ${esc(h.trait || 'Steady')}</div>
+              <div class="xcom-elf-rank-row">
+                <span class="elf-rank-pill">${esc(rankLabel)}</span>
+                <span class="xcom-elf-stats">C:${stats.craft} S:${stats.speed} Ch:${stats.cheer} St:${stats.stamina}</span>
+              </div>
             </div>
           </div>
           <div class="xcom-elf-fatigue">
@@ -1692,7 +1699,7 @@ function patchElvesTab(body, st) {
       const rid = btn.getAttribute('data-role-id');
       app.state = assignHelper(app.state, hid, rid);
       const helper = app.state.helpers.find((h) => h.id === hid);
-      setBark(`${helper?.name || 'Elf'}: "Switching shift to ${ROLES[rid]?.label || rid}, Santa!"`);
+      setBark(`${helper?.name || 'Elf'}: "On ${ROLES[rid]?.label || rid} duty, Santa!"`);
       renderHub();
     });
   });
@@ -1772,8 +1779,9 @@ function patchToysTab(body, st) {
     const costEntries = Object.entries(rec.cost);
     const hasStock = costEntries.every(([k, qty]) => (Number(stock[k]) || 0) >= qty);
     const canCraft = !locked && hasStock;
+    const STOCK_LABELS = { wood: 'Timber', cloth: 'Cloth', gears: 'Gears', magic: 'Magic' };
     const costText = costEntries
-      .map(([k, qty]) => `${qty} ${k.slice(0, 1).toUpperCase() + k.slice(1)}`)
+      .map(([k, qty]) => `${qty} ${STOCK_LABELS[k] || (k.slice(0, 1).toUpperCase() + k.slice(1))}`)
       .join(' + ');
 
     const bonusParts = [`+${rec.gifts} Gift`];
@@ -1807,11 +1815,14 @@ function patchToysTab(body, st) {
   }
 
   body.innerHTML = `
-    <div class="stock-pill-bar wood-panel">
-      <span>WD <strong>${stock.wood || 0}</strong></span>
-      <span>CL <strong>${stock.cloth || 0}</strong></span>
-      <span>GR <strong>${stock.gears || 0}</strong></span>
-      <span>MG <strong>${stock.magic || 0}</strong></span>
+    <div class="craft-stock-panel wood-panel">
+      <div class="craft-stock-title">CRAFT STOCK</div>
+      <div class="stock-pill-bar">
+        <span>TIMBER <strong>${stock.wood || 0}</strong></span>
+        <span>CLOTH <strong>${stock.cloth || 0}</strong></span>
+        <span>GEARS <strong>${stock.gears || 0}</strong></span>
+        <span>MAGIC <strong>${stock.magic || 0}</strong></span>
+      </div>
     </div>
     <div class="recipe-list">${recipeCards}</div>
     ${toybenchHtml}
@@ -1896,8 +1907,8 @@ function patchSleighRoutePanel(rightSlot, st) {
       app.state = setPreFlight(app.state, { deliveryMode: mode });
       setBark(
         mode === 'solo'
-          ? 'Santa: "I will fly solo tonight — pure Christmas wonder."'
-          : 'Bram: "Split squad ready! We will cover extra rooftops."'
+          ? 'Santa: "Flying solo tonight — pure wonder!"'
+          : 'Bram: "Split squad ready for extra rooftops!"'
       );
       renderHub();
     });
@@ -1908,7 +1919,7 @@ function patchSleighRoutePanel(rightSlot, st) {
       playClick();
       const tune = btn.getAttribute('data-sleigh-tune');
       app.state = setPreFlight(app.state, { sleighTune: tune });
-      setBark(`Santa: "Runners tuned to ${tune.toUpperCase()} for tonight's snow."`);
+      setBark(`Santa: "Runners set to ${tune.toUpperCase()}!"`);
       renderHub();
     });
   });
@@ -1972,7 +1983,7 @@ function patchDeliverPanel(rightSlot, st, forecast) {
         </button>
         <button id="btn-launch-sim" class="wax-btn wax-btn-pine" type="button">
           SIMULATE RUN (3s)
-          <span class="btn-sub">FAST ELIFOOT BALLPARK TICKER</span>
+          <span class="btn-sub">AUTO-DELIVER (3s BALLPARK)</span>
         </button>
       </div>
     </div>
@@ -2122,11 +2133,11 @@ function mountOrPatchDeskStage(st) {
     </div>
     <div class="desk-stamp-actions">
       <button id="btn-stamp-nice" class="wax-btn wax-btn-pine" type="button">
-        STAMP NICE <span class="keycap-hint">[N]</span>
+        <span class="wax-btn-title">STAMP NICE <span class="keycap-hint">[N]</span></span>
         <span class="btn-sub">APPROVE GIFT</span>
       </button>
       <button id="btn-stamp-coal" class="wax-btn wax-btn-crimson" type="button">
-        STAMP COAL <span class="keycap-hint">[C]</span>
+        <span class="wax-btn-title">STAMP COAL <span class="keycap-hint">[C]</span></span>
         <span class="btn-sub">DENY &amp; WARN</span>
       </button>
     </div>
@@ -2152,10 +2163,11 @@ function stampActiveLetter(verdict) {
   unlockAudio();
   playStamp(isNice);
   app.state = stampLetter(app.state, active.instanceId, verdict);
+  const senderShort = active.sender.split('(')[0].trim().slice(0, 16);
   setBark(
     isNice
-      ? `Santa: "Wax sealed NICE for ${active.sender.split('(')[0].trim()}!"`
-      : `Santa: "Coal stamped for ${active.sender.split('(')[0].trim()}. Let's hope they learn."`
+      ? `Santa: "NICE seal for ${senderShort}!"`
+      : `Santa: "COAL seal for ${senderShort} — noted."`
   );
 
   const now = performance.now();
@@ -2244,7 +2256,7 @@ function mountOrPatchWorldMapStage(st) {
     <button id="btn-fund-festival" type="button"
       class="snes-btn snes-btn-sm ${festivalUsed ? 'snes-btn-pine' : canFundFestival ? 'snes-btn-primary' : ''}"
       ${!canFundFestival ? 'disabled' : ''}>
-      ${festivalUsed ? 'FESTIVAL FUNDED! ✓' : 'FUND WINTER FESTIVAL (10 MAT)'}
+      ${festivalUsed ? 'FESTIVAL FUNDED! ✓' : 'FUND WINTER FESTIVAL (10 WOOD)'}
     </button>
   `;
 
@@ -2325,7 +2337,7 @@ function mountOrPatchUpgradesStage(st) {
         <article class="split-card">
           <header class="split-card-header">
             <span>${esc(u.name)}${isEra4Card ? '<span class="era4-badge">AGE 4</span>' : ''}</span>
-            <span>${u.costMaterials} MAT</span>
+            <span>${u.costMaterials} WOOD</span>
           </header>
           <div class="split-card-cols">
             <div class="split-col split-col-boost">
@@ -2338,7 +2350,7 @@ function mountOrPatchUpgradesStage(st) {
             </div>
           </div>
           <footer class="split-card-footer">
-            <span>${owned ? 'ACTIVE' : canAfford ? 'READY' : 'NEED MAT'}</span>
+            <span>${owned ? 'ACTIVE' : canAfford ? 'READY' : 'NEED WOOD'}</span>
             <button type="button"
               class="snes-btn snes-btn-sm ${owned ? 'snes-btn-pine' : canAfford ? 'snes-btn-primary' : ''}"
               data-buy-upgrade="${esc(u.id)}"
@@ -2374,7 +2386,7 @@ function mountOrPatchUpgradesStage(st) {
         <button id="btn-evolve-toy-line" type="button"
           class="snes-btn snes-btn-sm ${!nextTier ? 'snes-btn-pine' : canEvolve ? 'snes-btn-primary' : ''}"
           ${!canEvolve ? 'disabled' : ''}>
-          ${nextTier ? `EVOLVE TOY LINE (${cost} MAT)` : 'HEIRLOOM MAX ✓'}
+          ${nextTier ? `EVOLVE TOY LINE (${cost} WOOD)` : 'HEIRLOOM MAX ✓'}
         </button>
       </div>
     `;
@@ -2880,7 +2892,7 @@ function handleSnesAction(action, meta) {
           setBark(
             app.state.festivalUsedThisYear
               ? 'Festival: "Winter Festival already hosted this year!"'
-              : 'Festival: "Need 10 MAT to fund a Winter Festival."'
+              : 'Festival: "Need 10 WOOD to fund a Winter Festival."'
           );
         }
         return;

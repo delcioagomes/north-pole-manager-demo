@@ -87,7 +87,8 @@ export function createAlmanacController({
     const r = st?.lastReport;
     if (!containerEl || !st || !r) return;
 
-    const deltaSign = r.joyDelta >= 0 ? '+' : '';
+    const roundedDelta = Math.round(Number(r.joyDelta) || 0);
+    const deltaSign = roundedDelta >= 0 ? '+' : '';
     const eraName = ERAS[r.era]?.name || `Era ${r.era}`;
 
     // Warm storybook narrative (exact G ratio lives inside [TAB] X-Ray Ledger)
@@ -184,7 +185,7 @@ export function createAlmanacController({
           <p class="chronicle-story-text">${esc(storyBody)}</p>
           <p class="chronicle-story-text">${esc(runNote)}</p>
           <div class="chronicle-ledger-lines">
-            <div><strong>Belief:</strong> ${Math.round(r.beliefBefore)}% → ${Math.round(r.beliefAfter)}% (${deltaSign}${r.joyDelta})</div>
+            <div><strong>Belief:</strong> ${Math.round(r.beliefBefore)}% → ${Math.round(r.beliefAfter)}% (${deltaSign}${roundedDelta}%)</div>
             <div><strong>Presents Delivered:</strong> ${r.giftsDelivered} of ~${r.demand} wished${r.wastedGifts > 0 ? ` (${r.wastedGifts} lost in snowdrifts)` : ''}</div>
             <div><strong>Larder &amp; Reindeer:</strong> ${r.foodShortfall > 0 ? `Short ${r.foodShortfall} rations` : 'Crew well fed'} · Stamina ${r.reindeerStamina ?? 100}%</div>
           </div>
@@ -207,7 +208,7 @@ export function createAlmanacController({
               : ''
           }
         </div>
-        <button id="btn-next-christmas" class="wax-btn wax-btn-pine" type="button">
+        <button id="btn-next-christmas" class="wax-btn wax-btn-crimson" type="button">
           ${r.year === 12 ? `KEEP PLAYING ENDLESSLY (YEAR ${st.year}) →` : `NEXT CHRISTMAS (YEAR ${st.year}) →`}
           <span class="btn-sub">${r.year === 12 ? 'DYNASTY LEGACY SEALED · PRESS [ENTER]' : 'OPEN NEXT ALMANAC CHAPTER · [ENTER]'}</span>
         </button>

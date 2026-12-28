@@ -405,6 +405,8 @@ export function createClimaxController({
     if (!st) return;
 
     const run = buildClimaxRun(st);
+    const forecast = forecastHearthRange(st);
+    const simGiftsLeft = Math.max(0, Math.round(Number(forecast.projectedGifts ?? st.resources.gifts) || 0));
 
     mode = 'simulate';
     manual = null;
@@ -414,6 +416,7 @@ export function createClimaxController({
       elapsed: 0,
       nextStopIdx: 0,
       stopsHit: 0,
+      simGiftsLeft,
       houses: run.stops.map((s) => ({ id: s.id, name: s.name, lit: false, delivered: false, coal: false })),
       currentRegion: run.stops[0]?.name || 'North Pole Takeoff',
       finished: false,
@@ -450,12 +453,19 @@ export function createClimaxController({
       const dispT = ((sim.elapsed / sim.run.durationSec) * sim.displayDurationSec).toFixed(1);
 
       const toughGust = stop.weatherGust < -0.09;
-      if (toughGust) {
+      if (sim.simGiftsLeft <= 0) {
+        house.lit = false;
+        house.delivered = false;
+        house.coal = false;
+        playDeliveryChime(false);
+        appendTicker(`${dispT}s — ${stop.name}: Sack empty — waved from the snowy roof.`, 'warn');
+      } else if (toughGust) {
         house.coal = true;
         house.lit = false;
         playDeliveryChime(false);
         appendTicker(`${dispT}s — ${stop.name}: Brisk crosswind rattled the chimney drop!`, 'warn');
       } else {
+        sim.simGiftsLeft -= 1;
         house.lit = true;
         house.delivered = true;
         sim.stopsHit += 1;

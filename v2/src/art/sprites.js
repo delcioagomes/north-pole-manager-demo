@@ -1379,64 +1379,129 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
   const progress = Math.max(0, Math.min(1, Number(climaxState.progress ?? ((time * 0.12) % 1))));
   const deliveredCount = Number(climaxState.delivered ?? Math.floor(progress * 8));
   const reindeerCount = Math.min(4, Math.max(2, Number(climaxState.reindeer ?? 3)));
+  const groundY = ry + i(rh * 0.80);
+  const scrollX = time * 18 + progress * 160;
 
-  // 1. Stepped Winter Night Sky
+  // 1. Lush Late-SNES Stepped Winter Night Sky (dithered horizon bands)
   bevelBox(ctx, rx, ry, rw, rh, pal.skyDeep, pal.coldBlue, pal.outline, pal.outline, 2);
-  px(ctx, rx + 2, ry + i(rh * 0.44), rw - 4, i(rh * 0.22), pal.coldBlue);
-  px(ctx, rx + 2, ry + i(rh * 0.62), rw - 4, i(rh * 0.14), pal.skyMid);
+  px(ctx, rx + 2, ry + i(rh * 0.42), rw - 4, i(rh * 0.22), pal.coldBlue);
+  drawDitherBand(ctx, rx + 2, ry + i(rh * 0.40), rw - 4, 6, pal.coldBlue, 4, 1);
+  px(ctx, rx + 2, ry + i(rh * 0.62), rw - 4, i(rh * 0.18), pal.skyMid);
+  drawDitherBand(ctx, rx + 2, ry + i(rh * 0.60), rw - 4, 6, pal.skyMid, 4, 1);
 
-  // Twinkling pixel stars
-  for (let st = 0; st < 22; st++) {
-    const sx = rx + 10 + ((st * 67) % Math.max(16, rw - 20));
-    const sy = ry + 10 + ((st * 29) % Math.max(16, i(rh * 0.45)));
+  // Twinkling pixel stars (gentle parallax)
+  for (let st = 0; st < 26; st++) {
+    const sx = rx + 10 + ((((st * 71) - Math.floor(scrollX * 0.06)) % Math.max(16, rw - 20) + Math.max(16, rw - 20)) % Math.max(16, rw - 20));
+    const sy = ry + 10 + ((st * 29) % Math.max(16, i(rh * 0.42)));
     const tw = Math.floor(time * 3 + st) % 3 === 0;
     px(ctx, sx, sy, tw ? 3 : 2, tw ? 3 : 2, tw ? pal.gold : pal.snow);
   }
 
-  // Pixel Crescent Moon
-  const moonX = rx + rw - 48;
-  const moonY = ry + 26;
-  box(ctx, moonX, moonY, 18, 18, pal.gold, pal.outline, 2);
-  px(ctx, moonX + 7, moonY + 2, 10, 12, pal.skyDeep);
+  // Round 16-Bit Shaded Crescent Moon with soft stepped halo
+  const moonX = rx + rw - 54;
+  const moonY = ry + 34;
+  drawCrescentMoon16Bit(ctx, moonX, moonY, 15, pal.gold, pal.parchment, pal.coldGlow, pal.skyDeep);
 
-  // Distant snowy hills & ground
-  px(ctx, rx + 2, ry + i(rh * 0.72), rw - 4, i(rh * 0.28) - 2, pal.snow);
+  // Far Parallax: Jagged Multi-Peak Alpine Mountain Silhouettes
+  drawJaggedAlpineRange(ctx, rx + 2, rw - 4, groundY - 2, scrollX * 0.6, pal, 0.92);
 
-  // 2. Village Skyline of Snowy Houses + Rising Chimney Smoke
-  const houseCount = Math.max(5, Math.min(9, Math.floor(rw / 64)));
+  // Mid Parallax: Varied Snow-Dusted Pine Forest Treeline
+  const pineSpan = 40;
+  const pineScroll = scrollX * 0.22;
+  const firstTree = Math.floor(pineScroll / pineSpan) - 1;
+  const treeCount = Math.ceil(rw / pineSpan) + 3;
+  for (let k = 0; k < treeCount; k++) {
+    const idx = firstTree + k;
+    const seed = Math.abs((idx * 2654435761) >>> 0);
+    const jitterX = (seed % 17) - 8;
+    const tx = rx + idx * pineSpan - Math.floor(pineScroll) + jitterX;
+    if (tx < rx - 24 || tx > rx + rw + 24) continue;
+    const treeH = 20 + (seed % 20);
+    const treeHW = 7 + ((seed >> 4) % 6);
+    const style = (seed >> 8) % 3;
+    const baseOff = (seed >> 11) % 4;
+    drawVariedPineTree(ctx, tx, groundY - 1 + baseOff, treeH, treeHW, style, pal);
+  }
+
+  // Curved Foreground Snowdrifts
+  drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, scrollX * 0.35, pal);
+
+  // 2. Varied Cozy Village Cottages + Pitched Snow Roofs + Rising Chimney Smoke
+  const houseCount = Math.max(5, Math.min(8, Math.floor(rw / 72)));
   const houseSpan = (rw - 24) / houseCount;
   const houses = Array.isArray(climaxState.houses) ? climaxState.houses : null;
+  const wallTones = [
+    [pal.woodDark, pal.woodMid],
+    [pal.woodMid, pal.woodLight],
+    [pal.hearthBrickDark, pal.hearthBrick],
+  ];
+  const roofTones = [
+    [pal.hearthBrickDark, pal.hearthBrick],
+    [pal.crimson, pal.crimsonBright],
+    [pal.skyMid, pal.coldBlue],
+  ];
 
   for (let hIdx = 0; hIdx < houseCount; hIdx++) {
-    const hx = rx + 12 + i(hIdx * houseSpan);
-    const hw = Math.max(34, i(houseSpan * 0.72));
-    const hh = 28 + ((hIdx * 7) % 14);
-    const hy = ry + rh - hh - 10;
+    const hSeed = (hIdx * 13 + 5) % 11;
+    const hx = rx + 12 + i(hIdx * houseSpan) + ((hIdx % 2 === 0) ? 2 : -2);
+    const hw = Math.max(38, i(houseSpan * (0.68 + (hIdx % 3) * 0.06)));
+    const hh = 26 + (hSeed % 16);
+    const hy = groundY - hh + 4;
+    const roofH = 14 + (hIdx % 3) * 3;
+    const [wallBase, wallHi] = wallTones[hIdx % wallTones.length];
+    const [roofDark, roofMain] = roofTones[(hIdx + 1) % roofTones.length];
 
     // Determine house lit state
     const hState = houses && houses[hIdx] ? houses[hIdx] : null;
     const isLit = hState ? Boolean(hState.lit ?? hState.delivered) : (hIdx < deliveredCount);
     const isCoal = hState ? Boolean(hState.coal) : false;
 
+    // Warm golden window light spill on the snow when delivered
+    if (isLit && !isCoal) {
+      ctx.globalAlpha = 0.26;
+      px(ctx, hx + 4, groundY + 2, hw - 8, 8, pal.gold);
+      ctx.globalAlpha = 1;
+    }
+
     // Chimney + animated smoke puffs
-    const chimX = hx + hw - 12;
-    box(ctx, chimX, hy - 14, 8, 12, pal.hearthBrick, pal.outline, 2);
+    const chimLeft = hIdx % 2 === 1;
+    const chimX = chimLeft ? hx + 6 : hx + hw - 14;
+    const chimY = hy - roofH - 8;
+    box(ctx, chimX, chimY, 9, 14, pal.hearthBrick, pal.outline, 2);
+    px(ctx, chimX - 1, chimY - 2, 11, 3, pal.snow);
     for (let sm = 0; sm < 3; sm++) {
       const sp = (time * 0.8 + hIdx * 0.29 + sm * 0.33) % 1;
-      const sx = chimX + 2 + Math.round(Math.sin(time * 2 + sm + hIdx) * 4);
-      const sy = hy - 18 - i(sp * 22);
+      const sx = chimX + 3 + Math.round(Math.sin(time * 2 + sm + hIdx) * 4);
+      const sy = chimY - 6 - i(sp * 22);
       px(ctx, sx, sy, 5 - sm, 4 - Math.min(2, sm), pal.parchmentShade);
     }
 
-    // House walls & snowy roof
-    box(ctx, hx, hy, hw, hh, pal.woodDark, pal.outline, 2);
-    box(ctx, hx - 3, hy - 6, hw + 6, 8, pal.snow, pal.outline, 2);
+    // Cottage walls with timber bevel & optional side door
+    bevelBox(ctx, hx, hy, hw, hh, wallBase, wallHi, pal.outline, pal.outline, 2);
 
-    // Windows (golden when delivered, crimson if coal, dim blue if waiting)
+    // Pitched snowy gable roof (2-tier stepped silhouette)
+    box(ctx, hx - 5, hy - roofH + 6, hw + 10, roofH - 4, roofDark, pal.outline, 2);
+    box(ctx, hx + 3, hy - roofH - 2, hw - 6, 10, roofMain, pal.outline, 2);
+    px(ctx, hx - 4, hy - roofH + 8, hw + 8, 4, pal.snow);
+    px(ctx, hx + 5, hy - roofH, hw - 10, 4, pal.snow);
+
+    // Warm multi-pane windows (golden + glint when delivered, crimson if coal, dim blue if waiting)
     const winCol = isCoal ? pal.crimsonBright : isLit ? pal.gold : pal.skyDeep;
-    box(ctx, hx + 6, hy + 8, 10, 10, winCol, pal.outline, 2);
-    if (hw > 42) {
-      box(ctx, hx + hw - 16, hy + 8, 10, 10, winCol, pal.outline, 2);
+    const winCount = hw >= 54 ? 2 : 1;
+    for (let wIdx = 0; wIdx < winCount; wIdx++) {
+      const wx = winCount === 1
+        ? hx + i(hw * 0.5) - 6
+        : wIdx === 0 ? hx + 7 : hx + hw - 19;
+      const wy = hy + 8;
+      if (isLit && !isCoal) {
+        px(ctx, wx - 1, wy - 1, 14, 14, pal.ember);
+      }
+      box(ctx, wx, wy, 12, 12, winCol, pal.outline, 2);
+      if (isLit && !isCoal) {
+        px(ctx, wx + 2, wy + 2, 3, 3, pal.parchment);
+      }
+      px(ctx, wx + 5, wy + 2, 2, 8, pal.outline);
+      px(ctx, wx + 2, wy + 5, 8, 2, pal.outline);
     }
   }
 
@@ -1498,6 +1563,171 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
  * - Santa's sleigh + reindeer flying across top third + dotted gravity/wind aim arc
  * - Falling wrapped gifts, golden hit bursts, snow miss puffs, floating banners
  */
+function drawCrescentMoon16Bit(ctx, cx, cy, radius, mainCol, hiCol, haloCol, skyCol) {
+  const r = Math.max(8, i(radius));
+  const mcx = i(cx);
+  const mcy = i(cy);
+
+  // Soft 2-ring stepped 16-bit halo
+  ctx.globalAlpha = 0.14;
+  for (let dy = -r - 8; dy <= r + 8; dy += 2) {
+    const span = Math.floor(Math.sqrt(Math.max(0, (r + 8) * (r + 8) - dy * dy)));
+    if (span > 0) px(ctx, mcx - span, mcy + dy, span * 2, 2, haloCol);
+  }
+  ctx.globalAlpha = 0.24;
+  for (let dy = -r - 4; dy <= r + 4; dy += 2) {
+    const span = Math.floor(Math.sqrt(Math.max(0, (r + 4) * (r + 4) - dy * dy)));
+    if (span > 0) px(ctx, mcx - span, mcy + dy, span * 2, 2, mainCol);
+  }
+  ctx.globalAlpha = 1;
+
+  // Proper round 16-bit shaded crescent moon via stepped integer scanlines
+  const cutOx = Math.round(r * 0.48);
+  const cutOy = -Math.round(r * 0.14);
+  const cutR = Math.round(r * 0.86);
+  for (let dy = -r; dy <= r; dy++) {
+    const outerSpan = Math.floor(Math.sqrt(Math.max(0, r * r - dy * dy)));
+    if (outerSpan <= 0) continue;
+    const xLeft = mcx - outerSpan;
+    const xRight = mcx + outerSpan;
+
+    // Cutout circle on upper-right to form crisp round crescent
+    const cdy = dy - cutOy;
+    let cutLeft = xRight + 1;
+    let cutRight = xRight + 1;
+    if (Math.abs(cdy) < cutR) {
+      const cSpan = Math.floor(Math.sqrt(Math.max(0, cutR * cutR - cdy * cdy)));
+      cutLeft = mcx + cutOx - cSpan;
+      cutRight = mcx + cutOx + cSpan;
+    }
+
+    // Draw lit crescent segment left of cutout
+    const litEnd = Math.min(xRight, cutLeft);
+    if (litEnd > xLeft) {
+      const segW = litEnd - xLeft;
+      px(ctx, xLeft, mcy + dy, segW, 1, mainCol);
+      // Warm bright highlight rim along outer left crescent curve
+      const hiW = Math.min(segW, Math.max(2, Math.round(r * 0.28)));
+      px(ctx, xLeft, mcy + dy, hiW, 1, hiCol);
+    }
+    // Draw any tiny tip segment right of cutout (bottom/top horn)
+    if (cutRight < xRight) {
+      px(ctx, Math.max(xLeft, cutRight), mcy + dy, xRight - Math.max(xLeft, cutRight), 1, mainCol);
+    }
+  }
+}
+
+function drawVariedPineTree(ctx, cx, baseY, heightPx, halfW, style, pal) {
+  const bx = i(cx);
+  const by = i(baseY);
+  const h = Math.max(16, i(heightPx));
+  const hw = Math.max(5, i(halfW));
+
+  // Trunk
+  const trunkW = Math.max(2, Math.round(hw * 0.28));
+  const trunkH = Math.max(4, Math.round(h * 0.18));
+  px(ctx, bx - Math.floor(trunkW / 2) - 1, by - trunkH, trunkW + 2, trunkH, pal.outline);
+  px(ctx, bx - Math.floor(trunkW / 2), by - trunkH + 1, trunkW, trunkH - 1, pal.woodMid);
+
+  // Varied tiered boughs (style 0: tall slender spire, 1: broad alpine fir, 2: bushy snow-laden)
+  const tiers = style === 0 ? 5 : style === 1 ? 4 : 3;
+  const canopyTop = by - h;
+  const canopyH = h - trunkH + 2;
+  for (let t = 0; t < tiers; t++) {
+    const fracTop = t / tiers;
+    const fracBot = (t + 1.18) / tiers;
+    const ty0 = i(canopyTop + fracTop * canopyH);
+    const ty1 = Math.min(by - trunkH + 3, i(canopyTop + fracBot * canopyH));
+    const th = Math.max(4, ty1 - ty0);
+    const tierMaxHW = Math.max(2, i(hw * (0.34 + 0.68 * ((t + 1) / tiers)) * (style === 0 ? 0.82 : style === 1 ? 1.08 : 0.96)));
+    const lean = style === 2 ? (t % 2 === 0 ? -1 : 1) : 0;
+
+    // Stepped 2px rows for tapered organic pine silhouette
+    for (let ry0 = 0; ry0 < th; ry0 += 2) {
+      const f = (ry0 + 1) / th;
+      const curHW = Math.max(1, i(tierMaxHW * (0.25 + 0.75 * f)));
+      const rowY = ty0 + ry0;
+      px(ctx, bx + lean - curHW - 1, rowY, curHW * 2 + 2, 2, pal.outline);
+      px(ctx, bx + lean - curHW, rowY, curHW * 2, 2, pal.pine);
+      // Lit left foliage + snow dusting on top edge of each bough
+      px(ctx, bx + lean - curHW, rowY, Math.max(1, curHW), 2, ry0 < 2 ? pal.snow : pal.pineLight);
+    }
+  }
+}
+
+function drawJaggedAlpineRange(ctx, rx, rw, groundY, scrollX, pal, scaleH = 1.0) {
+  const stepX = 4;
+  // Layer A (Far Ridge): Smooth multi-peak jagged silhouette
+  for (let sx = rx; sx < rx + rw; sx += stepX) {
+    const wx = sx + scrollX * 0.09;
+    const ridge =
+      Math.abs(Math.sin(wx * 0.0085)) * 46 +
+      Math.abs(Math.sin(wx * 0.021 + 1.7)) * 26 +
+      Math.abs(Math.cos(wx * 0.039 + 0.5)) * 12;
+    const hFar = i((28 + ridge) * scaleH);
+    const topY = groundY - hFar;
+    px(ctx, sx, topY, stepX, hFar, pal.skyDeep);
+    // Subtle moonlit far ridge crest
+    if (hFar > 56 * scaleH) {
+      px(ctx, sx, topY, stepX, Math.min(8, i((hFar - 52 * scaleH) * 0.45)), pal.coldBlue);
+    }
+  }
+
+  // Layer B (Closer Alpine Peaks): Crisp jagged snow-capped peaks with lit left & shaded right slopes
+  for (let sx = rx; sx < rx + rw; sx += stepX) {
+    const wx = sx + scrollX * 0.16;
+    const peakWave =
+      Math.pow(Math.abs(Math.sin(wx * 0.0115 + 0.9)), 1.35) * 62 +
+      Math.abs(Math.sin(wx * 0.029 - 0.6)) * 22 +
+      Math.abs(Math.sin(wx * 0.061)) * 7;
+    const hNear = i((18 + peakWave) * scaleH);
+    const topY = groundY - hNear;
+
+    // Determine slope direction for sunlit left vs shadowed right alpine facet
+    const wxNext = wx + stepX;
+    const peakNext =
+      Math.pow(Math.abs(Math.sin(wxNext * 0.0115 + 0.9)), 1.35) * 62 +
+      Math.abs(Math.sin(wxNext * 0.029 - 0.6)) * 22 +
+      Math.abs(Math.sin(wxNext * 0.061)) * 7;
+    const rising = peakNext >= peakWave;
+
+    const rockCol = rising ? pal.coldBlue : pal.skyDeep;
+    const snowCol = rising ? pal.snow : pal.skyMid;
+    const snowLine = Math.max(0, i(hNear - 38 * scaleH));
+
+    px(ctx, sx, topY - 1, stepX, 2, pal.outline);
+    px(ctx, sx, topY, stepX, hNear, rockCol);
+    if (snowLine > 0) {
+      const capH = Math.min(hNear, Math.max(4, i(snowLine * 0.72 + 4)));
+      px(ctx, sx, topY, stepX, capH, snowCol);
+      if (rising && capH > 4) {
+        px(ctx, sx, topY, stepX, 2, pal.parchment);
+      }
+    }
+  }
+}
+
+function drawCurvedSnowdrifts(ctx, rx, rw, groundY, bottomY, scrollX, pal) {
+  // Base snow ground
+  px(ctx, rx + 2, groundY, rw - 4, Math.max(4, bottomY - groundY - 2), pal.snow);
+  // Curved rolling foreground snowdrifts (stepped 4px sinusoidal mounds)
+  for (let sx = rx + 2; sx < rx + rw - 2; sx += 4) {
+    const wx = sx + scrollX;
+    const drift1 = Math.round(Math.sin(wx * 0.022) * 5 + Math.cos(wx * 0.051) * 2);
+    const y1 = groundY - Math.max(0, drift1);
+    px(ctx, sx, y1, 4, groundY - y1 + 4, pal.snow);
+    px(ctx, sx, y1, 4, 2, pal.parchment);
+
+    // Soft cool shadow trough in lower foreground
+    const drift2 = Math.round(Math.sin(wx * 0.018 + 2.1) * 4);
+    const y2 = groundY + 12 + drift2;
+    if (y2 < bottomY - 4) {
+      px(ctx, sx, y2, 4, Math.max(2, bottomY - y2 - 2), pal.coldGlow);
+      px(ctx, sx, y2, 4, 2, pal.snow);
+    }
+  }
+}
+
 export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time = 0) {
   const pal = getPalette(palOrKey);
   const rx = i(rect?.x ?? 0);
@@ -1533,43 +1763,34 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     px(ctx, sx, sy, tw ? 3 : 2, tw ? 3 : 2, tw ? pal.gold : pal.snow);
   }
 
-  // Pixel Crescent Moon
-  const moonX = rx + rw - 72;
-  const moonY = ry + 28;
-  box(ctx, moonX, moonY, 26, 26, pal.gold, pal.outline, 2);
-  px(ctx, moonX + 10, moonY + 2, 14, 18, pal.skyDeep);
+  // Proper Round 16-Bit Shaded Crescent Moon with soft stepped halo
+  const moonX = rx + rw - 62;
+  const moonY = ry + 40;
+  drawCrescentMoon16Bit(ctx, moonX, moonY, 16, pal.gold, pal.parchment, pal.coldGlow, pal.skyDeep);
 
-  // Layer 1 (Far Parallax): Jagged Snow-Capped Winter Mountains
-  const mtSpan = 160;
-  const mtOffset = ((Math.floor(scrollX * 0.14) % mtSpan) + mtSpan) % mtSpan;
-  for (let mx = rx - mtOffset - mtSpan; mx < rx + rw + mtSpan; mx += mtSpan) {
-    const peakH = 66 + ((Math.abs(Math.round((mx + mtOffset) / mtSpan)) * 19) % 28);
-    // Stepped 16-bit mountain pyramid
-    for (let step = 0; step < 6; step++) {
-      const frac = (step + 1) / 6;
-      const bw = i(mtSpan * (1.15 - frac * 0.88));
-      const bh = i(peakH / 6) + 2;
-      const bx = i(mx + mtSpan * 0.5 - bw * 0.5);
-      const by = groundY - i(peakH * frac) - 4;
-      px(ctx, bx - 2, by - 2, bw + 4, bh + 2, pal.outline);
-      px(ctx, bx, by, bw, bh, step >= 4 ? pal.snow : step >= 2 ? pal.skyMid : pal.coldBlue);
-      if (step < 4) {
-        px(ctx, bx + i(bw * 0.52), by, i(bw * 0.48), bh, pal.skyDeep);
-      }
-    }
+  // Layer 1 (Far Parallax): Smooth Multi-Peak Jagged Alpine Mountain Silhouettes
+  drawJaggedAlpineRange(ctx, rx + 2, rw - 4, groundY - 2, scrollX, pal, 1.0);
+
+  // Layer 2 (Mid Parallax): Varied Snow-Dusted Pine Forest Treeline (distinct heights & shapes)
+  const pineSpan = 42;
+  const pineScroll = scrollX * 0.36;
+  const firstIdx = Math.floor(pineScroll / pineSpan) - 1;
+  const treeCount = Math.ceil(rw / pineSpan) + 3;
+  for (let k = 0; k < treeCount; k++) {
+    const idx = firstIdx + k;
+    const seed = Math.abs((idx * 2654435761) >>> 0);
+    const jitterX = (seed % 19) - 9;
+    const tx = rx + idx * pineSpan - Math.floor(pineScroll) + jitterX;
+    if (tx < rx - 30 || tx > rx + rw + 30) continue;
+    const treeH = 22 + (seed % 24);
+    const treeHW = 7 + ((seed >> 4) % 7);
+    const style = (seed >> 8) % 3;
+    const baseOff = (seed >> 11) % 5;
+    drawVariedPineTree(ctx, tx, groundY - 1 + baseOff, treeH, treeHW, style, pal);
   }
 
-  // Layer 2 (Mid Parallax): Snow-Dusted Pine Forest Horizon
-  const pineSpacing = 96;
-  const pineOffset = ((Math.floor(scrollX * 0.35) % pineSpacing) + pineSpacing) % pineSpacing;
-  for (let px0 = rx - pineOffset; px0 < rx + rw + pineSpacing; px0 += pineSpacing) {
-    drawPineTree(ctx, px0 + 26, groundY - 4, 2, pal, true);
-    drawPineTree(ctx, px0 + 66, groundY - 2, 1.5, pal, true);
-  }
-
-  // Snowy Ground Layer
-  px(ctx, rx + 2, groundY, rw - 4, ry + rh - groundY - 2, pal.snow);
-  px(ctx, rx + 2, groundY, rw - 4, 3, pal.parchment);
+  // Curved Foreground Snowdrifts
+  drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, scrollX, pal);
 
   // 2. Dotted Aim Arc (exact rooftop-relative lead prediction: accounts for scrollSpeed + wind + initVy)
   const giftsLeft = Number(manualState.giftsLeft ?? 0);
@@ -1679,15 +1900,17 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       px(ctx, cx + i(cw / 2) - 1, starY, 2, 4, pal.parchment);
     }
 
-    // Crisp house nameplate on snow below
-    const label = String(h.name || `Stop ${h.index + 1}`).slice(0, 16);
+    // Crisp house nameplate on snow below (widened generously so Miller Hearth-Cave NEVER clips!)
+    const label = String(h.name || `Stop ${h.index + 1}`).slice(0, 26);
     ctx.font = 'bold 14px monospace';
-    const tw = Math.ceil(ctx.measureText(label).width) + 12;
-    box(ctx, hx + i(hw / 2) - i(tw / 2), groundY + 6, tw, 20, h.hit ? pal.pine : pal.uiPanel, pal.outline, 1);
+    const textW = Math.ceil(ctx.measureText(label).width);
+    const tw = Math.max(hw + 14, textW + 22);
+    const plateX = hx + i(hw / 2) - i(tw / 2);
+    box(ctx, plateX, groundY + 6, tw, 22, h.hit ? pal.pine : pal.uiPanel, pal.outline, 2);
     ctx.fillStyle = h.hit ? pal.gold : pal.parchment;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, hx + i(hw / 2), groundY + 16);
+    ctx.fillText(label, plateX + i(tw / 2), groundY + 17);
   }
 
   // 4. Santa's Sleigh & Reindeer Team
@@ -1861,18 +2084,31 @@ export function drawChronicleVignette(ctx, rect, palOrKey, debrief = {}, state =
     const tw = Math.floor(time * 2.5 + st) % 3 === 0;
     px(ctx, sx, sy, tw ? 3 : 2, tw ? 3 : 2, outcome === 'warm' && tw ? pal.gold : pal.snow);
   }
-  const moonX = rx + rw - 46;
-  const moonY = ry + 14;
-  box(ctx, moonX, moonY, 18, 18, outcome === 'cold' ? pal.snow : pal.gold, pal.outline, 2);
-  px(ctx, moonX + 7, moonY + 2, 10, 12, skyTop);
+  // Proper Round 16-Bit Shaded Crescent Moon with soft stepped halo
+  const moonX = rx + rw - 38;
+  const moonY = ry + 26;
+  drawCrescentMoon16Bit(
+    ctx,
+    moonX,
+    moonY,
+    12,
+    outcome === 'cold' ? pal.snow : pal.gold,
+    pal.parchment,
+    outcome === 'hot' ? pal.ember : pal.coldGlow,
+    skyTop
+  );
 
-  // Snowy horizon ground
-  px(ctx, rx + 2, groundY, rw - 4, ry + rh - groundY - 2, pal.snow);
-  px(ctx, rx + 2, groundY, rw - 4, 3, pal.parchment);
+  // Smooth Multi-Peak Jagged Alpine Horizon Silhouette
+  drawJaggedAlpineRange(ctx, rx + 2, rw - 4, groundY - 2, (Number(state?.year) || 1) * 47, pal, 0.52);
 
-  // Framing pines
-  drawPineTree(ctx, rx + 26, groundY + 4, 2, pal, true);
-  drawPineTree(ctx, rx + rw - 28, groundY + 4, 2, pal, true);
+  // Curved Foreground Snowdrifts
+  drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, (Number(state?.year) || 1) * 31, pal);
+
+  // Varied Framing Pines (distinct heights & shapes)
+  drawVariedPineTree(ctx, rx + 20, groundY + 5, 34, 11, 0, pal);
+  drawVariedPineTree(ctx, rx + 42, groundY + 6, 24, 9, 2, pal);
+  drawVariedPineTree(ctx, rx + rw - 44, groundY + 6, 26, 9, 1, pal);
+  drawVariedPineTree(ctx, rx + rw - 22, groundY + 5, 36, 12, 0, pal);
 
   const cx = rx + i(rw * 0.5);
 
@@ -2961,6 +3197,58 @@ function drawXcomRoomInterior(ctx, cell, roomType, level, era, pal, time, roomSi
     drawWarmLightPool(ctx, cx, inY + 14, Math.min(inW * 0.42, 42), pal, time, 0.75);
   }
 
+  // Universal Size-Tier Architectural Distinction (M = Timber Arches & Festive Banners; L = Twin Hearth Sconces, Expanded Shelves & Golden Corner Crest)
+  if (sizeTier >= 2) {
+    // Carved timber corner arch brackets
+    px(ctx, inX + 1, inY + 1, 14, 4, pal.woodLight);
+    px(ctx, inX + 1, inY + 1, 4, 14, pal.woodLight);
+    px(ctx, inX + 5, inY + 5, 5, 4, pal.woodMid);
+    px(ctx, inX + inW - 15, inY + 1, 14, 4, pal.woodLight);
+    px(ctx, inX + inW - 5, inY + 1, 4, 14, pal.woodLight);
+    px(ctx, inX + inW - 10, inY + 5, 5, 4, pal.woodMid);
+
+    // Festive pennant banners strung across upper wall
+    px(ctx, inX + 12, inY + 3, Math.max(8, inW - 24), 1, pal.outline);
+    const bCols = [pal.crimsonBright, pal.gold, pal.pineLight];
+    for (let bx0 = inX + 16, bi = 0; bx0 < inX + inW - 18; bx0 += 14, bi++) {
+      const col = bCols[bi % bCols.length];
+      px(ctx, bx0, inY + 4, 6, 3, col);
+      px(ctx, bx0 + 1, inY + 7, 4, 2, col);
+      px(ctx, bx0 + 2, inY + 9, 2, 1, pal.outline);
+    }
+  }
+  if (sizeTier >= 3) {
+    // Twin chimney / hearth wall sconces on left & right flanks
+    const scY = inY + Math.min(22, Math.max(14, i(inH * 0.38)));
+    drawWarmLightPool(ctx, inX + 9, scY, 18, pal, time + 0.5, 0.75);
+    drawWarmLightPool(ctx, inX + inW - 9, scY, 18, pal, time + 1.2, 0.75);
+    box(ctx, inX + 5, scY + 2, 7, 5, pal.hearthBrick, pal.outline, 1);
+    box(ctx, inX + inW - 12, scY + 2, 7, 5, pal.hearthBrick, pal.outline, 1);
+    drawPixelFlame(ctx, inX + 8, scY + 2, 1, pal, time + 0.3, 'warm');
+    drawPixelFlame(ctx, inX + inW - 9, scY + 2, 1, pal, time + 1.1, 'warm');
+
+    // Expanded overhead timber supply shelf
+    if (inW >= 72) {
+      const shW = Math.min(inW - 36, 76);
+      const shX = cx - i(shW * 0.5);
+      const shY = inY + 13;
+      px(ctx, shX, shY, shW, 3, pal.woodLight);
+      px(ctx, shX, shY + 3, shW, 1, pal.outline);
+      for (let sx0 = shX + 4, si = 0; sx0 < shX + shW - 8; sx0 += 12, si++) {
+        const itemCol = si % 3 === 0 ? pal.gold : si % 3 === 1 ? pal.crimsonBright : pal.pineLight;
+        box(ctx, sx0, shY - 6, 7, 6, itemCol, pal.outline, 1);
+      }
+    }
+
+    // Gleaming Golden Corner Crest (ornate gold corner trim + diamond crest pips)
+    px(ctx, x + 2, y + 2, 12, 3, pal.gold);
+    px(ctx, x + 2, y + 2, 3, 12, pal.gold);
+    px(ctx, x + w - 14, y + 2, 12, 3, pal.gold);
+    px(ctx, x + w - 5, y + 2, 3, 12, pal.gold);
+    box(ctx, x + 3, y + 3, 5, 5, pal.parchment, pal.outline, 1);
+    box(ctx, x + w - 8, y + 3, 5, 5, pal.parchment, pal.outline, 1);
+  }
+
   // Room-specific Late-SNES layered 16-bit interior props (scaled by sizeTier 1/2/3!)
   if (roomType === 'quarters') {
     if (era === 1) {
@@ -2977,6 +3265,16 @@ function drawXcomRoomInterior(ctx, cell, roomType, level, era, pal, time, roomSi
       box(ctx, bx, floorY - 14, 38, 14, pal.woodDark, pal.outline, 2);
       box(ctx, bx + 3, floorY - 12, 32, 7, pal.woodLight, pal.outline, 1);
       px(ctx, bx + 4, floorY - 14, 10, 5, pal.parchmentShade);
+      if (sizeTier >= 2) {
+        // Medium: Extra fur tapestry & side stool with warm mug
+        box(ctx, cx - 10, inY + 12, 20, 12, pal.crimson, pal.outline, 1);
+        px(ctx, cx - 6, inY + 15, 12, 6, pal.gold);
+      }
+      if (sizeTier >= 3) {
+        // Large: Twin hearth brazier on right flank
+        box(ctx, bx - 14, floorY - 7, 12, 7, pal.hearthBrick, pal.outline, 1);
+        drawPixelFlame(ctx, bx - 8, floorY - 7, 1, pal, time + 0.7, 'warm');
+      }
     } else {
       // Cozy Stone Fireplace with mantelpiece & hanging stockings on left
       const fpx = inX + 6;
@@ -2998,6 +3296,19 @@ function drawXcomRoomInterior(ctx, cell, roomType, level, era, pal, time, roomSi
       box(ctx, bx + 4, floorY - 13, 32, 8, pal.crimson, pal.outline, 1);
       px(ctx, bx + 14, floorY - 12, 20, 3, pal.crimsonBright);
       px(ctx, bx + 5, floorY - 15, 10, 5, pal.parchment); // fluffy pillow
+      if (sizeTier >= 2) {
+        // Medium: Nightstand with glowing lamp between hearth & bed
+        const nx = fpx + 28;
+        if (nx + 12 < bx) {
+          box(ctx, nx, floorY - 11, 11, 11, pal.woodMid, pal.outline, 1);
+          box(ctx, nx + 2, floorY - 17, 7, 6, pal.gold, pal.outline, 1);
+        }
+      }
+      if (sizeTier >= 3) {
+        // Large: Golden canopy trim above bed + grand hearth chimney hood
+        px(ctx, bx, floorY - 22, 40, 3, pal.gold);
+        px(ctx, fpx + 4, inY + 4, 16, Math.max(4, floorY - 31 - (inY + 4)), pal.hearthBrick);
+      }
     }
   } else if (roomType === 'dormitory') {
     // Bunk beds with colorful patchwork quilts (1 bunk small, 2 medium, 3 large)
@@ -3091,11 +3402,18 @@ function drawXcomRoomInterior(ctx, cell, roomType, level, era, pal, time, roomSi
     box(ctx, bx + 16, floorY - 19, 7, 5, pal.pineLight, pal.outline, 1);
     box(ctx, bx + bw - 15, floorY - 21, 9, 7, pal.gold, pal.outline, 1);
     if (sizeTier >= 2) {
-      box(ctx, bx + 26, floorY - 22, 8, 8, pal.skyMid, pal.outline, 1);
-      px(ctx, bx + 10, floorY - 2, 10, 2, pal.parchmentShade); // wood shavings
+      // Medium: Second elevated toy-assembly tier & wood-shaving pile
+      box(ctx, bx + 26, floorY - 22, 10, 8, pal.skyMid, pal.outline, 1);
+      box(ctx, bx + bw - 28, floorY - 20, 10, 6, pal.woodMid, pal.outline, 1);
+      px(ctx, bx + 10, floorY - 2, 14, 2, pal.parchmentShade); // wood shavings
+      px(ctx, bx + bw - 22, floorY - 2, 12, 2, pal.parchmentShade);
     }
     if (sizeTier >= 3) {
-      box(ctx, bx + bw - 26, floorY - 22, 8, 8, pal.ember, pal.outline, 1);
+      // Large: Master craftsman anvil/vice + twin stacked toy crates
+      box(ctx, bx + i(bw * 0.5) - 6, floorY - 24, 12, 10, pal.ember, pal.outline, 1);
+      px(ctx, bx + i(bw * 0.5) - 3, floorY - 22, 6, 2, pal.gold);
+      box(ctx, bx + 2, floorY - 8, 12, 8, pal.woodMid, pal.outline, 1);
+      box(ctx, bx + bw - 14, floorY - 8, 12, 8, pal.woodMid, pal.outline, 1);
     }
   } else if (roomType === 'packaging') {
     // Ribbon spools rack on wall
@@ -3638,25 +3956,29 @@ export function drawXcomHqCutaway(
         continue;
       }
 
-      // EMPTY EXCAVATED CAVERN (Ready to Build — timber mine-props & swinging lamp)
+      // EMPTY EXCAVATED CAVERN (Ready to Build — timber mine-props & top-center BUILD badge clear of Santa's floor lane!)
       if (data.status === 'empty') {
         bevelBox(ctx, cell.x, cell.y, cell.w, cell.h, pal.hearthBrickDark, pal.woodMid, pal.outline, pal.outline, 2);
         // Cavern rough wall + timber support frame
         px(ctx, cell.x + 5, cell.y + 4, 4, cell.h - 8, pal.woodMid);
         px(ctx, cell.x + cell.w - 9, cell.y + 4, 4, cell.h - 8, pal.woodMid);
         px(ctx, cell.x + 5, cell.y + 4, cell.w - 10, 4, pal.woodLight);
-        // Swinging work lantern + warm light cone
-        drawWarmLightPool(ctx, cell.cx, cell.y + 18, 26, pal, time + c, 0.85);
-        px(ctx, cell.cx - 1, cell.y + 4, 2, 7, pal.outline);
-        box(ctx, cell.cx - 4, cell.y + 11, 8, 6, pal.gold, pal.outline, 1);
-        // Crisp >= 14px BUILD label
+        // Warm glow pool from left timber post lantern (off to side, clear of top-center badge & floor!)
+        drawWarmLightPool(ctx, cell.x + 14, cell.y + 24, 20, pal, time + c, 0.75);
+        box(ctx, cell.x + 10, cell.y + 20, 7, 6, pal.gold, pal.outline, 1);
+        // Crisp >= 14px BUILD stone/timber badge anchored at TOP-CENTER (never overlapped by Santa!)
+        const bW = 58;
+        const bH = 20;
+        const bX = cell.cx - i(bW * 0.5);
+        const bY = cell.y + 6;
+        bevelBox(ctx, bX, bY, bW, bH, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
         ctx.font = 'bold 14px monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = pal.outline;
-        ctx.fillText('BUILD', cell.cx + 1, cell.cy + 7);
+        ctx.fillText('BUILD', cell.cx + 1, bY + 11);
         ctx.fillStyle = pal.gold;
-        ctx.fillText('BUILD', cell.cx, cell.cy + 6);
+        ctx.fillText('BUILD', cell.cx, bY + 10);
         continue;
       }
 
@@ -3676,16 +3998,22 @@ export function drawXcomHqCutaway(
         // Embedded amber/ice glint
         const glint = Math.floor(time * 3 + r + c) % 3 === 0;
         if (glint) {
-          px(ctx, cell.x + 15, cell.y + 13, 5, 2, pal.gold);
-          px(ctx, cell.x + 17, cell.y + 11, 2, 6, pal.parchment);
+          px(ctx, cell.x + 15, cell.y + 32, 5, 2, pal.gold);
+          px(ctx, cell.x + 17, cell.y + 30, 2, 6, pal.parchment);
         }
-        // Carved wooden DIG plaque (>= 14px)
-        bevelBox(ctx, cell.cx - 26, cell.cy - 11, 52, 22, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
+        // Carved stone/timber DIG badge anchored at TOP-CENTER (clear of Santa's walking lane!)
+        const dW = 48;
+        const dH = 20;
+        const dX = cell.cx - i(dW * 0.5);
+        const dY = cell.y + 6;
+        bevelBox(ctx, dX, dY, dW, dH, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
         ctx.font = 'bold 14px monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
+        ctx.fillStyle = pal.outline;
+        ctx.fillText('DIG', cell.cx + 1, dY + 11);
         ctx.fillStyle = pal.ember;
-        ctx.fillText('DIG', cell.cx, cell.cy);
+        ctx.fillText('DIG', cell.cx, dY + 10);
         continue;
       }
 
@@ -4070,21 +4398,91 @@ export function drawDifficultyCardArt(ctx, w, h, palOrKey, diffId = 'classic', s
       px(ctx, fx, fy, 3, 2, pal.snow);
     }
   } else {
-    // 'nightmare': Dark howling crimson-violet blizzard
-    const flash = Math.floor(time * 1.3) % 7 === 0 && (time * 10) % 2 < 0.7;
-    px(ctx, 0, 0, cw, ch, flash ? pal.crimson : '#1a0b16');
-    px(ctx, 0, i(ch * 0.24), cw, i(ch * 0.22), flash ? pal.crimsonBright : pal.hearthBrickDark);
-    px(ctx, 0, i(ch * 0.44), cw, horizonY - i(ch * 0.44), pal.bg);
+    // 'nightmare': Rich billowing multi-shade dark-violet/crimson storm clouds + crisp lightning + howling blizzard
+    const flash = Math.floor(time * 1.6) % 5 === 0 && (time * 8) % 2 < 0.85;
+    px(ctx, 0, 0, cw, ch, '#14081c');
+    px(ctx, 0, i(ch * 0.34), cw, horizonY - i(ch * 0.34), '#210e2b');
+    drawDitherBand(ctx, 0, i(ch * 0.32), cw, 6, '#210e2b', 4, 1);
 
-    // Jagged lightning bolt during storm flash
-    if (flash) {
-      const lx0 = i(cw * 0.66);
-      px(ctx, lx0, 4, 4, 22, pal.parchment);
-      px(ctx, lx0 - 8, 24, 12, 4, pal.gold);
-      px(ctx, lx0 - 8, 26, 4, 26, pal.parchment);
-      px(ctx, lx0 - 14, 50, 10, 4, pal.gold);
-      px(ctx, lx0 - 14, 52, 3, 22, pal.parchment);
+    // Rich billowing multi-shade dark-violet/crimson storm clouds (ZERO flat brown band!)
+    const cloudDrift = Math.round(Math.sin(time * 0.9) * 5);
+    const puffs = [
+      { cx0: 0.12, cy0: 0.16, rx0: 36, ry0: 18 },
+      { cx0: 0.34, cy0: 0.12, rx0: 44, ry0: 21 },
+      { cx0: 0.58, cy0: 0.15, rx0: 46, ry0: 22 },
+      { cx0: 0.82, cy0: 0.13, rx0: 40, ry0: 19 },
+      { cx0: 0.22, cy0: 0.25, rx: 38, ry0: 16 },
+      { cx0: 0.50, cy0: 0.24, rx: 42, ry0: 17 },
+      { cx0: 0.76, cy0: 0.26, rx: 36, ry0: 16 },
+    ];
+    for (let pi = 0; pi < puffs.length; pi++) {
+      const p = puffs[pi];
+      const pcx = i(cw * p.cx0) + (pi % 2 === 0 ? cloudDrift : -cloudDrift);
+      const pcy = i(ch * p.cy0);
+      // Stepped dark-violet cloud body
+      for (let dy = -p.ry0; dy <= p.ry0; dy += 2) {
+        const span = Math.floor(p.rx0 * Math.sqrt(Math.max(0, 1 - (dy * dy) / (p.ry0 * p.ry0))));
+        if (span <= 0) continue;
+        const col =
+          dy > p.ry0 * 0.45
+            ? (flash ? '#a62648' : '#6b1a3b') // crimson-violet storm underbelly
+            : dy > 0
+              ? '#431545' // mid plum-violet
+              : '#290f33'; // deep storm violet
+        px(ctx, pcx - span, pcy + dy, span * 2, 2, col);
+      }
     }
+
+    // Crisp jagged lightning bolt (always vivid, intensifies during storm flash!)
+    const lx0 = i(cw * 0.67) + (flash ? 0 : 2);
+    const boltVerts = [
+      [lx0, i(ch * 0.14)],
+      [lx0 - 10, i(ch * 0.28)],
+      [lx0 - 2, i(ch * 0.31)],
+      [lx0 - 15, i(ch * 0.47)],
+      [lx0 - 7, i(ch * 0.49)],
+      [lx0 - 20, i(ch * 0.64)],
+    ];
+    // Clean stepped pixel halo following ONLY the lightning bolt segments (zero rectangular box!)
+    for (let seg = 0; seg < boltVerts.length - 1; seg++) {
+      const [x1, y1] = boltVerts[seg];
+      const [x2, y2] = boltVerts[seg + 1];
+      const steps = Math.max(4, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 3));
+      const wBolt = seg < 2 ? 4 : seg < 4 ? 3 : 2;
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const bx = i(x1 + (x2 - x1) * t);
+        const by = i(y1 + (y2 - y1) * t);
+        ctx.globalAlpha = flash ? 0.32 : 0.16;
+        px(ctx, bx - 4, by - 2, wBolt + 8, 6, pal.crimsonBright);
+        ctx.globalAlpha = flash ? 0.42 : 0.22;
+        px(ctx, bx - 2, by - 1, wBolt + 4, 5, pal.ember);
+      }
+    }
+    // Halo along the secondary side fork
+    ctx.globalAlpha = flash ? 0.28 : 0.14;
+    px(ctx, lx0 - 12, i(ch * 0.34) - 2, 13, 6, pal.crimsonBright);
+    px(ctx, lx0 - 5, i(ch * 0.36) - 2, 10, 6, pal.crimsonBright);
+    px(ctx, lx0 - 1, i(ch * 0.38) - 1, 7, 9, pal.crimsonBright);
+    ctx.globalAlpha = 1;
+    // Draw stepped pixel lightning segments + fork branch
+    for (let seg = 0; seg < boltVerts.length - 1; seg++) {
+      const [x1, y1] = boltVerts[seg];
+      const [x2, y2] = boltVerts[seg + 1];
+      const steps = Math.max(4, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 3));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const bx = i(x1 + (x2 - x1) * t);
+        const by = i(y1 + (y2 - y1) * t);
+        const wBolt = seg < 2 ? 4 : seg < 4 ? 3 : 2;
+        px(ctx, bx - 1, by - 1, wBolt + 2, 4, pal.gold);
+        px(ctx, bx, by, wBolt, 3, flash ? pal.snow : pal.parchment);
+      }
+    }
+    // Secondary crisp side fork
+    px(ctx, lx0 - 10, i(ch * 0.34), 9, 2, pal.gold);
+    px(ctx, lx0 - 3, i(ch * 0.36), 6, 2, pal.parchment);
+    px(ctx, lx0 + 1, i(ch * 0.38), 3, 6, pal.gold);
 
     // Jagged frozen ice cliffs
     for (let cx0 = 0; cx0 < cw; cx0 += 22) {
@@ -4120,11 +4518,13 @@ export function drawDifficultyCardArt(ctx, w, h, palOrKey, diffId = 'classic', s
     box(ctx, postX + 11 + sway, horizonY - 34, 10, 13, pal.crimsonBright, pal.outline, 2);
     px(ctx, postX + 14 + sway, horizonY - 30, 4, 5, pal.gold);
 
-    // Intense howling diagonal blizzard streaks
-    for (let fl = 0; fl < 42; fl++) {
-      const fx = (fl * 23 + Math.floor(time * 120)) % cw;
-      const fy = (fl * 17 + Math.floor(time * 48)) % ch;
-      px(ctx, fx, fy, 7, 2, fl % 5 === 0 ? pal.crimsonBright : pal.snow);
+    // Dense howling diagonal wind-driven snow streaks
+    for (let fl = 0; fl < 58; fl++) {
+      const fx = (fl * 19 + Math.floor(time * (128 + (fl % 4) * 18))) % cw;
+      const fy = (fl * 13 + Math.floor(time * (62 + (fl % 3) * 14))) % ch;
+      const col = fl % 7 === 0 ? pal.crimsonBright : fl % 3 === 0 ? pal.coldGlow : pal.snow;
+      px(ctx, fx, fy, 6, 2, col);
+      px(ctx, fx + 4, fy + 2, 4, 2, col);
     }
   }
 
@@ -4160,7 +4560,7 @@ export function drawDifficultyCardArt(ctx, w, h, palOrKey, diffId = 'classic', s
  * Draws the compact horizontal Hearth Arch bar designed for the top header (~360x40px):
  * - Left: Mini stepped 3-zone Cold (<0.75) / Warm Gold Sweet Spot (0.75-1.25) / Overheated (>1.25) arch + needle
  *   driven strictly by projected Generosity Ratio (`midRatio`) — NEVER conflating high Belief with Overheated!
- * - Right: Crisp >= 14px `BELIEF 92% · SWEET SPOT` readout
+ * - Right: Crisp >= 14px `HEARTH: SWEET SPOT` / `HEARTH: COLD` / `HEARTH: OVERHEATED` readout
  */
 export function drawCompactHearthStrip(ctx, rect = {}, palOrKey = null, belief = 50, forecastRange = null, time = 0) {
   const pal = getPalette(palOrKey);
@@ -4260,15 +4660,15 @@ export function drawCompactHearthStrip(ctx, rect = {}, palOrKey = null, belief =
   px(ctx, divX, ry + 6, 2, rh - 12, pal.outline);
   px(ctx, divX + 2, ry + 6, 1, rh - 12, pal.woodMid);
 
-  // Right: Crisp >= 14px Readout (`BELIEF 92% · SWEET SPOT`)
+  // Right: Crisp >= 14px Readout (`HEARTH: COLD` / `HEARTH: SWEET SPOT` / `HEARTH: OVERHEATED`)
   const textX = divX + 10;
   const maxTextW = rx + rw - textX - 8;
   ctx.font = 'bold 14px monospace';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
 
-  const fullLabel = `BELIEF ${bRound}% · ${zoneLabel}`;
-  const shortLabel = `BELIEF ${bRound}%`;
+  const fullLabel = `HEARTH: ${zoneLabel}`;
+  const shortLabel = zoneLabel;
   const finalLabel = ctx.measureText(fullLabel).width <= maxTextW ? fullLabel : shortLabel;
 
   // 1px espresso drop shadow for crisp readability

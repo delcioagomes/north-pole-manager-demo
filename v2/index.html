@@ -41,7 +41,7 @@
             <!-- Dynamically populated: Primary 3-Card Campaign Start / Saved Games / Options -->
           </div>
 
-          <nav class="menu-secondary-bar wood-panel" aria-label="Secondary Menu Actions">
+          <nav id="menu-secondary-bar" class="menu-secondary-bar wood-panel" aria-label="Secondary Menu Actions">
             <button id="menu-btn-campaign" class="snes-btn snes-btn-sm snes-btn-primary hidden" type="button">NEW CAMPAIGN</button>
             <button id="menu-btn-continue" class="snes-btn snes-btn-sm snes-btn-pine hidden" type="button">CONTINUE SAVE</button>
             <button id="menu-btn-saves" class="snes-btn snes-btn-sm" type="button">SAVED GAMES</button>
@@ -76,13 +76,13 @@
           </aside>
         </div>
 
-        <!-- Simulate Mode Controls (3-Second Elifoot Ticker — Zero Fake Buttons) -->
+        <!-- Simulate Mode Controls (3-Second Auto-Deliver Ticker — Zero Fake Buttons) -->
         <div class="climax-controls wood-panel" id="climax-sim-controls">
           <div class="climax-progress-wrap">
             <div class="climax-timer-row">
               <span id="climax-timer-label">0.0s / 3.0s</span>
               <span id="climax-stops-label">STOPS: 0 / 5</span>
-              <span class="sim-ticker-badge">3s ELIFOOT AUTO-TICKER</span>
+              <span class="sim-ticker-badge">AUTO-DELIVER (3s BALLPARK)</span>
             </div>
             <div class="climax-progress-track">
               <div id="climax-progress-fill" class="climax-progress-fill"></div>

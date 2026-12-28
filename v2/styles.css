@@ -182,9 +182,28 @@ canvas {
   box-shadow: inset 2px 2px 0 var(--npm-parchmentShade);
 }
 
-.snes-btn:disabled {
-  opacity: 0.48;
+.snes-btn:disabled,
+.snes-btn-primary:disabled,
+.snes-btn-pine:disabled {
+  background: var(--npm-woodMid);
+  color: var(--npm-parchment);
+  box-shadow:
+    inset 2px 2px 0 var(--npm-woodLight),
+    inset -2px -2px 0 var(--npm-woodDark),
+    2px 2px 0 var(--npm-outline);
+  opacity: 0.72;
   cursor: not-allowed;
+}
+
+.snes-btn.is-active:disabled {
+  background: var(--npm-gold);
+  color: var(--npm-outline);
+  box-shadow:
+    inset 2px 2px 0 #ffffff,
+    inset -2px -2px 0 var(--npm-ember),
+    2px 2px 0 var(--npm-outline);
+  opacity: 0.92;
+  cursor: default;
 }
 
 .snes-btn-sm {
@@ -269,13 +288,28 @@ canvas {
 }
 
 .wax-btn:disabled {
-  opacity: 0.48;
+  background: var(--npm-woodMid);
+  color: var(--npm-parchment);
+  box-shadow:
+    inset 2px 2px 0 var(--npm-woodLight),
+    inset -2px -2px 0 var(--npm-woodDark),
+    2px 2px 0 var(--npm-outline);
+  opacity: 0.72;
   cursor: not-allowed;
+}
+
+.wax-btn-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
 }
 
 .wax-btn-crimson {
   background: var(--npm-crimson);
   color: var(--npm-parchment);
+  text-shadow: 1px 1px 0 var(--npm-outline);
   box-shadow:
     inset 3px 3px 0 var(--npm-crimsonBright),
     inset -3px -3px 0 var(--npm-hearthBrickDark),
@@ -284,11 +318,13 @@ canvas {
 
 .wax-btn-crimson:hover:not(:disabled) {
   background: var(--npm-crimsonBright);
+  color: var(--npm-parchment);
 }
 
 .wax-btn-pine {
   background: var(--npm-pine);
   color: var(--npm-parchment);
+  text-shadow: 1px 1px 0 var(--npm-outline);
   box-shadow:
     inset 3px 3px 0 var(--npm-pineLight),
     inset -3px -3px 0 var(--npm-outline),
@@ -298,6 +334,17 @@ canvas {
 .wax-btn-pine:hover:not(:disabled) {
   background: var(--npm-pineLight);
   color: var(--npm-outline);
+  text-shadow: none;
+}
+
+#btn-next-christmas {
+  color: var(--npm-parchment);
+  text-shadow: 1px 1px 0 var(--npm-outline);
+}
+
+#btn-next-christmas .btn-sub {
+  color: var(--npm-gold);
+  opacity: 1;
 }
 
 .wax-btn-gold {
@@ -341,12 +388,13 @@ canvas {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  align-items: center;
-  padding: 36px 24px 38px;
+  align-items: stretch;
+  padding: 28px 36px 32px;
   pointer-events: none;
 }
 
 .title-plaque {
+  align-self: center;
   background: var(--npm-uiPanel);
   border: 3px solid var(--npm-outline);
   box-shadow:
@@ -382,6 +430,7 @@ canvas {
 }
 
 .title-cta-wrap {
+  align-self: flex-end;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -973,13 +1022,14 @@ canvas {
 .helper-roles {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  gap: 4px;
   margin-top: 2px;
 }
 
 .helper-roles .snes-btn-sm {
-  padding: 3px 6px;
+  padding: 3px 4px;
   font-size: 14px;
+  letter-spacing: 0.01em;
 }
 
 .preflight-panel {
@@ -2101,26 +2151,45 @@ canvas {
 
 .diff-card-canvas {
   width: 360px;
-  height: 330px;
+  height: 302px;
   display: block;
 }
 
 .diff-card-banner {
-  padding: 8px 10px;
+  padding: 7px 10px 8px;
   background: var(--npm-uiPanel);
   color: var(--npm-parchment);
   border-top: 2px solid var(--npm-outline);
   font-family: inherit;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.diff-card-title {
   font-size: 18px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  text-align: center;
   text-transform: uppercase;
   text-shadow: 2px 2px 0 #1b1218;
 }
 
+.diff-card-cue {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--npm-snow);
+  text-shadow: 1px 1px 0 #1b1218;
+}
+
 .diff-visual-card.is-selected .diff-card-banner {
   background: var(--npm-gold);
+  color: var(--npm-outline);
+}
+
+.diff-visual-card.is-selected .diff-card-title,
+.diff-visual-card.is-selected .diff-card-cue {
   color: var(--npm-outline);
   text-shadow: none;
 }
@@ -2159,8 +2228,8 @@ canvas {
 
 .hq-zoom-controls {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  bottom: 8px;
+  left: 8px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -2446,12 +2515,30 @@ canvas {
 }
 
 /* TOYS Tab: Stock Bar & Present Recipes */
+.craft-stock-panel {
+  padding: 4px 6px 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.craft-stock-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--npm-gold);
+  letter-spacing: 0.06em;
+  text-align: center;
+  border-bottom: 2px solid var(--npm-outline);
+  padding-bottom: 2px;
+}
+
 .stock-pill-bar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-  padding: 5px 6px;
-  text-align: center;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px 8px;
+  padding: 2px 4px 0;
+  text-align: left;
   font-size: 14px;
   font-weight: 700;
   flex-shrink: 0;
@@ -2579,6 +2666,29 @@ canvas {
   color: var(--npm-gold);
   text-shadow: 2px 2px 0 #1b1218;
   letter-spacing: 0.05em;
+}
+
+.creator-name-field {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+
+.creator-name-lbl {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--npm-gold);
+  letter-spacing: 0.05em;
+}
+
+.creator-name-input {
+  width: 100%;
+  font-size: 15px;
+  font-weight: 700;
+  padding: 5px 8px;
+  text-align: center;
 }
 
 .creator-santa-era {
@@ -2710,7 +2820,7 @@ canvas {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   gap: 4px;
 }
 
@@ -2724,17 +2834,15 @@ canvas {
 
 .mrs-claus-pill {
   width: 100%;
-  padding: 2px 2px;
+  padding: 1px 6px;
   background: var(--npm-crimson);
   color: var(--npm-parchment);
   border: 2px solid var(--npm-outline);
   font-size: 14px;
   font-weight: 700;
-  line-height: 1.05;
+  line-height: 1.1;
   text-align: center;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .santa-card-info {
@@ -2869,10 +2977,10 @@ canvas {
 
 .room-manage-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 4px 6px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 5px 6px;
   background: var(--npm-parchmentShade);
   border: 2px solid var(--npm-outline);
 }
@@ -2886,10 +2994,9 @@ canvas {
 
 .room-size-btns {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  flex: 1;
-  justify-content: flex-end;
 }
 
 .room-size-btns .snes-btn-sm {
@@ -2957,6 +3064,26 @@ canvas {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.xcom-elf-rank-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+}
+
+.elf-rank-pill {
+  display: inline-block;
+  padding: 0 5px;
+  background: var(--npm-pine);
+  color: var(--npm-parchment);
+  border: 2px solid var(--npm-outline);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .xcom-elf-actions {

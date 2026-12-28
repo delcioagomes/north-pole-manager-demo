@@ -45,18 +45,21 @@ export const MENU_DIFFICULTY_CARDS = [
     id: 'cozy',
     shortTitle: 'EASY COZY',
     title: 'Easy Cozy Experience',
+    cue: 'Generous Wood & Calm Skies',
     blurb: 'Warm hearth, forgiving supplies, calm winter skies',
   },
   {
     id: 'classic',
     shortTitle: 'CHALLENGING',
     title: 'Challenging',
+    cue: 'Balanced Trade-Offs',
     blurb: 'Tight food & gift balance, real trade-offs, brisk wind',
   },
   {
     id: 'nightmare',
     shortTitle: 'NIGHTMARE',
     title: 'Christmas Nightmare',
+    cue: 'Harsh Storms & Strict Belief',
     blurb: 'Harsh winters, picky belief curve, gusty skies',
   },
 ];
@@ -191,11 +194,12 @@ export function createMenuController({
   const SANTA_CREATOR_BASE = 6;
   const SANTA_CREATOR_BONUS_POOL = 6;
   const SANTA_CREATOR_SHORT_DESC = {
-    smarts: 'Craft & R&D',
-    athletics: 'Sleigh & Speed',
-    charm: 'Belief & Cheer',
-    endurance: 'Stamina & Hunger',
+    smarts: 'Craft & R&D · +4% Craft / pt',
+    athletics: 'Sleigh & Speed · +4% Speed / pt',
+    charm: 'Belief & Cheer · +0.5 Belief / pt',
+    endurance: 'Stamina & Hunger · -6% Fatigue / pt',
   };
+  let creatorSantaName = 'Original Santa';
   let creatorStats = { smarts: 6, athletics: 6, charm: 6, endurance: 6 };
   let creatorCursorIndex = 0; // 0..3 = stats, 4 = LIGHT THE HEARTH
 
@@ -219,6 +223,7 @@ export function createMenuController({
 
   function openSantaCreator() {
     playClick();
+    creatorSantaName = 'Original Santa';
     resetCreatorStats();
     menuTab = 'create_santa';
     renderMenu();
@@ -302,14 +307,16 @@ export function createMenuController({
     if (isMusicEnabled()) startMusic();
     playHearthPop();
     const seed = parseCustomSeed(customSeedInput);
+    const chosenName = String(creatorSantaName || '').trim().slice(0, 22) || 'Original Santa';
     const nextState = createInitialState(settings.difficulty, seed, {
       startEra2: useFastStart,
+      santaName: chosenName,
       santaStats: { ...creatorStats },
     });
     writeSaveSlot(0, nextState);
     const bark = useFastStart
-      ? 'Santa: "Fast-Start Age 2! Letters, Upgrades, and Wooden Toys are ready."'
-      : 'Start from scratch: pick an empty plot to build Quarters, Kitchen, or Workshop!';
+      ? 'Age 2 Ready: Letters, Upgrades & Wooden Toys open!'
+      : 'Pick an empty plot to build Quarters or Workshop!';
     onStartState(nextState, bark);
   }
 
@@ -438,8 +445,11 @@ export function createMenuController({
       const selected = settings.difficulty === card.id;
       return `
         <button type="button" class="diff-visual-card ${selected ? 'is-selected' : ''}" data-diff="${esc(card.id)}">
-          <canvas class="diff-card-canvas" data-diff-canvas="${esc(card.id)}" width="360" height="330"></canvas>
-          <div class="diff-card-banner">${esc(card.shortTitle)}</div>
+          <canvas class="diff-card-canvas" data-diff-canvas="${esc(card.id)}" width="360" height="302"></canvas>
+          <div class="diff-card-banner">
+            <div class="diff-card-title">${esc(card.shortTitle)}</div>
+            <div class="diff-card-cue">${esc(card.cue)}</div>
+          </div>
         </button>
       `;
     }).join('');
@@ -463,7 +473,7 @@ export function createMenuController({
               dawnCleared
                 ? `<label class="menu-faststart-toggle">
                     <input id="chk-skip-dawn" type="checkbox" ${useFastStart ? 'checked' : ''} />
-                    <span>START AGE 2</span>
+                    <span>SKIP DAWN TUTORIAL (START AGE 2)</span>
                   </label>`
                 : ''
             }
@@ -540,7 +550,10 @@ export function createMenuController({
           <div class="creator-portrait-frame">
             <canvas id="canvas-santa-creator" width="144" height="144"></canvas>
           </div>
-          <div class="creator-santa-title">${useFastStart ? 'FATHER CHRISTMAS' : 'ORIGINAL SANTA'}</div>
+          <label class="creator-name-field" for="input-santa-name">
+            <span class="creator-name-lbl">SANTA NAME</span>
+            <input id="input-santa-name" class="snes-input creator-name-input" type="text" maxlength="22" value="${esc(creatorSantaName)}" placeholder="Original Santa" autocomplete="off" spellcheck="false" />
+          </label>
           <div class="creator-santa-era">${useFastStart ? 'Age 2 · Age of Letters' : 'Age 1 · Dawn Hearth'}</div>
           <div class="creator-points-badge">
             BONUS POINTS: <strong id="creator-points-left">${ptsLeft}</strong> / ${SANTA_CREATOR_BONUS_POOL}
@@ -565,6 +578,13 @@ export function createMenuController({
     `;
 
     santaCreatorCanvas = menuContentEl.querySelector('#canvas-santa-creator');
+
+    const nameInput = menuContentEl.querySelector('#input-santa-name');
+    if (nameInput) {
+      nameInput.addEventListener('input', () => {
+        creatorSantaName = nameInput.value;
+      });
+    }
 
     SANTA_STAT_KEYS.forEach((key, idx) => {
       const minusBtn = menuContentEl.querySelector(`[data-creator-minus="${key}"]`);
@@ -694,6 +714,11 @@ export function createMenuController({
     menuBtnContinueEl.classList.toggle('hidden', !slot1);
     if (slot1) {
       menuBtnContinueEl.textContent = `CONTINUE SAVE (YR ${slot1.year})`;
+    }
+
+    const secondaryBar = menuBtnTitleEl?.parentElement;
+    if (secondaryBar) {
+      secondaryBar.classList.toggle('hidden', menuTab === 'create_santa');
     }
 
     menuBtnCampaignEl.classList.toggle('hidden', menuTab === 'campaign' || menuTab === 'create_santa');

@@ -618,7 +618,7 @@ export const UPGRADES = [
     name: 'Mailroom Clerks',
     minEra: 2,
     costMaterials: 12,
-    boostText: '+45% tighter Hearth forecast (smaller Ghost Needle) and +1 materials salvaged from wax seals.',
+    boostText: '+45% tighter Hearth forecast (smaller Ghost Needle) and +1 Wood salvaged from wax seals.',
     disadvantageText: '+3 Food upkeep every winter and -5% Belief warmth (bureaucratic ink smell).',
     effects: {
       forecastTighten: 0.45,
@@ -633,7 +633,7 @@ export const UPGRADES = [
     minEra: 2,
     costMaterials: 14,
     boostText: '+25% Sleigh gift capacity and +18% wider Christmas Eve chimney drop windows.',
-    disadvantageText: '-9 Elf morale after every run (brutal runner-polishing shift) and +2 Materials upkeep.',
+    disadvantageText: '-9 Elf morale after every run (brutal runner-polishing shift) and +2 Wood upkeep.',
     effects: {
       capacityBonus: 0.25,
       windowBonus: 0.18,

@@ -5,6 +5,7 @@
  */
 
 const ASSET_MANIFEST = {
+  title_keyart: './assets/title_keyart.png',
   title_cabin: './assets/title_cabin.png',
   diff_cozy: './assets/diff_cozy.png',
   diff_challenging: './assets/diff_challenging.png',

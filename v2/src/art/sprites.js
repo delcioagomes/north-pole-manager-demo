@@ -183,39 +183,132 @@ export function drawTitleScene(ctx, w, h, palOrKey, time = 0) {
   ctx.save();
   ctx.imageSmoothingEnabled = false;
 
-  const titleImg = getAsset('title_cabin');
-  if (titleImg) {
-    drawCoverImage(ctx, titleImg, 0, 0, w, h, 0.5);
+  const keyArt = getAsset('title_keyart') || getAsset('title_cabin');
+  const INTRO_REVEAL_T = 1.95;
 
-    // Subtle animated firelight warmth pulse over the left hearth zone
-    const firePulse = 0.08 + Math.sin(time * 6.5) * 0.04;
-    ctx.globalAlpha = Math.max(0.03, firePulse);
-    px(ctx, 0, i(h * 0.36), i(w * 0.34), i(h * 0.64), pal.ember);
-    ctx.globalAlpha = 1;
+  // Helper for crisp 4-point SNES pixel starlight glint (Zelda ALttP style)
+  const drawGlint = (gx, gy, size, col) => {
+    const s = Math.max(2, i(size));
+    px(ctx, gx - 1, gy - s, 3, s * 2 + 1, col);
+    px(ctx, gx - s, gy - 1, s * 2 + 1, 3, col);
+    px(ctx, gx - 2, gy - 2, 5, 5, '#ffffff');
+  };
 
-    // Animated rising glowing fireplace embers on the left
-    const emberZoneW = Math.max(40, i(w * 0.24));
-    const emberZoneH = Math.max(40, i(h * 0.42));
-    for (let e = 0; e < 16; e++) {
-      const phase = (time * (0.42 + (e % 3) * 0.14) + e * 0.23) % 1;
-      const ex = i(w * 0.05) + ((e * 29) % emberZoneW) + Math.round(Math.sin(time * 3.5 + e * 1.7) * 5);
-      const ey = i(h * 0.90) - i(phase * emberZoneH);
-      const sz = phase < 0.4 ? 3 : 2;
-      const col = phase < 0.35 ? pal.gold : phase < 0.7 ? pal.ember : pal.crimsonBright;
-      px(ctx, ex, ey, sz, sz, col);
+  // BEAT 1 (0.0s -> 1.95s): Chrono Trigger pendulum + Zelda golden North Star descent
+  if (time < INTRO_REVEAL_T) {
+    px(ctx, 0, 0, w, h, '#0b1026');
+    // Subtle deep winter sky bands
+    px(ctx, 0, i(h * 0.55), w, i(h * 0.25), '#111a3d');
+    px(ctx, 0, i(h * 0.78), w, i(h * 0.22), '#192957');
+
+    // Twinkling pixel stars
+    for (let s = 0; s < 56; s++) {
+      const sx = (s * 97 + 31) % w;
+      const sy = (s * 53 + 17) % i(h * 0.85);
+      const twinkle = ((Math.floor(time * 5) + s) % 4) === 0;
+      px(ctx, sx, sy, twinkle ? 3 : 2, twinkle ? 3 : 2, twinkle ? '#fff6d6' : '#8ec5ff');
     }
 
-    // Gentle falling pixel snowflakes over the right winter window
-    const winX = i(w * 0.60);
-    const winY = i(h * 0.08);
-    const winW = Math.max(40, i(w * 0.37));
-    const winH = Math.max(40, i(h * 0.62));
-    for (let s = 0; s < 30; s++) {
-      const drift = Math.floor(time * (12 + (s % 3) * 5) + Math.sin(time * 1.4 + s) * 4);
-      const sx = winX + ((((s * 41 + drift) % winW) + winW) % winW);
-      const sy = winY + ((s * 23 + Math.floor(time * (20 + (s % 4) * 6))) % winH);
-      const sz = s % 4 === 0 ? 3 : 2;
-      px(ctx, sx, sy, sz, sz, s % 5 === 0 ? pal.parchment : pal.snow);
+    // Swinging Chrono Trigger golden pendulum bell from top-center
+    const pivotX = i(w * 0.5);
+    const pivotY = 0;
+    const swingAngle = Math.sin(time * 4.4) * 0.36;
+    const armLen = i(h * 0.48);
+    const bobX = pivotX + i(Math.sin(swingAngle) * armLen);
+    const bobY = pivotY + i(Math.cos(swingAngle) * armLen);
+    for (let step = 0; step < 24; step++) {
+      const f = step / 24;
+      px(ctx, pivotX + i((bobX - pivotX) * f) - 1, pivotY + i((bobY - pivotY) * f), 3, 4, '#d99830');
+    }
+    // Golden pendulum emblem
+    px(ctx, bobX - 14, bobY - 14, 28, 28, '#1b1218');
+    px(ctx, bobX - 11, bobY - 11, 22, 22, '#f49d2a');
+    px(ctx, bobX - 7, bobY - 7, 14, 14, '#ffd966');
+    px(ctx, bobX - 3, bobY - 3, 6, 6, '#ffffff');
+
+    // Descending Zelda-style Radiant North Star toward center
+    const p = Math.min(1, time / INTRO_REVEAL_T);
+    const ease = p * p * (3 - 2 * p);
+    const starX = i(w * 0.5);
+    const starY = i(h * 0.10 + ease * (h * 0.40));
+    const pulse = 1 + Math.sin(time * 16) * 0.18;
+    // Trail sparkles
+    for (let k = 1; k <= 7; k++) {
+      const ty = starY - k * 18;
+      if (ty > 0) {
+        const tx = starX + i(Math.sin(time * 10 + k) * (k * 3));
+        px(ctx, tx - 2, ty - 2, 4, 4, k % 2 === 0 ? '#ffd966' : '#c8e7ff');
+      }
+    }
+    drawGlint(starX, starY, i(28 * pulse), '#ffd966');
+    drawGlint(starX, starY, i(16 * pulse), '#ffffff');
+
+    // Pre-flash buildup right before 1.95s
+    if (time > INTRO_REVEAL_T - 0.18) {
+      const fAlpha = (time - (INTRO_REVEAL_T - 0.18)) / 0.18;
+      ctx.fillStyle = `rgba(255, 250, 232, ${Math.min(1, fAlpha)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    ctx.restore();
+    return;
+  }
+
+  // BEAT 2 & 3 (1.95s+): Full-bleed crisp 640x360 Key Art + living SNES pixel animations!
+  if (keyArt) {
+    drawCoverImage(ctx, keyArt, 0, 0, w, h, 0.5);
+
+    // 1. Flickering pixel firelight & rising embers over 12,000 BCE caveman campfire (left)
+    const fireX = i(w * 0.115);
+    const fireY = i(h * 0.34);
+    const firePulse = 0.09 + Math.sin(time * 7.5) * 0.05;
+    ctx.globalAlpha = Math.max(0.03, firePulse);
+    px(ctx, fireX - i(w * 0.04), fireY - i(h * 0.08), i(w * 0.09), i(h * 0.16), '#ffae33');
+    ctx.globalAlpha = 1;
+    for (let e = 0; e < 12; e++) {
+      const ph = (time * (0.55 + (e % 3) * 0.16) + e * 0.19) % 1;
+      const ex = fireX + i(Math.sin(time * 4.2 + e * 1.9) * 14) + ((e * 11) % 18) - 9;
+      const ey = fireY - i(ph * h * 0.22);
+      px(ctx, ex, ey, ph < 0.45 ? 4 : 2, ph < 0.45 ? 4 : 2, ph < 0.4 ? '#ffd966' : '#f47b2a');
+    }
+
+    // 2. Zelda ALttP-style gleaming 4-point starlight glints on North Star & Logo!
+    const northStarX = i(w * 0.725);
+    const northStarY = i(h * 0.068);
+    const nsPulse = 0.65 + Math.abs(Math.sin(time * 3.2)) * 0.55;
+    drawGlint(northStarX, northStarY, i(14 * nsPulse), '#ffd966');
+
+    const logoGlintCycle = (time * 0.75) % 2.4;
+    if (logoGlintCycle < 1.0) {
+      const lgX = i(w * (0.56 + logoGlintCycle * 0.32));
+      const lgY = i(h * (0.13 + Math.sin(logoGlintCycle * Math.PI) * 0.09));
+      const lgS = i(10 * Math.sin(logoGlintCycle * Math.PI));
+      if (lgS >= 2) drawGlint(lgX, lgY, lgS, '#fff6d6');
+    }
+
+    // 3. Twinkling golden stardust trail behind Santa's sleigh along the Equator!
+    for (let d = 0; d < 14; d++) {
+      const dp = (time * 0.9 + d * 0.13) % 1;
+      const dx = i(w * (0.56 - dp * 0.16));
+      const dy = i(h * (0.78 - Math.sin(dp * 1.8) * 0.08)) + ((d % 3) - 1) * 4;
+      const dsz = dp < 0.35 ? 4 : 2;
+      px(ctx, dx, dy, dsz, dsz, d % 2 === 0 ? '#ffd966' : '#fff6d6');
+    }
+
+    // 4. Gentle drifting starlight / aurora snow in upper night sky
+    for (let s = 0; s < 24; s++) {
+      const drift = Math.floor(time * (10 + (s % 3) * 4));
+      const sx = ((s * 67 + drift) % w + w) % w;
+      const sy = ((s * 31 + Math.floor(time * (14 + (s % 4) * 5))) % i(h * 0.42));
+      px(ctx, sx, sy, 2, 2, s % 3 === 0 ? '#b7f5d8' : '#e6f4ff');
+    }
+
+    // Classic SNES white flash fade-out right after 1.95s reveal!
+    const sinceReveal = time - INTRO_REVEAL_T;
+    if (sinceReveal < 0.55) {
+      const flashAlpha = Math.max(0, 1 - sinceReveal / 0.55);
+      ctx.fillStyle = `rgba(255, 250, 232, ${flashAlpha * flashAlpha})`;
+      ctx.fillRect(0, 0, w, h);
     }
 
     ctx.restore();

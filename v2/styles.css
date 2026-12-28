@@ -397,70 +397,67 @@ canvas {
   inset: 0;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  align-items: stretch;
-  padding: 28px 36px 32px;
+  justify-content: center;
+  align-items: center;
+  padding-top: 110px;
   pointer-events: none;
 }
 
-.title-plaque {
-  align-self: center;
-  background: var(--npm-uiPanel);
-  border: 3px solid var(--npm-outline);
-  box-shadow:
-    inset 2px 2px 0 var(--npm-uiBorder),
-    inset -2px -2px 0 var(--npm-outline),
-    5px 5px 0 var(--npm-outline);
-  padding: 16px 34px;
-  text-align: center;
-  pointer-events: auto;
-}
-
-.title-kicker {
-  color: var(--npm-gold);
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-}
-
-.title-logo {
-  margin: 4px 0 6px;
-  font-size: 40px;
-  line-height: 1.1;
-  color: var(--npm-parchment);
-  text-shadow: 2px 2px 0 #1b1218, 4px 4px 0 #1b1218;
-  letter-spacing: 0.06em;
-}
-
-.title-sub {
-  margin: 0;
-  color: var(--npm-snow);
-  font-size: 16px;
-  font-weight: 700;
-}
-
 .title-cta-wrap {
-  align-self: flex-end;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
   pointer-events: auto;
+  opacity: 0;
+  animation: snesPressReveal 0.35s steps(3) 2.15s forwards;
 }
 
-.title-start-btn {
-  font-size: 22px;
-  padding: 14px 46px;
-}
-
-.title-hint {
-  background: var(--npm-outline);
-  color: var(--npm-gold);
-  padding: 4px 14px;
-  border: 2px solid var(--npm-uiBorder);
-  font-size: 14px;
+.snes-press-start-btn {
+  appearance: none;
+  font-family: inherit;
+  font-size: 28px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 12px 34px;
+  cursor: pointer;
+  color: #fff6d6;
+  background: rgba(20, 12, 24, 0.78);
+  border: 3px solid #ffd966;
+  box-shadow:
+    0 0 0 3px #1b1218,
+    0 6px 0 #1b1218;
+  text-shadow:
+    2px 2px 0 #1b1218,
+    -2px -2px 0 #1b1218,
+    2px -2px 0 #1b1218,
+    -2px 2px 0 #1b1218,
+    0 4px 0 #991f28;
+  animation: snesPressBlink 1.15s steps(2, start) 2.5s infinite;
+}
+
+.snes-press-start-btn:hover {
+  background: #c93038;
+  color: #ffffff;
+  border-color: #ffffff;
+  animation: none;
+}
+
+.snes-press-start-btn:active {
+  transform: translateY(3px);
+  box-shadow:
+    0 0 0 3px #1b1218,
+    0 3px 0 #1b1218;
+}
+
+@keyframes snesPressReveal {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes snesPressBlink {
+  0%, 58% { opacity: 1; }
+  59%, 100% { opacity: 0.32; }
 }
 
 /* ============================================================================

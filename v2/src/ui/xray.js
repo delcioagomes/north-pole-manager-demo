@@ -1,0 +1,310 @@
+// North Pole Manager v2 — [TAB] X-Ray Ledger & Historical Belief Chart
+// Modularized out of game.js (Sprint 11B). Includes COPY SEED button & >= 14px chart labels.
+
+import {
+  forecastHearthRange,
+  evaluateDynastyLegacy,
+} from '../sim/sim.js';
+
+import {
+  resolveDifficulty,
+  DELIVERY_MODES,
+  UPGRADES,
+  TOY_TIERS,
+} from '../sim/data.js';
+
+import { getPalette } from '../art/palette.js';
+import { playClick } from '../audio/sfx.js';
+import { exportDynastyPostcardPNG } from './almanac.js';
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function drawXrayBeliefChart(canvas, history, palKey) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const pal = getPalette(palKey);
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+
+  // Background
+  ctx.fillStyle = pal.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const padL = 42;
+  const padR = 14;
+  const padT = 18;
+  const padB = 24;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  const yFor = (pct) => Math.round(padT + plotH * (1 - Math.max(0, Math.min(100, pct)) / 100));
+
+  // Sweet-spot band (35% - 75%)
+  const y75 = yFor(75);
+  const y35 = yFor(35);
+  ctx.fillStyle = pal.pine;
+  ctx.globalAlpha = 0.24;
+  ctx.fillRect(padL, y75, plotW, y35 - y75);
+  ctx.globalAlpha = 1;
+
+  // Horizontal guide lines (25, 50, 75)
+  ctx.fillStyle = pal.woodLight;
+  for (const pct of [25, 50, 75]) {
+    const gy = yFor(pct);
+    ctx.fillRect(padL, gy, plotW, 1);
+  }
+
+  // Axes
+  ctx.fillStyle = pal.uiBorder;
+  ctx.fillRect(padL, padT, 2, plotH);
+  ctx.fillRect(padL, padT + plotH, plotW, 2);
+
+  // Y labels (>= 14px)
+  ctx.font = 'bold 14px monospace';
+  ctx.fillStyle = pal.parchment;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('100', padL - 6, padT + 4);
+  ctx.fillText('50', padL - 6, yFor(50));
+  ctx.fillText('0', padL - 6, padT + plotH - 2);
+
+  const entries = Array.isArray(history) ? history.slice(-30) : [];
+  if (entries.length === 0) {
+    ctx.fillStyle = pal.gold;
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      'COMPLETE YEAR 1 TO PLOT BELIEF CHRONICLE',
+      padL + Math.round(plotW / 2),
+      padT + Math.round(plotH / 2)
+    );
+    ctx.restore();
+    return;
+  }
+
+  const xFor = (idx) =>
+    entries.length === 1
+      ? padL + Math.round(plotW / 2)
+      : Math.round(padL + (idx / (entries.length - 1)) * plotW);
+
+  // Mall Pressure stepped polyline (crimson) if any Age 4 pressure exists
+  const hasMalls = entries.some((e) => (e.mallPressure || 0) > 0);
+  if (hasMalls) {
+    ctx.strokeStyle = pal.crimsonBright;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    entries.forEach((e, idx) => {
+      const px = xFor(idx);
+      const py = yFor(e.mallPressure || 0);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+
+  // Belief polyline (gold) + pixel dots
+  ctx.strokeStyle = pal.gold;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  entries.forEach((e, idx) => {
+    const px = xFor(idx);
+    const py = yFor(e.belief ?? e.beliefAfter ?? 50);
+    if (idx === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+
+  entries.forEach((e, idx) => {
+    const px = xFor(idx);
+    const py = yFor(e.belief ?? e.beliefAfter ?? 50);
+    ctx.fillStyle = pal.outline;
+    ctx.fillRect(px - 3, py - 3, 6, 6);
+    ctx.fillStyle = pal.gold;
+    ctx.fillRect(px - 2, py - 2, 4, 4);
+
+    // X-axis year ticks for first, last, and era starts
+    const prevEra = idx > 0 ? entries[idx - 1].era : e.era;
+    if (idx === 0 || idx === entries.length - 1 || e.era !== prevEra) {
+      ctx.fillStyle = e.era !== prevEra ? pal.gold : pal.parchmentShade;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`Y${e.year}`, px, padT + plotH + 4);
+    }
+  });
+
+  // Legend top-right (>= 14px)
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = pal.gold;
+  ctx.fillText(
+    hasMalls ? 'GOLD: BELIEF · RED: MALLS' : 'GOLD: BELIEF · BAND: SWEET SPOT',
+    w - 10,
+    2
+  );
+
+  ctx.restore();
+}
+
+function copyTextToClipboard(text) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(text).catch(() => {});
+  }
+  if (typeof document !== 'undefined') {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+    } catch {
+      // Ignore fallback errors
+    }
+    document.body.removeChild(ta);
+  }
+  return Promise.resolve();
+}
+
+export function renderXrayLedger(container, st, paletteKey) {
+  if (!container || !st) return;
+
+  const diff = resolveDifficulty(st.difficulty);
+  const forecast = forecastHearthRange(st);
+  const mode = DELIVERY_MODES[st.preFlight.deliveryMode] || DELIVERY_MODES.solo;
+  const totalUpkeep = Math.round(st.helpers.reduce((s, h) => s + h.upkeep, 0) * diff.elfUpkeepMod);
+  const lastG = st.lastReport ? st.lastReport.G.toFixed(2) : 'N/A';
+  const legacy = evaluateDynastyLegacy(st);
+  const toyTierDef = TOY_TIERS[st.toyTier || 1] || TOY_TIERS[1];
+
+  const helperRows = st.helpers
+    .map(
+      (h) => `
+      <tr>
+        <td><strong>${esc(h.name)}</strong> (${esc(h.title)})</td>
+        <td>${esc(h.role.toUpperCase())}</td>
+        <td>${h.morale}%</td>
+        <td>${h.upkeep} Food</td>
+        <td>${esc(h.quirk)}</td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const activeUpgrades = UPGRADES.filter((u) => st.upgrades.includes(u.id));
+  const upgradeRows =
+    activeUpgrades.length > 0
+      ? activeUpgrades
+          .map(
+            (u) => `
+          <tr>
+            <td><strong>${esc(u.name)}</strong></td>
+            <td>${esc(u.boostText)}</td>
+            <td>${esc(u.disadvantageText)}</td>
+          </tr>
+        `
+          )
+          .join('')
+      : `<tr><td colspan="3">No active workshop upgrades yet.</td></tr>`;
+
+  container.innerHTML = `
+    <div class="xray-seed-bar">
+      <span>RUN SEED: <strong style="color:var(--npm-gold);">Seed: #${esc(st.seed)}</strong> · SHARE FOR IDENTICAL DETERMINISTIC WINTERS</span>
+      <button id="btn-xray-copy-seed" type="button" class="snes-btn snes-btn-pine snes-btn-sm">COPY SEED</button>
+    </div>
+
+    <div class="xray-grid">
+      <div class="xray-card">
+        <h3>BELIEF DRIVERS (INVERTED-U)</h3>
+        <div>Current Belief: <strong>${Math.round(st.belief)}%</strong> (Sweet Spot: 35–75%)</div>
+        <div>Forecast Generosity Ratio (G): <strong>${forecast.minRatio.toFixed(2)} – ${forecast.maxRatio.toFixed(2)}</strong> (Target ~1.00)</div>
+        <div>Last Winter Exact Ratio (G): <strong>${lastG}</strong></div>
+        <div>Delivery Mode: <strong>${esc(mode.label)}</strong> (${Math.round(mode.beliefMult * 100)}% magic)</div>
+        <div>Santa Lineage: <strong>${esc(st.santa.name)}</strong> — ${esc(st.santa.bonusDesc)}</div>
+        <div>Difficulty: <strong>${esc(diff.label)}</strong> (Decay -${diff.decayRate} / winter)</div>
+      </div>
+      <div class="xray-card">
+        <h3>FOOD, GIFTS, REGIONS &amp; MALLS</h3>
+        <div>Food Stock: <strong>${st.resources.food}</strong> vs Base Crew Upkeep: <strong>${totalUpkeep}</strong></div>
+        <div>Materials Stock: <strong>${st.resources.materials}</strong> · Stored Gifts: <strong>${st.resources.gifts}</strong></div>
+        <div>Projected Sleigh Load: <strong>${forecast.projectedGifts} / ${forecast.sleighCapacity}</strong> (Est. Demand: ${forecast.estimatedDemand})</div>
+        <div>Toy Line: <strong>Tier ${toyTierDef.tier} — ${esc(toyTierDef.name)}</strong></div>
+        <div>Reindeer Stamina: <strong>${Math.round(st.reindeerStamina ?? 100)}%</strong> · Miller Trust: <strong>${st.lineage.millerTrust}/10</strong></div>
+        ${st.era >= 4 ? `<div>Commercial Mall Pressure: <strong>${Math.round(st.mallPressure || 0)}%</strong> · Robot Unrest: <strong>${st.robotUnrest ? 'ACTIVE (-12 Morale/yr)' : 'NONE'}</strong></div>` : ''}
+      </div>
+    </div>
+
+    <div class="legacy-seal-banner">
+      <span class="legacy-seal-badge">${legacy.unlocked ? 'DYNASTY SEAL' : 'LEGACY PREVIEW'}</span>
+      <div class="legacy-seal-body">
+        <div class="legacy-seal-title">${esc(legacy.title)}</div>
+        <div class="legacy-seal-epitaph">${esc(legacy.epitaph)}</div>
+      </div>
+      <button id="btn-xray-postcard" type="button" class="snes-btn snes-btn-primary snes-btn-sm">SAVE DYNASTY POSTCARD (PNG)</button>
+    </div>
+
+    <div class="xray-chart-wrap">
+      <div class="panel-heading">HISTORICAL BELIEF LEDGER (${st.history.length} WINTER${st.history.length === 1 ? '' : 'S'})</div>
+      <canvas id="canvas-xray-chart" width="840" height="126"></canvas>
+    </div>
+
+    <div>
+      <div class="panel-heading">HELPER CREW BREAKDOWN</div>
+      <table class="xray-table">
+        <thead>
+          <tr><th>HELPER</th><th>ROLE</th><th>MORALE</th><th>UPKEEP</th><th>QUIRK</th></tr>
+        </thead>
+        <tbody>${helperRows}</tbody>
+      </table>
+    </div>
+
+    <div>
+      <div class="panel-heading">ACTIVE TRADE-OFF UPGRADES</div>
+      <table class="xray-table">
+        <thead>
+          <tr><th>UPGRADE</th><th>+ BOOST</th><th>- TRADE-OFF</th></tr>
+        </thead>
+        <tbody>${upgradeRows}</tbody>
+      </table>
+    </div>
+  `;
+
+  const copyBtn = container.querySelector('#btn-xray-copy-seed');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', () => {
+      playClick();
+      copyTextToClipboard(String(st.seed));
+      copyBtn.textContent = 'COPIED! ✓';
+      setTimeout(() => {
+        if (copyBtn.isConnected) copyBtn.textContent = 'COPY SEED';
+      }, 1800);
+    });
+  }
+
+  const postcardBtn = container.querySelector('#btn-xray-postcard');
+  if (postcardBtn) {
+    postcardBtn.addEventListener('click', () => {
+      playClick();
+      exportDynastyPostcardPNG(st, paletteKey);
+      postcardBtn.textContent = 'POSTCARD SAVED! ✓';
+      setTimeout(() => {
+        if (postcardBtn.isConnected) postcardBtn.textContent = 'SAVE DYNASTY POSTCARD (PNG)';
+      }, 2000);
+    });
+  }
+
+  drawXrayBeliefChart(
+    container.querySelector('#canvas-xray-chart'),
+    st.history,
+    paletteKey
+  );
+}

@@ -1,0 +1,2401 @@
+// North Pole Manager v2 — Headless Deterministic Simulation Core
+// 100% pure JS, zero DOM/Canvas references, seeded PRNG (mulberry32).
+
+import {
+  DIFFICULTIES,
+  resolveDifficulty,
+  ERAS,
+  ROLES,
+  DELIVERY_MODES,
+  SLEIGH_TUNES,
+  ELF_RANKS,
+  ELF_RANK_XP,
+  ELF_TRAITS,
+  INITIAL_HELPERS,
+  HIREABLE_ELVES,
+  REGIONS,
+  TOY_TIERS,
+  UPGRADES,
+  LETTER_POOL,
+  STOP_TEMPLATES,
+  SANTA_LINEAGE,
+  HQ_EXCAVATE_COST,
+  HQ_ROOM_TYPES,
+  HQ_ROOM_SIZES,
+  PRESENT_RECIPES,
+  SANTA_STAT_KEYS,
+  SANTA_STAT_LABELS,
+  ECONOMY_TIERS,
+} from './data.js';
+
+export { SANTA_STAT_KEYS, SANTA_STAT_LABELS, HQ_ROOM_SIZES, ECONOMY_TIERS };
+
+export function mulberry32(seed) {
+  let a = (Number(seed) >>> 0) || 1;
+  return function next() {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function stepRng(state) {
+  let a = ((state.rngState >>> 0) + 0x6d2b79f5) >>> 0;
+  state.rngState = a;
+  let t = Math.imul(a ^ (a >>> 15), 1 | a);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+function clamp(value, min, max) {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+function round2(value) {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 100) / 100;
+}
+
+function cloneState(state) {
+  return JSON.parse(JSON.stringify(state));
+}
+
+function sanitizeSantaStats(rawStats = {}) {
+  const out = {};
+  for (const key of SANTA_STAT_KEYS) {
+    const val = Number(rawStats?.[key]);
+    out[key] = Number.isFinite(val) ? clamp(Math.round(val), 1, 10) : 6;
+  }
+  return out;
+}
+
+function getSantaEnduranceMult(state) {
+  const santaEndurance = clamp(Number(state?.santaStats?.endurance ?? 6), 1, 10);
+  const baseMult = clamp(1 - (santaEndurance - 5) * 0.06, 0.5, 1.4);
+  const mrsClausMult = state?.mrsClaus ? 0.7 : 1.0;
+  return baseMult * mrsClausMult;
+}
+
+function applySantaFatigue(state, rawGain) {
+  const raw = Number(rawGain) || 0;
+  if (raw <= 0) return 0;
+  const gain = Math.max(1, Math.round(raw * getSantaEnduranceMult(state)));
+  const before = clamp(Math.round(Number(state.santaFatigue) || 0), 0, 100);
+  state.santaFatigue = clamp(before + gain, 0, 100);
+  if (state.santaFatigue >= 85) {
+    state.santaSick = true;
+  }
+  return state.santaFatigue - before;
+}
+
+function syncEconomy(state) {
+  if (!state.resources) {
+    state.resources = { food: 0, materials: 0, gifts: 0 };
+  }
+  state.resources.food = Math.max(0, Math.round(Number(state.resources.food) || 0));
+  state.resources.materials = Math.max(0, Math.round(Number(state.resources.materials) || 0));
+  state.resources.gifts = Math.max(0, Math.round(Number(state.resources.gifts) || 0));
+  if (!state.economy || typeof state.economy !== 'object') {
+    state.economy = {
+      food: state.resources.food,
+      wood: state.resources.materials,
+      metal: (state.era || 1) >= 3 ? 6 : 0,
+      plastics: (state.era || 1) >= 4 ? 6 : 0,
+    };
+  }
+  state.economy.food = state.resources.food;
+  state.economy.wood = state.resources.materials;
+  state.economy.metal = Math.max(0, Math.round(Number(state.economy.metal) || 0));
+  state.economy.plastics = Math.max(0, Math.round(Number(state.economy.plastics) || 0));
+  state.food = state.resources.food;
+  state.materials = state.resources.materials;
+  return state;
+}
+
+function computeUnlocksForYear(year, era) {
+  return {
+    preflight: year >= 2,
+    desk: year >= 3 || era >= 2,
+    upgrades: year >= 3 || era >= 2,
+    worldMap: year >= 6 || era >= 3,
+    hireFire: year >= 6 || era >= 3,
+    malls: year >= 9 || era >= 4,
+  };
+}
+
+function getUpgradeEffects(upgradeIds) {
+  const acc = {
+    forecastTighten: 0,
+    materialsPerYear: 0,
+    upkeepFoodDelta: 0,
+    upkeepMaterialsDelta: 0,
+    magicMult: 1,
+    capacityBonus: 0,
+    windowBonus: 0,
+    postRunMoraleDelta: 0,
+    moralePerYear: 0,
+    hungerPenaltyMult: 1,
+    craftSpeedMult: 1,
+    freeGiftsPerYear: 0,
+    spoilPenaltyBonus: 0,
+    mallCounterPerYear: 0,
+    robotUnrestMoraleDelta: 0,
+    endsRobotUnrest: false,
+  };
+
+  const ids = Array.isArray(upgradeIds) ? upgradeIds : [];
+  for (const id of ids) {
+    const upg = UPGRADES.find((u) => u.id === id);
+    if (!upg) continue;
+    const e = upg.effects;
+    if (e.forecastTighten) acc.forecastTighten += e.forecastTighten;
+    if (e.materialsPerYear) acc.materialsPerYear += e.materialsPerYear;
+    if (e.upkeepFoodDelta) acc.upkeepFoodDelta += e.upkeepFoodDelta;
+    if (e.upkeepMaterialsDelta) acc.upkeepMaterialsDelta += e.upkeepMaterialsDelta;
+    if (e.magicMult) acc.magicMult *= e.magicMult;
+    if (e.capacityBonus) acc.capacityBonus += e.capacityBonus;
+    if (e.windowBonus) acc.windowBonus += e.windowBonus;
+    if (e.postRunMoraleDelta) acc.postRunMoraleDelta += e.postRunMoraleDelta;
+    if (e.moralePerYear) acc.moralePerYear += e.moralePerYear;
+    if (e.hungerPenaltyMult) acc.hungerPenaltyMult *= e.hungerPenaltyMult;
+    if (e.craftSpeedMult) acc.craftSpeedMult *= e.craftSpeedMult;
+    if (e.freeGiftsPerYear) acc.freeGiftsPerYear += e.freeGiftsPerYear;
+    if (e.spoilPenaltyBonus) acc.spoilPenaltyBonus += e.spoilPenaltyBonus;
+    if (e.mallCounterPerYear) acc.mallCounterPerYear += e.mallCounterPerYear;
+    if (e.robotUnrestMoraleDelta) acc.robotUnrestMoraleDelta += e.robotUnrestMoraleDelta;
+    if (e.endsRobotUnrest) acc.endsRobotUnrest = true;
+  }
+
+  if (acc.endsRobotUnrest) {
+    acc.robotUnrestMoraleDelta = 0;
+  }
+
+  return acc;
+}
+
+function generateLettersForYear(state) {
+  if (state.era < 2) return [];
+  const prevIds = new Set(Array.isArray(state.lastLetterIds) ? state.lastLetterIds : []);
+
+  // Draw era-appropriate letters first (strictly matching current era when available)
+  let eraPool = LETTER_POOL.filter((l) => l.era === state.era && l.minYear <= state.year);
+  if (eraPool.length < 4) {
+    eraPool = LETTER_POOL.filter((l) => l.era === state.era);
+  }
+  if (eraPool.length === 0) {
+    eraPool = LETTER_POOL.filter((l) => l.minYear <= state.year);
+  }
+
+  // Prefer letters NOT drawn last year so consecutive years never repeat back-to-back
+  const fresh = eraPool.filter((l) => !prevIds.has(l.id));
+  const stale = eraPool.filter((l) => prevIds.has(l.id));
+  const picked = [];
+  const pickedIds = new Set();
+
+  const takeOne = (pool) => {
+    const avail = pool.filter((l) => !pickedIds.has(l.id));
+    if (avail.length === 0) return false;
+    const idx = Math.floor(stepRng(state) * avail.length);
+    const chosen = avail[idx];
+    picked.push(chosen);
+    pickedIds.add(chosen.id);
+    return true;
+  };
+
+  // Prioritize 1 fresh Heirloom and 1 fresh Nuisance when not used last year
+  takeOne(fresh.filter((l) => l.tag === 'heirloom'));
+  takeOne(fresh.filter((l) => l.tag === 'nuisance'));
+
+  // Fill remaining slots (up to 4) from fresh era-appropriate letters first
+  while (picked.length < 4 && takeOne(fresh)) {
+    // keep drawing distinct fresh letters
+  }
+  // Only fall back to stale letters if an era ever had fewer than 4 fresh candidates
+  while (picked.length < 4 && takeOne(stale)) {
+    // fallback
+  }
+
+  state.lastLetterIds = picked.map((l) => l.id);
+
+  return picked.map((l, idx) => ({
+    ...l,
+    instanceId: `${l.id}_y${state.year}_${idx}`,
+    verdict: null, // 'nice' | 'coal' | null
+  }));
+}
+
+function hydrateHelper(raw) {
+  const def =
+    INITIAL_HELPERS.find((h) => h.id === raw?.id) ||
+    HIREABLE_ELVES.find((h) => h.id === raw?.id) ||
+    INITIAL_HELPERS[0];
+  const mergedStats = {
+    craft: clamp(Number(raw?.stats?.craft ?? def.stats?.craft ?? 5), 1, 10),
+    speed: clamp(Number(raw?.stats?.speed ?? def.stats?.speed ?? 5), 1, 10),
+    cheer: clamp(Number(raw?.stats?.cheer ?? def.stats?.cheer ?? 5), 1, 10),
+    stamina: clamp(Number(raw?.stats?.stamina ?? def.stats?.stamina ?? 5), 1, 10),
+  };
+  const fatigue = clamp(Math.round(Number(raw?.fatigue ?? 0)), 0, 100);
+  const rank = clamp(Math.floor(Number(raw?.rank ?? 0)), 0, ELF_RANKS.length - 1);
+  const trait = raw?.trait || def.trait || 'Steady Hands';
+  const roomCoord =
+    raw?.roomCoord &&
+    Number.isInteger(raw.roomCoord.row) &&
+    Number.isInteger(raw.roomCoord.col)
+      ? { row: raw.roomCoord.row, col: raw.roomCoord.col }
+      : { ...(def.roomCoord || { row: 1, col: 3 }) };
+  const portrait = {
+    hairColor: '#6B4423',
+    skinTone: '#F2C9A5',
+    hatStyle: 'pointy_knit',
+    scarfColor: '#C84B31',
+    glasses: false,
+    freckles: false,
+    ...(def.portrait || {}),
+    ...(raw?.portrait || {}),
+  };
+
+  return {
+    ...def,
+    ...raw,
+    country: raw?.country || def.country || 'Norway',
+    trait,
+    traitDesc: raw?.traitDesc || ELF_TRAITS[trait] || def.traitDesc || '',
+    stats: mergedStats,
+    portrait,
+    age: Math.max(18, Math.floor(Number(raw?.age ?? def.age ?? 24))),
+    xp: Math.max(0, Math.floor(Number(raw?.xp ?? 0))),
+    rank,
+    fatigue,
+    exhausted: fatigue >= 75,
+    roomCoord,
+  };
+}
+
+function createInitialHq(era = 1, startFromScratch = false) {
+  const grid = startFromScratch
+    ? [
+        // Row 0: Snowy Surface — Campfire/Cave Shaft at (0,2), open buildable plots at (0,1)&(0,3), snow-drifts at (0,0)&(0,4)
+        [
+          { row: 0, col: 0, status: 'excavatable', type: null, level: 0, size: null, unlockEra: 1 },
+          { row: 0, col: 1, status: 'empty', type: null, level: 0, size: null, unlockEra: 1 },
+          { row: 0, col: 2, status: 'built', type: 'lift', level: 1, size: 'small', unlockEra: 1 },
+          { row: 0, col: 3, status: 'empty', type: null, level: 0, size: null, unlockEra: 1 },
+          { row: 0, col: 4, status: 'excavatable', type: null, level: 0, size: null, unlockEra: 1 },
+        ],
+        // Row 1: Upper Permafrost — Cave Shaft at (1,2), 2 open cave alcoves at (1,1)&(1,3), 2 diggable cave walls at (1,0)&(1,4)
+        [
+          { row: 1, col: 0, status: 'excavatable', type: null, level: 0, size: null, unlockEra: 1 },
+          { row: 1, col: 1, status: 'empty', type: null, level: 0, size: null, unlockEra: 1 },
+          { row: 1, col: 2, status: 'built', type: 'lift', level: 1, size: 'small', unlockEra: 1 },
+          { row: 1, col: 3, status: 'empty', type: null, level: 0, size: null, unlockEra: 1 },
+          { row: 1, col: 4, status: 'excavatable', type: null, level: 0, size: null, unlockEra: 1 },
+        ],
+        // Row 2: Mid Permafrost (Unlocks in Age 2)
+        [0, 1, 2, 3, 4].map((col) => ({
+          row: 2,
+          col,
+          status: 'locked',
+          type: null,
+          level: 0,
+          size: null,
+          unlockEra: 2,
+        })),
+        // Row 3: Deep Permafrost (Unlocks in Age 3-4)
+        [0, 1, 2, 3, 4].map((col) => ({
+          row: 3,
+          col,
+          status: 'locked',
+          type: null,
+          level: 0,
+          size: null,
+          unlockEra: 3,
+        })),
+      ]
+    : [
+        // Row 0: Snowy Surface (Established Era 2+ Fast-Start HQ)
+        [
+          { row: 0, col: 0, status: 'excavatable', type: null, level: 0, size: null, unlockEra: 1 },
+          { row: 0, col: 1, status: 'built', type: 'stables', level: 1, size: 'small', unlockEra: 1 },
+          { row: 0, col: 2, status: 'built', type: 'lift', level: 1, size: 'small', unlockEra: 1 },
+          { row: 0, col: 3, status: 'built', type: 'sleigh_bay', level: 1, size: 'small', unlockEra: 1 },
+          { row: 0, col: 4, status: 'excavatable', type: null, level: 0, size: null, unlockEra: 1 },
+        ],
+        // Row 1: Upper Permafrost
+        [
+          { row: 1, col: 0, status: 'excavatable', type: null, level: 0, size: null, unlockEra: 1 },
+          { row: 1, col: 1, status: 'built', type: 'quarters', level: 1, size: 'small', unlockEra: 1 },
+          { row: 1, col: 2, status: 'built', type: 'lift', level: 1, size: 'small', unlockEra: 1 },
+          { row: 1, col: 3, status: 'built', type: 'workshop', level: 1, size: 'small', unlockEra: 1 },
+          { row: 1, col: 4, status: 'excavatable', type: null, level: 0, size: null, unlockEra: 1 },
+        ],
+        // Row 2: Mid Permafrost (Unlocks in Age 2)
+        [0, 1, 2, 3, 4].map((col) => ({
+          row: 2,
+          col,
+          status: 'locked',
+          type: null,
+          level: 0,
+          size: null,
+          unlockEra: 2,
+        })),
+        // Row 3: Deep Permafrost (Unlocks in Age 3-4)
+        [0, 1, 2, 3, 4].map((col) => ({
+          row: 3,
+          col,
+          status: 'locked',
+          type: null,
+          level: 0,
+          size: null,
+          unlockEra: 3,
+        })),
+      ];
+
+  const hq = {
+    rows: 4,
+    cols: 5,
+    excavateCost: HQ_EXCAVATE_COST,
+    grid,
+  };
+  syncHqForEra(hq, era);
+  return hq;
+}
+
+function syncHqForEra(hq, era) {
+  if (!hq || !Array.isArray(hq.grid)) return;
+  for (let r = 0; r < hq.grid.length; r++) {
+    const rowArr = hq.grid[r];
+    if (!Array.isArray(rowArr)) continue;
+    for (let c = 0; c < rowArr.length; c++) {
+      const cell = rowArr[c];
+      if (cell && cell.status === 'locked' && era >= (cell.unlockEra || 1)) {
+        if (c === 2) {
+          cell.status = 'built';
+          cell.type = 'lift';
+          cell.level = 1;
+          cell.size = 'small';
+        } else {
+          cell.status = 'excavatable';
+          cell.type = null;
+          cell.level = 0;
+          cell.size = null;
+        }
+      }
+    }
+  }
+}
+
+function getHqCell(hq, row, col) {
+  if (!hq || !Array.isArray(hq.grid)) return null;
+  if (!Number.isInteger(row) || !Number.isInteger(col)) return null;
+  if (row < 0 || row >= hq.grid.length) return null;
+  const rowArr = hq.grid[row];
+  if (!Array.isArray(rowArr) || col < 0 || col >= rowArr.length) return null;
+  return rowArr[col] || null;
+}
+
+function getHqRoomSummary(state) {
+  const summary = {
+    quartersLevel: 0,
+    quartersSizeBonus: 0,
+    messHallCount: 0,
+    messHallSizeBonus: 0,
+    mailroomCount: 0,
+    mailroomSizeBonus: 0,
+    rdLabCount: 0,
+    rdLabSizeBonus: 0,
+    hearthCoreCount: 0,
+    hearthCoreSizeBonus: 0,
+    workshopBonusLevels: 0,
+    workshopSizeBonus: 0,
+    packagingLevels: 0,
+    packagingSizeBonus: 0,
+    stablesBonusLevels: 0,
+    stablesSizeBonus: 0,
+    sleighBaySizeBonus: 0,
+    kitchenFoodPerYear: 0,
+    dormitoryBeds: 0,
+  };
+  const grid = state?.hq?.grid;
+  if (!Array.isArray(grid)) return summary;
+  for (const rowArr of grid) {
+    if (!Array.isArray(rowArr)) continue;
+    for (const cell of rowArr) {
+      if (!cell || cell.status !== 'built' || !cell.type) continue;
+      const lvl = Math.max(1, Number(cell.level) || 1);
+      const sizeDef = HQ_ROOM_SIZES[cell.size] || HQ_ROOM_SIZES.small;
+      const sizeBonus = sizeDef.capacityBonus || 0;
+      if (cell.type === 'quarters') {
+        summary.quartersLevel = Math.max(summary.quartersLevel, lvl);
+        summary.quartersSizeBonus = round2(summary.quartersSizeBonus + sizeBonus);
+      } else if (cell.type === 'mess_hall') {
+        summary.messHallCount += 1;
+        summary.messHallSizeBonus = round2(summary.messHallSizeBonus + sizeBonus);
+      } else if (cell.type === 'kitchen') {
+        const kitchenFood = Math.round(5 * (sizeDef.outputMult || 1.0)) + Math.max(0, lvl - 1);
+        summary.kitchenFoodPerYear += kitchenFood;
+      } else if (cell.type === 'dormitory') {
+        const beds = cell.size === 'large' ? 6 : cell.size === 'medium' ? 4 : 2;
+        summary.dormitoryBeds += beds;
+      } else if (cell.type === 'mailroom') {
+        summary.mailroomCount += 1;
+        summary.mailroomSizeBonus = round2(summary.mailroomSizeBonus + sizeBonus);
+      } else if (cell.type === 'rd_lab') {
+        summary.rdLabCount += 1;
+        summary.rdLabSizeBonus = round2(summary.rdLabSizeBonus + sizeBonus);
+      } else if (cell.type === 'hearth_core') {
+        summary.hearthCoreCount += 1;
+        summary.hearthCoreSizeBonus = round2(summary.hearthCoreSizeBonus + sizeBonus);
+      } else if (cell.type === 'workshop') {
+        summary.workshopBonusLevels += Math.max(0, lvl - 1);
+        summary.workshopSizeBonus = round2(summary.workshopSizeBonus + sizeBonus);
+      } else if (cell.type === 'packaging') {
+        summary.packagingLevels += lvl;
+        summary.packagingSizeBonus = round2(summary.packagingSizeBonus + sizeBonus);
+      } else if (cell.type === 'stables') {
+        summary.stablesBonusLevels += Math.max(0, lvl - 1);
+        summary.stablesSizeBonus = round2(summary.stablesSizeBonus + sizeBonus);
+      } else if (cell.type === 'sleigh_bay') {
+        summary.sleighBaySizeBonus = round2(summary.sleighBaySizeBonus + sizeBonus);
+      }
+    }
+  }
+  return summary;
+}
+
+export function getDormitoryCapacity(state) {
+  const summary = getHqRoomSummary(state);
+  return 2 + (summary.dormitoryBeds || 0);
+}
+
+export function getHqAdjacencyBonuses(state) {
+  const result = {
+    links: [],
+    bonusGifts: 0,
+    craftEfficiency: 0,
+    fatigueRecovery: 0,
+    moraleBonus: 0,
+    reindeerStaminaBonus: 0,
+    sleighSpeedBonus: 0,
+    mallPressureReduction: 0,
+    magicDustPerYear: 0,
+  };
+  const grid = state?.hq?.grid;
+  if (!Array.isArray(grid)) return result;
+
+  const matchesPair = (a, b, t1, t2) =>
+    (a === t1 && b === t2) || (a === t2 && b === t1);
+
+  const checkPair = (c1, c2) => {
+    if (!c1 || !c2 || c1.status !== 'built' || c2.status !== 'built') return;
+    const t1 = c1.type;
+    const t2 = c2.type;
+    if (!t1 || !t2 || t1 === 'lift' || t2 === 'lift') return;
+
+    const from = { row: c1.row, col: c1.col, type: t1 };
+    const to = { row: c2.row, col: c2.col, type: t2 };
+
+    if ((t1 === 'workshop' && t2 === 'workshop') || matchesPair(t1, t2, 'workshop', 'packaging')) {
+      result.bonusGifts += 2;
+      result.craftEfficiency = round2(result.craftEfficiency + 0.1);
+      result.links.push({
+        from,
+        to,
+        key: 'workshop_craft',
+        label: '+2 Bonus Gifts & +10% Craft Efficiency',
+      });
+    } else if (matchesPair(t1, t2, 'quarters', 'mess_hall')) {
+      result.fatigueRecovery += 10;
+      result.moraleBonus += 5;
+      result.links.push({
+        from,
+        to,
+        key: 'quarters_mess',
+        label: '-10 Extra Elf Fatigue Recovery & +5 Morale',
+      });
+    } else if (matchesPair(t1, t2, 'stables', 'sleigh_bay')) {
+      result.reindeerStaminaBonus = round2(result.reindeerStaminaBonus + 0.15);
+      result.sleighSpeedBonus = round2(result.sleighSpeedBonus + 0.15);
+      result.links.push({
+        from,
+        to,
+        key: 'stables_sleigh',
+        label: '+15% Reindeer Stamina & Sleigh Speed',
+      });
+    } else if (matchesPair(t1, t2, 'rd_lab', 'workshop') || matchesPair(t1, t2, 'mailroom', 'rd_lab')) {
+      result.mallPressureReduction += 4;
+      result.magicDustPerYear += 1;
+      result.links.push({
+        from,
+        to,
+        key: 'rd_synergy',
+        label: '-4% Mall Pressure & +1 Magic Dust/yr',
+      });
+    }
+  };
+
+  for (let r = 0; r < grid.length; r++) {
+    const rowArr = grid[r];
+    if (!Array.isArray(rowArr)) continue;
+    for (let c = 0; c < rowArr.length; c++) {
+      if (c + 1 < rowArr.length) checkPair(rowArr[c], rowArr[c + 1]);
+      if (r + 1 < grid.length && Array.isArray(grid[r + 1])) checkPair(rowArr[c], grid[r + 1][c]);
+    }
+  }
+
+  return result;
+}
+
+function computeWorkshopPreview(state) {
+  const upg = getUpgradeEffects(state.upgrades);
+  const hqAdj = getHqAdjacencyBonuses(state);
+  const hqSummary = getHqRoomSummary(state);
+  const santaSmarts = clamp(Number(state.santaStats?.smarts ?? 6), 1, 10);
+  const smartsCraftMult = Math.max(0.6, 1 + (santaSmarts - 5) * 0.04);
+  const workshopSizeMult = 1 + (hqSummary.workshopSizeBonus || 0) + (hqSummary.packagingSizeBonus || 0) * 0.5;
+  let foodGain = (hqSummary.kitchenFoodPerYear || 0) + (state.mrsClaus ? 3 : 0);
+  let materialsGain = upg.materialsPerYear;
+  let rawCraftPotential = 0;
+  let martaResting = false;
+  let cheerBeliefBonus = 0;
+  let traitBeliefBonus = 0;
+  const helperYields = {};
+
+  for (const h of state.helpers) {
+    const moraleFactor = clamp(0.55 + (h.morale / 100) * 0.65, 0.45, 1.25);
+    const masterMult = (Number(h.rank) || 0) >= 3 ? 1.25 : 1.0;
+    const fatigueMult = (Number(h.fatigue) || 0) >= 75 ? 0.85 : 1.0;
+    const effMult = masterMult * fatigueMult;
+
+    const craftStat = clamp(Number(h.stats?.craft ?? 5), 1, 10);
+    const speedStat = clamp(Number(h.stats?.speed ?? 5), 1, 10);
+    const cheerStat = clamp(Number(h.stats?.cheer ?? 5), 1, 10);
+    const craftStatMult = 1 + (craftStat - 5) * 0.08;
+    const speedStatMult = 1 + (speedStat - 5) * 0.08;
+
+    cheerBeliefBonus += (cheerStat - 5) * 0.25;
+    if (h.trait === 'Perfectionist' && h.role === 'craft') {
+      traitBeliefBonus += 1.0;
+    }
+
+    if (h.role === 'gather') {
+      const oonaBonus = h.id === 'oona' ? 2 : 0;
+      const noraBonus = h.id === 'nora' ? 2 : 0;
+      const bramwellBonus = h.id === 'bramwell' ? 2 : 0;
+      const fGain =
+        Math.round(h.gatherSkill * 1.45 * moraleFactor * effMult * speedStatMult) +
+        oonaBonus +
+        noraBonus;
+      const mGain =
+        Math.round(h.gatherSkill * 1.35 * moraleFactor * effMult * speedStatMult) +
+        bramwellBonus;
+      foodGain += fGain;
+      materialsGain += mGain;
+      helperYields[h.id] = `+${fGain} Food, +${mGain} Wood`;
+    } else if (h.role === 'craft') {
+      const bramBonus = h.id === 'bram' && h.morale >= 60 ? 1 : 0;
+      const tinselBonus = h.id === 'tinsel' && state.resources.materials >= 10 ? 1 : 0;
+      const craftEff = upg.craftSpeedMult * (1 + hqAdj.craftEfficiency) * smartsCraftMult * workshopSizeMult;
+      const gGain =
+        Math.round(h.craftSkill * 1.35 * moraleFactor * craftEff * effMult * craftStatMult) +
+        bramBonus +
+        tinselBonus;
+      rawCraftPotential += gGain;
+      helperYields[h.id] = `Up to +${gGain} Gifts`;
+    } else if (h.role === 'rest') {
+      const restMorale = 14 + Math.round((cheerStat - 5) * 1.5);
+      if (h.id === 'marta') {
+        martaResting = true;
+        helperYields[h.id] = `+${restMorale} Morale (+5 Crew Tea)`;
+      } else {
+        helperYields[h.id] = `+${restMorale} Morale`;
+      }
+    }
+  }
+
+  rawCraftPotential += hqSummary.workshopBonusLevels + hqSummary.packagingLevels;
+
+  const availableMaterials = Math.max(0, state.resources.materials + materialsGain);
+  const craftedGifts = Math.min(rawCraftPotential, availableMaterials);
+  const materialsSpentOnCraft = craftedGifts;
+  const freeGifts = upg.freeGiftsPerYear + hqAdj.bonusGifts;
+  const totalGiftsAvailable = Math.max(0, state.resources.gifts + craftedGifts + freeGifts);
+
+  const sleighTune = SLEIGH_TUNES[state.preFlight.sleighTune] || SLEIGH_TUNES.balanced;
+  const baseCap = state.era === 1 ? 10 : state.era === 2 ? 18 : state.era === 3 ? 24 : 32;
+  const stablesCapBonus = (hqSummary.stablesSizeBonus || 0) * 0.4 + (hqSummary.sleighBaySizeBonus || 0) * 0.4;
+  const sleighCapacity = Math.max(
+    4,
+    Math.round(baseCap * sleighTune.capacityMod * (1 + upg.capacityBonus + stablesCapBonus))
+  );
+  const projectedDelivered = Math.min(totalGiftsAvailable, sleighCapacity);
+
+  return {
+    foodGain,
+    materialsGain,
+    craftedGifts,
+    materialsSpentOnCraft,
+    freeGifts,
+    totalGiftsAvailable,
+    sleighCapacity,
+    projectedDelivered,
+    martaResting,
+    cheerBeliefBonus: round2(cheerBeliefBonus),
+    traitBeliefBonus: round2(traitBeliefBonus),
+    helperYields,
+  };
+}
+
+export function getProjectedProduction(state) {
+  return computeWorkshopPreview(state);
+}
+
+function computeDemand(state) {
+  const eraDef = ERAS[state.era] || ERAS[1];
+  const baseDemand = Math.round(eraDef.stopCount * eraDef.baseDemandPerStop);
+  let letterDemand = 0;
+  if (state.era >= 2 && Array.isArray(state.letters)) {
+    for (const letter of state.letters) {
+      if (letter.verdict === 'nice') {
+        letterDemand += letter.giftDemand;
+      } else if (letter.verdict === null) {
+        // Unstamped letters still create half-expected demand from waiting kids
+        letterDemand += Math.ceil(letter.giftDemand * 0.5);
+      }
+    }
+  }
+  return Math.max(1, baseDemand + letterDemand);
+}
+
+export function createInitialState(difficulty = 'classic', seed = 1225, options = {}) {
+  const diff = resolveDifficulty(difficulty);
+  const safeSeed = (Number(seed) >>> 0) || 1225;
+  const startEra2 = Boolean(options && options.startEra2);
+  const startYear = startEra2 ? 3 : 1;
+  const startEra = startEra2 ? 2 : 1;
+  const startFood = startEra2 ? diff.startingFood + 4 : Math.max(12, diff.startingFood);
+  const startWood = startEra2 ? diff.startingMaterials + 4 : Math.max(14, diff.startingMaterials);
+  const santaStats = sanitizeSantaStats(options?.santaStats);
+
+  const state = {
+    version: 2,
+    seed: safeSeed,
+    rngState: safeSeed,
+    difficulty: diff.id,
+    year: startYear,
+    era: startEra,
+    belief: diff.startingBelief,
+    fadingHearth: false,
+    reindeerStamina: 100,
+    santaFatigue: 0,
+    santaSick: false,
+    santaHunger: 100,
+    santaStats,
+    santaStatPoints: 0,
+    hasElevator: startEra >= 3,
+    mrsClaus: Boolean(startEra2),
+    unlocks: computeUnlocksForYear(startYear, startEra),
+    santa: { ...SANTA_LINEAGE[1] },
+    resources: {
+      food: startFood,
+      materials: startWood,
+      gifts: startEra2 ? 4 : 2,
+    },
+    economy: {
+      food: startFood,
+      wood: startWood,
+      metal: startEra >= 3 ? 6 : 0,
+      plastics: startEra >= 4 ? 6 : 0,
+    },
+    food: startFood,
+    materials: startWood,
+    stock: startEra2
+      ? { wood: 6, cloth: 4, gears: 2, magic: 2 }
+      : { wood: 4, cloth: 2, gears: 1, magic: 1 },
+    craftedRecipesThisYear: [],
+    recipeWarmthBonus: 0,
+    hq: createInitialHq(startEra, !startEra2),
+    helpers: startEra2
+      ? INITIAL_HELPERS.filter((h) => h.eraIntroduced <= startEra).map((h) => hydrateHelper(h))
+      : [hydrateHelper(INITIAL_HELPERS[0])],
+    preFlight: {
+      deliveryMode: 'solo',
+      sleighTune: 'balanced',
+    },
+    upgrades: [],
+    toyTier: 1,
+    festivalUsedThisYear: false,
+    lastLetterIds: [],
+    letters: [],
+    regions: REGIONS.map((r) => ({ ...r })),
+    focusRegionId: REGIONS[0].id,
+    mallPressure: 0,
+    robotUnrest: false,
+    judgments: {
+      niceCount: 0,
+      coalCount: 0,
+      harshness: 0,
+      leniency: 0,
+    },
+    lineage: {
+      millerTrust: startEra2 ? 2 : 1,
+      nuisanceStage: 0,
+      heirloomActive: true,
+    },
+    tutorial: {
+      active: !startEra2,
+      step: startEra2 ? 2 : 0,
+      hint: startEra2
+        ? ''
+        : 'Year 1 Guide: Build your first Workshop or Stables from scratch, recruit from the Hiring Camp, then launch Christmas Eve.',
+    },
+    lastNotice: startEra2 ? 'Fast-Start: Jumped straight into Era 2 (Age of Letters)!' : null,
+    lastReport: null,
+    history: [],
+  };
+
+  if (startEra2) {
+    state.letters = generateLettersForYear(state);
+  }
+
+  return syncEconomy(state);
+}
+
+export function upgradeSantaStat(state, statKey) {
+  const next = cloneState(state);
+  if (!SANTA_STAT_KEYS.includes(statKey)) {
+    next.lastNotice = 'Unknown Santa stat.';
+    return next;
+  }
+  if (!next.santaStats) next.santaStats = sanitizeSantaStats();
+  const points = Math.max(0, Math.floor(Number(next.santaStatPoints) || 0));
+  if (points <= 0) {
+    next.lastNotice = 'No Santa stat points available yet (+1 point earned every 2 years).';
+    return next;
+  }
+  const current = clamp(Math.round(Number(next.santaStats[statKey] ?? 5)), 1, 10);
+  if (current >= 10) {
+    next.lastNotice = `Santa's ${SANTA_STAT_LABELS[statKey]} is already maxed at 10.`;
+    return next;
+  }
+  next.santaStats[statKey] = current + 1;
+  next.santaStatPoints = points - 1;
+  next.lastNotice = `Upgraded Santa's ${SANTA_STAT_LABELS[statKey]} to ${current + 1}!`;
+  return next;
+}
+
+export function feedSantaSnack(state) {
+  const next = cloneState(state);
+  const cost = 2;
+  if ((Number(next.resources?.food) || 0) < cost) {
+    next.lastNotice = `Need ${cost} Food to feed Santa a warm snack.`;
+    return next;
+  }
+  next.resources.food -= cost;
+  const curHunger = clamp(Math.round(Number(next.santaHunger ?? 100)), 0, 100);
+  const curFatigue = clamp(Math.round(Number(next.santaFatigue ?? 0)), 0, 100);
+  next.santaHunger = clamp(curHunger + 30, 0, 100);
+  next.santaFatigue = clamp(curFatigue - 12, 0, 100);
+  next.lastNotice = `Fed Santa a warm hearth snack (+30 Fed -> ${next.santaHunger}%, -12 Fatigue -> ${next.santaFatigue}%).`;
+  return syncEconomy(next);
+}
+
+export function renameElf(state, elfId, newName) {
+  const next = cloneState(state);
+  const cleanName = String(newName ?? '').trim().replace(/\s+/g, ' ').slice(0, 18);
+  if (!cleanName) {
+    next.lastNotice = 'Elf name cannot be empty.';
+    return next;
+  }
+  const elf = (next.helpers || []).find((h) => h.id === elfId);
+  if (!elf) {
+    next.lastNotice = 'Elf not found on roster.';
+    return next;
+  }
+  const oldName = elf.name;
+  elf.name = cleanName;
+  next.lastNotice = `Renamed ${oldName} to ${cleanName}.`;
+  return next;
+}
+
+export function setDifficulty(state, difficultyId) {
+  const next = cloneState(state);
+  const isKnown =
+    difficultyId === 'grinch' || Object.prototype.hasOwnProperty.call(DIFFICULTIES, difficultyId);
+  if (!isKnown) {
+    return next;
+  }
+  const diff = resolveDifficulty(difficultyId);
+  next.difficulty = diff.id;
+  next.lastNotice = `Difficulty set to ${diff.label}.`;
+  return next;
+}
+
+function findMatchingHqRoom(hq, role, currentCoord = null) {
+  const roleRoomTypes = {
+    craft: ['workshop', 'packaging', 'rd_lab'],
+    gather: ['stables', 'sleigh_bay', 'kitchen'],
+    rest: ['quarters', 'mess_hall', 'dormitory'],
+  };
+  const preferred = roleRoomTypes[role];
+  if (!preferred || !hq || !Array.isArray(hq.grid)) return null;
+
+  if (currentCoord) {
+    const cur = getHqCell(hq, currentCoord.row, currentCoord.col);
+    if (cur && cur.status === 'built' && preferred.includes(cur.type)) {
+      return { row: cur.row, col: cur.col };
+    }
+  }
+
+  for (const roomType of preferred) {
+    for (let r = 0; r < hq.grid.length; r++) {
+      const rowArr = hq.grid[r];
+      if (!Array.isArray(rowArr)) continue;
+      for (let c = 0; c < rowArr.length; c++) {
+        const cell = rowArr[c];
+        if (cell && cell.status === 'built' && cell.type === roomType) {
+          return { row: cell.row, col: cell.col };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function assignHelper(state, helperId, role) {
+  if (!ROLES[role]) return cloneState(state);
+  const next = cloneState(state);
+  if (!next.hq) next.hq = createInitialHq(next.era);
+  const helper = next.helpers.find((h) => h.id === helperId);
+  if (helper) {
+    helper.role = role;
+    const matchedCoord = findMatchingHqRoom(next.hq, role, helper.roomCoord);
+    if (matchedCoord) {
+      helper.roomCoord = matchedCoord;
+    }
+    next.lastNotice = `${helper.name} assigned to ${ROLES[role].label}.`;
+  }
+  return next;
+}
+
+export function setPreFlight(state, { deliveryMode, sleighTune } = {}) {
+  const next = cloneState(state);
+  if (!next.unlocks?.preflight) {
+    next.lastNotice = 'Sleigh & Delivery Strategy unlocks in Year 2.';
+    return next;
+  }
+  if (deliveryMode && DELIVERY_MODES[deliveryMode]) {
+    next.preFlight.deliveryMode = deliveryMode;
+  }
+  if (sleighTune && SLEIGH_TUNES[sleighTune]) {
+    next.preFlight.sleighTune = sleighTune;
+  }
+  return next;
+}
+
+export function stampLetter(state, letterId, verdict) {
+  if (verdict !== 'nice' && verdict !== 'coal') return cloneState(state);
+  const next = cloneState(state);
+  if (next.era < 2 || !next.unlocks?.desk) return next;
+
+  const letter = next.letters.find(
+    (l) => l.instanceId === letterId || l.id === letterId
+  );
+  if (!letter) return next;
+
+  const prevVerdict = letter.verdict;
+  if (prevVerdict === verdict) return next;
+
+  // Undo previous tally if re-stamping before launch
+  if (prevVerdict === 'nice') next.judgments.niceCount = Math.max(0, next.judgments.niceCount - 1);
+  if (prevVerdict === 'coal') next.judgments.coalCount = Math.max(0, next.judgments.coalCount - 1);
+
+  letter.verdict = verdict;
+  if (verdict === 'nice') {
+    next.judgments.niceCount += 1;
+    if (letter.trueAlignment === 'naughty') next.judgments.leniency += 1;
+  } else {
+    next.judgments.coalCount += 1;
+    if (letter.trueAlignment === 'nice') next.judgments.harshness += 1;
+  }
+
+  next.lastNotice = `Stamped ${letter.sender} as ${verdict.toUpperCase()}.`;
+  return next;
+}
+
+export function getAvailableElfCandidates(state) {
+  const activeIds = new Set((state?.helpers || []).map((h) => h.id));
+  const era = Math.max(1, Math.floor(Number(state?.era) || 1));
+  return HIREABLE_ELVES.filter(
+    (c) => !activeIds.has(c.id) && (c.eraIntroduced || 1) <= era
+  );
+}
+
+export function hireElf(state, candidateId = null) {
+  const next = cloneState(state);
+  const bedCap = getDormitoryCapacity(next);
+  if (next.helpers.length >= bedCap) {
+    next.lastNotice = `Dormitory bed cap reached (${next.helpers.length}/${bedCap} elves). Build or expand an Elf Dormitory first!`;
+    return next;
+  }
+  const available = getAvailableElfCandidates(next);
+  if (available.length === 0) {
+    next.lastNotice = 'All Hiring Camp elf candidates are already on your roster.';
+    return next;
+  }
+  const candidate = candidateId
+    ? available.find((c) => c.id === candidateId)
+    : available[0];
+  if (!candidate) {
+    next.lastNotice = 'Elf candidate is unavailable.';
+    return next;
+  }
+  const hireCost = candidate.hireCostMaterials || 3;
+  if (next.resources.materials < hireCost) {
+    next.lastNotice = `Need ${hireCost} Wood to outfit ${candidate.name}.`;
+    return next;
+  }
+  next.resources.materials -= hireCost;
+  next.helpers.push(hydrateHelper(candidate));
+  next.lastNotice = `Hired ${candidate.name} (${candidate.title}, ${candidate.country}) — +${candidate.upkeep} Food upkeep/yr.`;
+  return syncEconomy(next);
+}
+
+export function fireElf(state, helperId) {
+  const next = cloneState(state);
+  if (next.era < 3 && !next.unlocks?.hireFire) {
+    next.lastNotice = 'Elf Guild roster changes unlock in Era 3: World & Guilds.';
+    return next;
+  }
+  if (next.helpers.length <= 2) {
+    next.lastNotice = 'Cannot release below 2 active elves — the hearth needs hands.';
+    return next;
+  }
+  const idx = next.helpers.findIndex((h) => h.id === helperId);
+  if (idx === -1) {
+    next.lastNotice = 'Elf not found on roster.';
+    return next;
+  }
+  const [removed] = next.helpers.splice(idx, 1);
+  for (const h of next.helpers) {
+    h.morale = clamp(Math.round(h.morale - 4), 10, 100);
+  }
+  next.lastNotice = `Released ${removed.name} from the workshop (-${removed.upkeep} Food upkeep/yr, -4 crew morale).`;
+  return next;
+}
+
+export function selectFocusRegion(state, regionId) {
+  const next = cloneState(state);
+  if (next.era < 3 && !next.unlocks?.worldMap) {
+    next.lastNotice = 'World Map routes unlock in Era 3: World & Guilds.';
+    return next;
+  }
+  const region = (next.regions || []).find((r) => r.id === regionId);
+  if (!region) {
+    next.lastNotice = 'Unknown region.';
+    return next;
+  }
+  next.focusRegionId = region.id;
+  next.lastNotice = `Priority route set to ${region.name} (${region.tradition}).`;
+  return next;
+}
+
+export function fundWinterFestival(state) {
+  const next = cloneState(state);
+  if (next.era < 3 && !next.unlocks?.worldMap) {
+    next.lastNotice = 'Winter Festivals unlock in Era 3: World & Guilds.';
+    return next;
+  }
+  if (next.festivalUsedThisYear) {
+    next.lastNotice = 'A cultural Winter Festival was already held this winter.';
+    return next;
+  }
+  const cost = 10;
+  if (next.resources.materials < cost) {
+    next.lastNotice = `Need ${cost} Materials to fund a Winter Festival.`;
+    return next;
+  }
+  if (!Array.isArray(next.regions) || next.regions.length === 0) {
+    next.regions = REGIONS.map((r) => ({ ...r }));
+  }
+  const focusReg =
+    next.regions.find((r) => r.id === next.focusRegionId) || next.regions[0];
+  if (!focusReg) return next;
+
+  next.resources.materials -= cost;
+  next.festivalUsedThisYear = true;
+  focusReg.belief = round2(clamp(focusReg.belief + 6, 0, 100));
+  focusReg.mallPressure = round2(clamp(focusReg.mallPressure - 8, 0, 100));
+
+  const mallSum = next.regions.reduce((sum, r) => sum + (Number(r.mallPressure) || 0), 0);
+  next.mallPressure = round2(mallSum / next.regions.length);
+
+  for (const h of next.helpers) {
+    h.morale = clamp(Math.round(h.morale + 4), 10, 100);
+  }
+
+  next.lastNotice = `Hosted ${focusReg.name} Winter Festival (${focusReg.tradition}): +6 regional Belief, -8% Mall Pressure, +4 Elf Morale!`;
+  return syncEconomy(next);
+}
+
+export function evolveToyLine(state) {
+  const next = cloneState(state);
+  const currentTier = clamp(Math.floor(Number(next.toyTier) || 1), 1, 3);
+  if (currentTier >= 3) {
+    next.lastNotice = `Toy Line is already at Tier 3 (${TOY_TIERS[3].name}).`;
+    return next;
+  }
+  const nextTier = currentTier + 1;
+  const tierDef = TOY_TIERS[nextTier];
+  const cost = tierDef.upgradeCostMaterials || 12;
+  if (next.resources.materials < cost) {
+    next.lastNotice = `Need ${cost} Materials to evolve Toy Line to ${tierDef.name}.`;
+    return next;
+  }
+  next.resources.materials -= cost;
+  next.toyTier = nextTier;
+  next.lastNotice = `Toy Line evolved to Tier ${nextTier}: ${tierDef.name}! ${tierDef.desc}`;
+  return syncEconomy(next);
+}
+
+export function buyUpgrade(state, upgradeId) {
+  const next = cloneState(state);
+  if (next.era < 2 || !next.unlocks?.upgrades) {
+    next.lastNotice = 'Upgrades unlock in Era 2: Age of Letters.';
+    return next;
+  }
+  const upg = UPGRADES.find((u) => u.id === upgradeId);
+  if (!upg) {
+    next.lastNotice = 'Unknown upgrade.';
+    return next;
+  }
+  const reqEra = upg.minEra || 2;
+  if (next.era < reqEra) {
+    next.lastNotice = `${upg.name} unlocks in Era ${reqEra}.`;
+    return next;
+  }
+  if (next.upgrades.includes(upgradeId)) {
+    next.lastNotice = `${upg.name} is already built.`;
+    return next;
+  }
+  if (next.resources.materials < upg.costMaterials) {
+    next.lastNotice = `Need ${upg.costMaterials} materials for ${upg.name}.`;
+    return next;
+  }
+
+  next.resources.materials -= upg.costMaterials;
+  next.upgrades.push(upgradeId);
+
+  if (upg.effects?.immediateMoraleBoost) {
+    for (const h of next.helpers) {
+      h.morale = clamp(Math.round(h.morale + upg.effects.immediateMoraleBoost), 10, 100);
+    }
+  }
+  next.robotUnrest =
+    next.upgrades.includes('toy_robots') && !next.upgrades.includes('elf_charter');
+
+  next.lastNotice = `Built ${upg.name}. Boost and trade-off are now active.`;
+  return syncEconomy(next);
+}
+
+export function excavateHqSlot(state, row, col) {
+  const next = cloneState(state);
+  if (!next.hq) next.hq = createInitialHq(next.era);
+  syncHqForEra(next.hq, next.era);
+  const cell = getHqCell(next.hq, row, col);
+  if (!cell) {
+    next.lastNotice = 'Invalid HQ grid coordinate.';
+    return next;
+  }
+  if (cell.status === 'locked') {
+    next.lastNotice = `Permafrost floor ${row} unlocks in Era ${cell.unlockEra}.`;
+    return next;
+  }
+  if (cell.status !== 'excavatable') {
+    next.lastNotice = 'That HQ cavern cannot be excavated.';
+    return next;
+  }
+  const cost = next.hq.excavateCost || HQ_EXCAVATE_COST;
+  if (next.resources.materials < cost) {
+    next.lastNotice = `Need ${cost} Wood to excavate cavern (${row}, ${col}).`;
+    return next;
+  }
+  next.resources.materials -= cost;
+  cell.status = 'empty';
+  cell.type = null;
+  cell.level = 0;
+  cell.size = null;
+  const fatGain = applySantaFatigue(next, 10);
+  const sickNote = next.santaSick ? ' Santa caught a winter cold — rest in Quarters!' : '';
+  next.lastNotice = `Excavated permafrost cavern (${row}, ${col}) for ${cost} Wood (+${fatGain} Santa fatigue).${sickNote}`;
+  return syncEconomy(next);
+}
+
+export function buildHqRoom(state, row, col, roomType, size = 'small') {
+  const next = cloneState(state);
+  if (!next.hq) next.hq = createInitialHq(next.era);
+  syncHqForEra(next.hq, next.era);
+  const cell = getHqCell(next.hq, row, col);
+  if (!cell) {
+    next.lastNotice = 'Invalid HQ grid coordinate.';
+    return next;
+  }
+  if (cell.status !== 'empty') {
+    next.lastNotice = 'Excavate an empty cavern first before building a room.';
+    return next;
+  }
+  const roomDef = HQ_ROOM_TYPES[roomType];
+  if (!roomDef || !roomDef.buildable) {
+    next.lastNotice = 'Unknown or non-buildable HQ facility.';
+    return next;
+  }
+  if (next.era < (roomDef.minEra || 1)) {
+    next.lastNotice = `${roomDef.name} unlocks in Era ${roomDef.minEra}.`;
+    return next;
+  }
+  const sizeDef = HQ_ROOM_SIZES[size] || HQ_ROOM_SIZES.small;
+  const baseCost = roomDef.costMaterials || 5;
+  const cost = Math.max(1, Math.round(baseCost * sizeDef.costMult));
+  if (next.resources.materials < cost) {
+    next.lastNotice = `Need ${cost} Wood to build ${sizeDef.label} ${roomDef.name}.`;
+    return next;
+  }
+  next.resources.materials -= cost;
+  cell.status = 'built';
+  cell.type = roomType;
+  cell.level = 1;
+  cell.size = sizeDef.id;
+  const fatGain = applySantaFatigue(next, 12);
+  const sickNote = next.santaSick ? ' Santa caught a winter cold — rest in Quarters!' : '';
+  next.lastNotice = `Built ${sizeDef.label} ${roomDef.name} at (${row}, ${col}) for ${cost} Wood (+${fatGain} Santa fatigue).${sickNote}`;
+  return syncEconomy(next);
+}
+
+export function upgradeShaftToElevator(state) {
+  const next = cloneState(state);
+  if (next.era < 3) {
+    next.lastNotice = 'Permafrost Elevators unlock in Age 3: World & Guilds.';
+    return next;
+  }
+  if (next.hasElevator) {
+    next.lastNotice = 'Central shaft is already upgraded to a Permafrost Elevator.';
+    return next;
+  }
+  const cost = 8;
+  if (next.resources.materials < cost) {
+    next.lastNotice = `Need ${cost} Wood to upgrade central stairs to an Elevator.`;
+    return next;
+  }
+  next.resources.materials -= cost;
+  next.hasElevator = true;
+  next.lastNotice = 'Upgraded central stairs to a Permafrost Elevator (0 stair fatigue)!';
+  return syncEconomy(next);
+}
+
+export function recordSantaStairStep(state, floorsMoved = 1) {
+  const next = cloneState(state);
+  const floors = Math.abs(Math.round(Number(floorsMoved) || 0));
+  if (floors <= 0 || next.hasElevator) {
+    return next;
+  }
+  const fatGain = applySantaFatigue(next, 3 * floors);
+  if (next.santaSick) {
+    next.lastNotice = `Climbing ${floors} floor${floors === 1 ? '' : 's'} of stairs (+${fatGain} fatigue) gave Santa a winter cold! Rest in Quarters.`;
+  }
+  return next;
+}
+
+export function resizeHqRoom(state, row, col, newSize) {
+  const next = cloneState(state);
+  if (!next.hq) next.hq = createInitialHq(next.era);
+  const cell = getHqCell(next.hq, row, col);
+  if (!cell || cell.status !== 'built' || !cell.type || cell.type === 'lift') {
+    next.lastNotice = 'No resizable built room at that coordinate.';
+    return next;
+  }
+  const targetSizeDef = HQ_ROOM_SIZES[newSize];
+  if (!targetSizeDef) {
+    next.lastNotice = 'Invalid room size (choose small, medium, or large).';
+    return next;
+  }
+  const oldSize = HQ_ROOM_SIZES[cell.size] ? cell.size : 'small';
+  if (oldSize === newSize) {
+    next.lastNotice = `Room is already ${targetSizeDef.label}.`;
+    return next;
+  }
+  const roomDef = HQ_ROOM_TYPES[cell.type];
+  const baseCost = roomDef?.costMaterials || 5;
+  const oldCost = Math.max(1, Math.round(baseCost * HQ_ROOM_SIZES[oldSize].costMult));
+  const newCost = Math.max(1, Math.round(baseCost * targetSizeDef.costMult));
+  const diff = newCost - oldCost;
+
+  if (diff > 0) {
+    if (next.resources.materials < diff) {
+      next.lastNotice = `Need ${diff} Wood to expand ${roomDef?.name || cell.type} to ${targetSizeDef.label}.`;
+      return next;
+    }
+    next.resources.materials -= diff;
+    cell.size = newSize;
+    next.lastNotice = `Expanded ${roomDef?.name || cell.type} at (${row}, ${col}) to ${targetSizeDef.label} for ${diff} Wood.`;
+  } else {
+    const refund = Math.round(Math.abs(diff) * 0.5);
+    next.resources.materials += refund;
+    cell.size = newSize;
+    next.lastNotice = `Shrank ${roomDef?.name || cell.type} at (${row}, ${col}) to ${targetSizeDef.label} (+${refund} Wood refunded).`;
+  }
+  return syncEconomy(next);
+}
+
+export function convertHqRoom(state, row, col, newRoomType) {
+  const next = cloneState(state);
+  if (!next.hq) next.hq = createInitialHq(next.era);
+  syncHqForEra(next.hq, next.era);
+  const cell = getHqCell(next.hq, row, col);
+  if (!cell || cell.status !== 'built' || !cell.type || cell.type === 'lift') {
+    next.lastNotice = 'No convertible built room at that coordinate.';
+    return next;
+  }
+  const roomDef = HQ_ROOM_TYPES[newRoomType];
+  if (!roomDef || !roomDef.buildable) {
+    next.lastNotice = 'Unknown or non-buildable room type.';
+    return next;
+  }
+  if (cell.type === newRoomType) {
+    next.lastNotice = `Room is already a ${roomDef.name}.`;
+    return next;
+  }
+  if (next.era < (roomDef.minEra || 1)) {
+    next.lastNotice = `${roomDef.name} unlocks in Era ${roomDef.minEra}.`;
+    return next;
+  }
+  const cost = 3;
+  if (next.resources.materials < cost) {
+    next.lastNotice = `Need ${cost} Wood to convert room into ${roomDef.name}.`;
+    return next;
+  }
+  const oldName = HQ_ROOM_TYPES[cell.type]?.name || cell.type;
+  next.resources.materials -= cost;
+  cell.type = newRoomType;
+  cell.level = 1;
+  if (!cell.size) cell.size = 'small';
+  next.lastNotice = `Converted ${oldName} at (${row}, ${col}) into ${roomDef.name} for ${cost} Wood.`;
+  return syncEconomy(next);
+}
+
+export function upgradeHqRoom(state, row, col) {
+  const next = cloneState(state);
+  if (!next.hq) next.hq = createInitialHq(next.era);
+  const cell = getHqCell(next.hq, row, col);
+  if (!cell || cell.status !== 'built' || !cell.type) {
+    next.lastNotice = 'No built facility at that coordinate.';
+    return next;
+  }
+  const roomDef = HQ_ROOM_TYPES[cell.type];
+  if (!roomDef || cell.level >= (roomDef.maxLevel || 1)) {
+    next.lastNotice = `${roomDef ? roomDef.name : 'Facility'} is already at max level.`;
+    return next;
+  }
+  const cost = (roomDef.upgradeCost || 6) + (cell.level - 1) * 2;
+  if (next.resources.materials < cost) {
+    next.lastNotice = `Need ${cost} Wood to upgrade ${roomDef.name} to Lv.${cell.level + 1}.`;
+    return next;
+  }
+  next.resources.materials -= cost;
+  cell.level += 1;
+  next.lastNotice = `Upgraded ${roomDef.name} at (${row}, ${col}) to Level ${cell.level}.`;
+  return syncEconomy(next);
+}
+
+export function assignElfToRoom(state, elfId, row, col) {
+  const next = cloneState(state);
+  if (!next.hq) next.hq = createInitialHq(next.era);
+  const elf = next.helpers.find((h) => h.id === elfId);
+  if (!elf) {
+    next.lastNotice = 'Elf not found on roster.';
+    return next;
+  }
+  const cell = getHqCell(next.hq, row, col);
+  if (!cell || cell.status !== 'built' || !cell.type || cell.type === 'lift') {
+    next.lastNotice = 'Cannot assign an elf to an unbuilt slot or lift shaft.';
+    return next;
+  }
+  elf.roomCoord = { row, col };
+  if (cell.type === 'quarters' || cell.type === 'mess_hall' || cell.type === 'dormitory') {
+    elf.role = 'rest';
+  } else if (cell.type === 'workshop' || cell.type === 'packaging' || cell.type === 'rd_lab') {
+    elf.role = 'craft';
+  } else if (cell.type === 'stables' || cell.type === 'sleigh_bay' || cell.type === 'kitchen') {
+    elf.role = 'gather';
+  }
+  const roomDef = HQ_ROOM_TYPES[cell.type];
+  next.lastNotice = `Assigned ${elf.name} to ${roomDef ? roomDef.name : cell.type} (${row}, ${col}).`;
+  return next;
+}
+
+export function restSantaInQuarters(state) {
+  const next = cloneState(state);
+  if (!next.hq) next.hq = createInitialHq(next.era);
+  const summary = getHqRoomSummary(next);
+  if (summary.quartersLevel <= 0) {
+    next.lastNotice = 'Build Santa & Elf Quarters before Santa can rest.';
+    return next;
+  }
+  const currentFatigue = clamp(Math.round(Number(next.santaFatigue) || 0), 0, 100);
+  const wasSick = Boolean(next.santaSick);
+  if (currentFatigue <= 0 && !wasSick) {
+    next.santaFatigue = 0;
+    next.lastNotice = 'Santa is already fully rested by the hearth.';
+    return next;
+  }
+  const recover = Math.round(
+    (30 + summary.quartersLevel * 10) * (1 + (summary.quartersSizeBonus || 0) * 0.5)
+  );
+  next.santaFatigue = clamp(currentFatigue - recover, 0, 100);
+
+  let cureNote = '';
+  if (wasSick) {
+    if (next.mrsClaus) {
+      next.santaSick = false;
+      cureNote = " Mrs. Claus's warm soup cured Santa's winter cold instantly!";
+    } else if (next.santaFatigue < 45) {
+      next.santaSick = false;
+      cureNote = " Santa's winter cold is cured!";
+    } else {
+      cureNote = ' Still fighting a winter cold — rest until fatigue drops below 45%.';
+    }
+  }
+  next.lastNotice = `Santa rested in Quarters (-${currentFatigue - next.santaFatigue} fatigue, now ${next.santaFatigue}%).${cureNote}`;
+  return next;
+}
+
+export function craftPresentRecipe(state, recipeId) {
+  const next = cloneState(state);
+  const recipe = PRESENT_RECIPES.find((r) => r.id === recipeId);
+  if (!recipe) {
+    next.lastNotice = 'Unknown Present Recipe.';
+    return next;
+  }
+  if (!next.stock) {
+    next.stock = { wood: 0, cloth: 0, gears: 0, magic: 0 };
+  }
+  const hqSummary = getHqRoomSummary(next);
+  const maxUnlockedEra = next.era + (hqSummary.rdLabCount > 0 ? 1 : 0);
+  if (recipe.era > maxUnlockedEra) {
+    next.lastNotice = `${recipe.name} unlocks in Era ${recipe.era} (or build a Toy R&D Lab).`;
+    return next;
+  }
+  for (const [ingredient, qty] of Object.entries(recipe.cost)) {
+    if ((Number(next.stock[ingredient]) || 0) < qty) {
+      next.lastNotice = `Need ${qty} ${ingredient} to craft ${recipe.name}.`;
+      return next;
+    }
+  }
+  for (const [ingredient, qty] of Object.entries(recipe.cost)) {
+    next.stock[ingredient] = Math.max(0, (Number(next.stock[ingredient]) || 0) - qty);
+  }
+  next.resources.gifts = Math.max(0, (Number(next.resources.gifts) || 0) + recipe.gifts);
+
+  if (recipe.beliefBonus > 0) {
+    next.belief = round2(clamp(next.belief + recipe.beliefBonus, 0, 100));
+  }
+  if (recipe.beliefWarmth > 0) {
+    next.recipeWarmthBonus = round2(
+      clamp((Number(next.recipeWarmthBonus) || 0) + recipe.beliefWarmth, 0, 0.24)
+    );
+  }
+  if (recipe.cheerBonus > 0) {
+    for (const h of next.helpers) {
+      h.morale = clamp(Math.round(h.morale + recipe.cheerBonus), 10, 100);
+    }
+  }
+  if (recipe.mallReduction > 0 && Array.isArray(next.regions) && next.regions.length > 0) {
+    let mallSum = 0;
+    for (const reg of next.regions) {
+      reg.mallPressure = round2(clamp(reg.mallPressure - recipe.mallReduction, 0, 100));
+      mallSum += reg.mallPressure;
+    }
+    next.mallPressure = round2(mallSum / next.regions.length);
+  }
+
+  if (!Array.isArray(next.craftedRecipesThisYear)) {
+    next.craftedRecipesThisYear = [];
+  }
+  next.craftedRecipesThisYear.push(recipe.id);
+  next.lastNotice = `Crafted ${recipe.name} (+${recipe.gifts} Gift${recipe.gifts === 1 ? '' : 's'})!`;
+  return next;
+}
+
+export function forecastHearthRange(state) {
+  const diff = resolveDifficulty(state.difficulty);
+  const upg = getUpgradeEffects(state.upgrades);
+  const hqSummary = getHqRoomSummary(state);
+  const preview = computeWorkshopPreview(state);
+  const estimatedDemand = computeDemand(state);
+  const trueRatio = clamp(preview.projectedDelivered / estimatedDemand, 0, 2.5);
+
+  // Deterministic per-year jitter so Ghost Needle cannot be exploited for exact sweet-spot camping
+  const localRng = mulberry32((state.seed ^ (state.year * 2654435761)) >>> 0);
+  const mailroomTighten = hqSummary.mailroomCount * 0.15;
+  const rawSpread = diff.forecastSpread * (1 - clamp(upg.forecastTighten + mailroomTighten, 0, 0.75));
+  const bias = (localRng() - 0.5) * rawSpread * 0.7;
+
+  const minRatio = round2(clamp(trueRatio + bias - rawSpread, 0, 2.5));
+  const maxRatio = round2(clamp(trueRatio + bias + rawSpread, minRatio + 0.05, 2.5));
+  const center = (minRatio + maxRatio) / 2;
+
+  let zone = 'balanced';
+  if (center < 0.72) zone = 'starving';
+  else if (center > 1.28) zone = 'spoiling';
+
+  return {
+    minRatio,
+    maxRatio,
+    zone,
+    estimatedDemand,
+    projectedGifts: preview.projectedDelivered,
+    sleighCapacity: preview.sleighCapacity,
+  };
+}
+
+export function buildClimaxRun(state) {
+  const diff = resolveDifficulty(state.difficulty);
+  const eraDef = ERAS[state.era] || ERAS[1];
+  const templates = STOP_TEMPLATES[state.era] || STOP_TEMPLATES[1];
+  const tune = SLEIGH_TUNES[state.preFlight.sleighTune] || SLEIGH_TUNES.balanced;
+  const upg = getUpgradeEffects(state.upgrades);
+  const hqAdj = getHqAdjacencyBonuses(state);
+  const hqSummary = getHqRoomSummary(state);
+  const stamina = Number.isFinite(state.reindeerStamina) ? state.reindeerStamina : 100;
+  const staminaFactor = clamp(0.8 + (stamina / 100) * 0.2, 0.84, 1.0);
+  const santaFatigue = clamp(Math.round(Number(state.santaFatigue) || 0), 0, 100);
+  const santaExhausted = santaFatigue >= 65;
+  const santaSick = Boolean(state.santaSick);
+  const santaAthletics = clamp(Number(state.santaStats?.athletics ?? 6), 1, 10);
+  const athleticsMod = (santaAthletics - 5) * 0.04;
+
+  const durationSec = 20;
+  const stopCount = templates.length;
+  const runRng = mulberry32((state.seed ^ (state.year * 1597334677) ^ 0x9e3779b9) >>> 0);
+  const totalDemand = computeDemand(state);
+  const isRioFocus = state.era >= 3 && state.focusRegionId === 'rio';
+  const effectiveSleighSpeedMult = round2(
+    (diff.sleighSpeedMult || 1.0) *
+      (isRioFocus ? 1.15 : 1.0) *
+      (1 + hqAdj.sleighSpeedBonus + (hqSummary.stablesSizeBonus || 0) * 0.15) *
+      Math.max(0.6, 1 + athleticsMod) *
+      (santaSick ? 0.82 : 1.0)
+  );
+  const effectiveWindGustMult = round2(
+    (diff.windGustMult || 1.0) *
+      (isRioFocus ? 0.7 : 1.0) *
+      (santaExhausted ? 1.15 : 1.0) *
+      Math.max(0.5, 1 - athleticsMod)
+  );
+
+  const stops = templates.map((tpl, index) => {
+    const slotSize = (durationSec - 3.0) / stopCount;
+    const jitter = (runRng() - 0.5) * 0.55;
+    const arriveSec = round2(clamp(1.6 + index * slotSize + jitter, 1.0, durationSec - 1.5));
+    const baseWindow = state.era === 1 ? 1.8 : 1.5;
+    const windowSec = round2(
+      clamp(
+        baseWindow *
+          tune.windowMod *
+          (1 + upg.windowBonus) *
+          staminaFactor *
+          Math.max(0.75, 1 + athleticsMod * 0.5),
+        0.75,
+        3.0
+      )
+    );
+    const share = Math.max(1, Math.round(totalDemand / stopCount));
+    const weatherGust = round2((runRng() - 0.5) * 0.4 * effectiveWindGustMult);
+
+    return {
+      index,
+      id: tpl.id,
+      name: tpl.name,
+      family: tpl.family,
+      arriveSec,
+      windowSec,
+      demand: share,
+      isHeirloom: tpl.isHeirloom,
+      isNuisance: tpl.isNuisance,
+      weatherGust,
+    };
+  });
+
+  return {
+    durationSec,
+    year: state.year,
+    era: state.era,
+    giftName: eraDef.giftName,
+    deliveryMode: state.preFlight.deliveryMode,
+    sleighTune: state.preFlight.sleighTune,
+    sleighSpeedMult: effectiveSleighSpeedMult,
+    windGustMult: effectiveWindGustMult,
+    focusRegionId: state.era >= 3 ? state.focusRegionId || null : null,
+    reindeerStamina: stamina,
+    santaFatigue,
+    santaExhausted,
+    santaSick,
+    stops,
+  };
+}
+
+export function resolveChristmasEve(state, liveActions = {}) {
+  const next = cloneState(state);
+  if (!next.hq) next.hq = createInitialHq(next.era);
+  if (!next.stock) next.stock = { wood: 2, cloth: 1, gears: 0, magic: 0 };
+  if (!next.santaStats) next.santaStats = sanitizeSantaStats();
+  if (!Number.isFinite(Number(next.santaHunger))) next.santaHunger = 100;
+  if (!Number.isFinite(Number(next.santaStatPoints))) next.santaStatPoints = 0;
+  if (!next.economy) {
+    next.economy = {
+      food: next.resources.food,
+      wood: next.resources.materials,
+      metal: next.era >= 3 ? 6 : 0,
+      plastics: next.era >= 4 ? 6 : 0,
+    };
+  }
+  const santaSmarts = clamp(Number(next.santaStats.smarts ?? 6), 1, 10);
+  const santaAthletics = clamp(Number(next.santaStats.athletics ?? 6), 1, 10);
+  const santaCharm = clamp(Number(next.santaStats.charm ?? 6), 1, 10);
+  const santaEndurance = clamp(Number(next.santaStats.endurance ?? 6), 1, 10);
+  const athleticsMod = (santaAthletics - 5) * 0.04;
+  const smartsRdMult = Math.max(0.5, 1 + (santaSmarts - 5) * 0.04);
+  const charmBeliefBonus = round2((santaCharm - 5) * 0.45);
+  const enduranceMult = clamp(1 - (santaEndurance - 5) * 0.06, 0.5, 1.4);
+
+  const diff = resolveDifficulty(next.difficulty);
+  const upg = getUpgradeEffects(next.upgrades);
+  const hqAdj = getHqAdjacencyBonuses(next);
+  const hqSummary = getHqRoomSummary(next);
+  const deliveryMode = DELIVERY_MODES[next.preFlight.deliveryMode] || DELIVERY_MODES.solo;
+  const preview = computeWorkshopPreview(next);
+  const events = [];
+
+  // 1. Apply workshop production & replenish crafting stock + evolving economy (Metal in Age 3, Plastics in Age 4)
+  next.resources.food = Math.max(0, next.resources.food + preview.foodGain);
+  next.resources.materials = Math.max(
+    0,
+    next.resources.materials + preview.materialsGain - preview.materialsSpentOnCraft - upg.upkeepMaterialsDelta
+  );
+  next.resources.gifts = preview.totalGiftsAvailable;
+
+  let woodGain = 1;
+  let clothGain = next.era >= 2 ? 1 : 0;
+  let gearsGain = next.era >= 3 ? 1 : 0;
+  let magicGain = hqAdj.magicDustPerYear + (hqSummary.hearthCoreCount > 0 ? 1 : 0);
+  let gathererCount = 0;
+  let tinkererCount = 0;
+  for (const h of next.helpers) {
+    if (h.role === 'gather') {
+      gathererCount += 1;
+      woodGain += 2;
+      clothGain += 1;
+      if (next.era >= 2) gearsGain += 1;
+      if (next.era >= 3 || h.trait === 'Tinkerer') magicGain += 1;
+      if (h.trait === 'Steady Hands') {
+        woodGain += 1;
+        gearsGain += 1;
+      }
+      if (h.trait === 'Tinkerer') {
+        gearsGain += 1;
+        tinkererCount += 1;
+      }
+    } else if (h.role === 'craft' && h.trait === 'Tinkerer') {
+      gearsGain += 1;
+      tinkererCount += 1;
+    }
+  }
+  next.stock.wood = Math.min(99, Math.max(0, (Number(next.stock.wood) || 0) + woodGain));
+  next.stock.cloth = Math.min(99, Math.max(0, (Number(next.stock.cloth) || 0) + clothGain));
+  next.stock.gears = Math.min(99, Math.max(0, (Number(next.stock.gears) || 0) + gearsGain));
+  next.stock.magic = Math.min(99, Math.max(0, (Number(next.stock.magic) || 0) + magicGain));
+
+  if (next.era >= 3) {
+    next.economy.metal = Math.min(
+      999,
+      Math.max(0, (Number(next.economy.metal) || 0) + 2 + gathererCount * 2 + tinkererCount)
+    );
+  }
+  if (next.era >= 4) {
+    next.economy.plastics = Math.min(
+      999,
+      Math.max(
+        0,
+        (Number(next.economy.plastics) || 0) +
+          2 +
+          gathererCount * 2 +
+          (next.upgrades.includes('toy_robots') ? 1 : 0)
+      )
+    );
+  }
+
+  // 2. Determine gifts delivered, wasted gifts, & Fulfillment Ratio G
+  const demand = computeDemand(next);
+  const runSchedule = buildClimaxRun(next);
+  const totalStops = runSchedule.stops.length;
+
+  const mode = liveActions.mode || 'legacy';
+  let deliveredGifts = preview.projectedDelivered;
+  let actualWasted = 0;
+  let manualSkillMult = 1.0;
+  let simEfficiency = null;
+  let manualHits = null;
+  let manualAttempts = null;
+  let manualMaxStreak = null;
+
+  if (mode === 'manual') {
+    manualHits = Math.max(0, Math.round(Number(liveActions.hits) || 0));
+    manualAttempts = Math.max(manualHits, Math.round(Number(liveActions.attempts) || totalStops));
+    manualMaxStreak = Math.max(0, Math.round(Number(liveActions.maxStreak) || 0));
+    const requestedWasted =
+      typeof liveActions.wastedGifts === 'number' && Number.isFinite(liveActions.wastedGifts)
+        ? Math.max(0, Math.round(liveActions.wastedGifts))
+        : Math.max(0, manualAttempts - manualHits);
+    const accuracy = manualAttempts > 0 ? clamp(manualHits / manualAttempts, 0, 1) : 0;
+
+    if (typeof liveActions.giftsDelivered === 'number' && Number.isFinite(liveActions.giftsDelivered)) {
+      deliveredGifts = clamp(Math.round(liveActions.giftsDelivered), 0, next.resources.gifts);
+    } else {
+      deliveredGifts = clamp(Math.round(preview.projectedDelivered * accuracy), 0, next.resources.gifts);
+    }
+    actualWasted = Math.min(requestedWasted, Math.max(0, next.resources.gifts - deliveredGifts));
+
+    const accBonus =
+      accuracy >= 0.6 ? ((accuracy - 0.6) / 0.4) * 0.15 : -((0.6 - accuracy) / 0.6) * 0.08;
+    const streakBonus = clamp(manualMaxStreak * 0.01, 0, 0.05);
+    manualSkillMult = round2(clamp(1 + accBonus + streakBonus, 0.92, 1.2));
+
+    if (actualWasted > 0) {
+      events.push(`${actualWasted} gift${actualWasted === 1 ? '' : 's'} tumbled into snowdrifts from missed chimneys.`);
+    } else if (accuracy >= 0.95 && manualHits > 0) {
+      events.push('Pinpoint chimney drops! Kids woke to spotless footprints on the hearth.');
+    }
+  } else if (mode === 'simulate') {
+    // Seeded ballpark variance (±12% delivery efficiency) plus Santa Athletics stability edge
+    simEfficiency = round2(clamp(0.88 + stepRng(next) * 0.24 + athleticsMod * 0.2, 0.82, 1.18));
+    deliveredGifts = clamp(Math.round(preview.projectedDelivered * simEfficiency), 0, next.resources.gifts);
+    actualWasted = 0;
+    manualSkillMult = 1.0;
+  } else {
+    if (typeof liveActions.giftsDelivered === 'number' && Number.isFinite(liveActions.giftsDelivered)) {
+      deliveredGifts = clamp(Math.round(liveActions.giftsDelivered), 0, next.resources.gifts);
+    } else if (typeof liveActions.stopsHit === 'number' && Number.isFinite(liveActions.stopsHit)) {
+      const hitFraction = clamp(liveActions.stopsHit / Math.max(1, totalStops), 0, 1);
+      deliveredGifts = Math.round(preview.projectedDelivered * hitFraction);
+    }
+  }
+
+  const leftoverGifts = Math.max(0, next.resources.gifts - deliveredGifts - actualWasted);
+  // Keep at most 4 wrapped leftovers for next winter; excess perishes/stales
+  next.resources.gifts = Math.min(4, leftoverGifts);
+
+  let G = clamp(deliveredGifts / demand, 0, 2.5);
+  if (typeof liveActions.forceRatio === 'number' && Number.isFinite(liveActions.forceRatio)) {
+    G = clamp(liveActions.forceRatio, 0, 2.5);
+  }
+
+  // 3. Inverted-U Belief Economy: JoyDelta = BaseMagic * (1 - Curvature * (G - 1.0)^2) - Decay
+  const santaFatigueBeforeRun = clamp(Math.round(Number(next.santaFatigue) || 0), 0, 100);
+  const santaExhausted = santaFatigueBeforeRun >= 65;
+  const santaFatigueMult = santaExhausted ? 0.88 : 1.0;
+  if (santaExhausted) {
+    events.push(
+      `Santa flew exhausted (${santaFatigueBeforeRun}% fatigue): -12% Joy warmth & +15% sleigh wind sway. Rest in Santa's Quarters!`
+    );
+  }
+  const santaSickBeforeRun = Boolean(next.santaSick);
+  const santaSickMult = santaSickBeforeRun ? 0.82 : 1.0;
+  if (santaSickBeforeRun) {
+    events.push(
+      'Santa flew with a winter cold: -18% Joy warmth & slower sleigh! Rest in Quarters to recover.'
+    );
+  }
+  const santaHungerBeforeRun = clamp(Math.round(Number(next.santaHunger ?? 100)), 0, 100);
+  const santaHungry = santaHungerBeforeRun < 40;
+  const santaHungryMult = santaHungry ? 0.9 : 1.0;
+  if (santaHungry) {
+    events.push(
+      `Santa flew hungry (${santaHungerBeforeRun}% Fed): -10% Belief warmth! Feed Santa a snack before launch.`
+    );
+  }
+  const santaWarmthMult = next.santa.generation === 1 ? 1.06 : 1.0;
+  const perfectDrops = clamp(Number(liveActions.perfectDrops) || 0, 0, totalStops);
+  const perfectBonusMult = mode === 'manual' ? manualSkillMult : 1 + perfectDrops * 0.025;
+  const manualCraftPolish = round2(clamp(Number(liveActions.craftPolishBonus) || 0, 0, 0.12));
+  const tokyoFocusPolish = next.era >= 3 && next.focusRegionId === 'tokyo' ? 0.06 : 0;
+  const craftPolishBonus = round2(manualCraftPolish + tokyoFocusPolish);
+  if (manualCraftPolish > 0) {
+    events.push(
+      `Hand-finished toys at the bench gleamed under the tree (+${Math.round(manualCraftPolish * 100)}% Magic warmth).`
+    );
+  }
+  if (tokyoFocusPolish > 0) {
+    events.push(
+      'Tokyo Lights focus: paper-crane artisans added +6% automatic heirloom toy polish.'
+    );
+  }
+  const toyTierDef = TOY_TIERS[clamp(Math.floor(Number(next.toyTier) || 1), 1, 3)] || TOY_TIERS[1];
+  const recipeWarmth = clamp(Number(next.recipeWarmthBonus) || 0, 0, 0.24);
+  const baseMagic =
+    diff.baseMagic *
+    deliveryMode.beliefMult *
+    upg.magicMult *
+    toyTierDef.magicMult *
+    santaWarmthMult *
+    santaFatigueMult *
+    santaSickMult *
+    santaHungryMult *
+    perfectBonusMult *
+    (1 + craftPolishBonus + recipeWarmth);
+
+  const baseCurvature = Math.max(0.8, (diff.curvatureMod || 1.6) - hqSummary.hearthCoreCount * 0.12);
+  const curvature = baseCurvature + (G > 1.0 ? upg.spoilPenaltyBonus : 0);
+  const invertedU = 1 - curvature * Math.pow(G - 1.0, 2);
+  let joyDelta =
+    baseMagic * invertedU -
+    diff.decayRate +
+    hqSummary.hearthCoreCount * 1.5 +
+    charmBeliefBonus +
+    (preview.cheerBeliefBonus || 0) +
+    (preview.traitBeliefBonus || 0);
+
+  // 4. Era 2 Letter Judgment Fallout & Heirloom / Nuisance Reactions
+  let letterDelta = 0;
+  if (next.era >= 2 && Array.isArray(next.letters) && next.letters.length > 0) {
+    const santaJrBonus = next.santa.generation >= 2 ? 1.08 : 1.0;
+    for (const letter of next.letters) {
+      const verdict = letter.verdict || 'nice'; // unstamped defaults to hasty nice
+      if (letter.tag === 'heirloom') {
+        if (verdict === 'nice') {
+          next.lineage.millerTrust = clamp(next.lineage.millerTrust + 1, 0, 10);
+          letterDelta += 2.2 * santaJrBonus;
+          events.push(letter.niceNote);
+        } else {
+          next.lineage.millerTrust = clamp(next.lineage.millerTrust - 2, 0, 10);
+          letterDelta -= 3.5;
+          events.push(letter.coalNote);
+        }
+      } else if (letter.tag === 'nuisance') {
+        next.lineage.nuisanceStage += 1;
+        if (verdict === 'coal' && letter.trueAlignment === 'naughty') {
+          letterDelta += 2.0 * santaJrBonus;
+          events.push(letter.coalNote);
+        } else if (verdict === 'nice' && letter.trueAlignment === 'naughty') {
+          letterDelta -= 2.5;
+          events.push(letter.niceNote);
+        } else {
+          letterDelta += 0.8;
+          events.push(verdict === 'nice' ? letter.niceNote : letter.coalNote);
+        }
+      } else {
+        if (
+          (verdict === 'nice' && letter.trueAlignment === 'nice') ||
+          (verdict === 'coal' && letter.trueAlignment === 'naughty')
+        ) {
+          letterDelta += 1.4 * santaJrBonus;
+        } else if (letter.trueAlignment !== 'ambiguous') {
+          letterDelta -= 1.6;
+        }
+        events.push(verdict === 'nice' ? letter.niceNote : letter.coalNote);
+      }
+    }
+  } else {
+    // Era 1 Hearth flavor
+    if (G >= 0.78 && G <= 1.22) {
+      events.push('The Miller Hearth-Camp kept the flint spark alive till sunrise.');
+    } else if (G < 0.78) {
+      events.push('Ash-Ridge Cave went hungry tonight. Grug mocked the empty snow tracks.');
+    } else {
+      events.push('Too much meat piled by the doors—villagers grew careless with the fire.');
+    }
+  }
+
+  // 4B. Era 3+ World Regions, Priority Focus Bonus & Era 4 Commercial Mall Rivalry
+  let regionDelta = 0;
+  let mallDrag = 0;
+  let focusBonusApplied = null;
+  if (next.era >= 3 && Array.isArray(next.regions) && next.regions.length > 0) {
+    const nicholasMult = next.santa.generation >= 3 ? 1.1 : 1.0;
+    const focusReg =
+      next.regions.find((r) => r.id === next.focusRegionId) || next.regions[0];
+    if (focusReg) {
+      focusBonusApplied = focusReg.focusBonusLabel || null;
+      regionDelta += 1.8 * nicholasMult;
+      focusReg.belief = round2(clamp(focusReg.belief + 3.5, 0, 100));
+      const mallTrim = next.era >= 4 ? 10 : 6;
+      focusReg.mallPressure = round2(clamp(focusReg.mallPressure - mallTrim, 0, 100));
+      events.push(
+        `Priority visit to ${focusReg.name} (${focusReg.tradition}) warmed local hearths (+3.5 Belief).`
+      );
+
+      // Distinct regional focus modifiers
+      if (focusReg.id === 'nordic') {
+        regionDelta += 2.5;
+        events.push('Nordic Hearth focus: Tomte hearth-magic added +2.5 extra Global Belief.');
+      } else if (focusReg.id === 'alpine') {
+        next.resources.materials += 3;
+        events.push('Alpine Valley focus: timber wagons delivered +3 bonus Materials for next year.');
+      } else if (focusReg.id === 'rio') {
+        events.push('Rio Summer Beach focus: clear solstice skies gave +15% sleigh speed & calmer wind.');
+      }
+    }
+
+    const nightmareMallMult = diff.id === 'nightmare' ? 1.15 : 1.0;
+    let mallSum = 0;
+    for (const reg of next.regions) {
+      if (next.era >= 4) {
+        const mallClimb = Math.round((4 + stepRng(next) * 4) * diff.elfUpkeepMod * nightmareMallMult);
+        const hqMallCounter = round2(
+          (hqAdj.mallPressureReduction + hqSummary.rdLabCount * 2) * smartsRdMult +
+            Math.max(0, (santaSmarts - 5) * 0.35)
+        );
+        const netMall = mallClimb - upg.mallCounterPerYear - (toyTierDef.mallCounterPerYear || 0) - hqMallCounter;
+        reg.mallPressure = round2(clamp(reg.mallPressure + netMall, 0, 100));
+        if (reg.mallPressure >= 45) {
+          reg.belief = round2(clamp(reg.belief - 2.2, 0, 100));
+        }
+      } else {
+        // Gentle baseline drift toward global belief in Era 3
+        reg.belief = round2(clamp(reg.belief + (G >= 0.78 && G <= 1.22 ? 1.0 : -1.0), 0, 100));
+      }
+      if (focusReg && focusReg.id === 'newyork') {
+        reg.mallPressure = round2(clamp(reg.mallPressure - 10, 0, 100));
+      }
+      mallSum += reg.mallPressure;
+    }
+
+    if (focusReg && focusReg.id === 'newyork') {
+      events.push('New York Skyline focus: storefront wonder trimmed -10% Mall Pressure across all regions.');
+    }
+
+    next.mallPressure = round2(mallSum / next.regions.length);
+
+    if (next.era >= 4) {
+      const claraMult = next.santa.generation >= 4 ? 0.75 : 1.0;
+      mallDrag = round2((next.mallPressure / 100) * 5.2 * claraMult);
+      if (next.mallPressure >= 45) {
+        events.push(
+          `Commercial malls climbed to ${Math.round(next.mallPressure)}% pressure (-${mallDrag} Belief drag).`
+        );
+      }
+    }
+  }
+
+  joyDelta = round2(joyDelta + letterDelta + regionDelta - mallDrag);
+  const beliefBefore = next.belief;
+  next.belief = round2(clamp(next.belief + joyDelta, 0, 100));
+
+  // 5. Elf Morale, Hunger, Fatigue, Aging, XP/Rank-Up, Santa Fatigue, Robot Unrest & Reindeer Push Fatigue
+  const pushCount = clamp(Math.round(Number(liveActions.pushCount) || 0), 0, 20);
+  const moralePenaltyMult = diff.moralePenaltyMult || 1.0;
+  const staminaBefore = Number.isFinite(next.reindeerStamina) ? next.reindeerStamina : 100;
+  const staminaDrain = pushCount * 10;
+  const staminaRecovery = Math.round(
+    (pushCount === 0 ? 18 : 6) * (1 + hqAdj.reindeerStaminaBonus) +
+      hqSummary.stablesBonusLevels * 4 +
+      (hqSummary.stablesSizeBonus || 0) * 10
+  );
+  next.reindeerStamina = clamp(Math.round(staminaBefore - staminaDrain + staminaRecovery), 30, 100);
+  const pushMoraleHit = pushCount > 0 ? Math.round(pushCount * 2.2 * moralePenaltyMult) : 0;
+
+  // Santa fatigue rises after Christmas Eve (scaled by Endurance & Mrs. Claus); resting in Quarters restores it cleanly
+  applySantaFatigue(next, deliveryMode.fatigueCost + pushCount * 4);
+
+  if (pushCount >= 2) {
+    events.push(
+      `Pushed the reindeer ${pushCount} times—hooves sore (stamina ${next.reindeerStamina}%) and crew felt the strain.`
+    );
+  }
+
+  next.robotUnrest =
+    next.upgrades.includes('toy_robots') && !next.upgrades.includes('elf_charter');
+  if (next.robotUnrest) {
+    events.push(
+      'Elf Rights Unrest: Assembly Robots sparked guild walkouts (-12 Morale). Enact Fair Elf Charter to heal the crew.'
+    );
+  }
+
+  // Santa eats 2 Food/yr + elf upkeep
+  const santaFoodNeed = 2;
+  const totalFoodNeed = Math.max(
+    santaFoodNeed,
+    Math.round(
+      next.helpers.reduce((sum, h) => sum + h.upkeep, 0) * diff.elfUpkeepMod +
+        upg.upkeepFoodDelta -
+        hqSummary.messHallCount
+    ) + santaFoodNeed
+  );
+  const foodShortfall = Math.max(0, totalFoodNeed - next.resources.food);
+  next.resources.food = Math.max(0, next.resources.food - totalFoodNeed);
+
+  if (foodShortfall > 0) {
+    const hungerDrop = Math.max(
+      1,
+      Math.round((16 + Math.min(20, foodShortfall * 3)) * enduranceMult)
+    );
+    next.santaHunger = clamp(santaHungerBeforeRun - hungerDrop, 0, 100);
+    events.push(`Food ran short: Santa's Fed dropped to ${next.santaHunger}%.`);
+  } else {
+    next.santaHunger = clamp(santaHungerBeforeRun + 10, 0, 100);
+  }
+
+  for (const h of next.helpers) {
+    const cheerStat = clamp(Number(h.stats?.cheer ?? 5), 1, 10);
+    const staminaStat = clamp(Number(h.stats?.stamina ?? 5), 1, 10);
+
+    let moraleDelta =
+      upg.moralePerYear +
+      upg.postRunMoraleDelta +
+      upg.robotUnrestMoraleDelta +
+      hqAdj.moraleBonus +
+      hqSummary.messHallCount * 3 -
+      pushMoraleHit;
+    if (h.id === 'nora' && h.role === 'gather') {
+      moraleDelta += 2;
+    }
+    if (h.trait === 'Sweet Tooth') {
+      moraleDelta += next.resources.food >= 10 ? 4 : -3;
+    }
+    const roomCheerleaders = next.helpers.filter(
+      (other) =>
+        other.id !== h.id &&
+        other.trait === 'Cheerleader' &&
+        other.roomCoord &&
+        h.roomCoord &&
+        other.roomCoord.row === h.roomCoord.row &&
+        other.roomCoord.col === h.roomCoord.col
+    ).length;
+    if (roomCheerleaders > 0) {
+      moraleDelta += roomCheerleaders * 3;
+    }
+    if (h.role === 'rest') {
+      moraleDelta += 14 + Math.round((cheerStat - 5) * 1.5);
+    } else {
+      moraleDelta -= Math.round(deliveryMode.helperStress * 0.7 * moralePenaltyMult);
+    }
+    if (preview.martaResting) {
+      moraleDelta += 5;
+    }
+    if (foodShortfall > 0) {
+      const pipMult = h.id === 'pip' ? 2.0 : 1.0;
+      const hungerHit = Math.round(
+        (6 + foodShortfall * 1.5) * pipMult * upg.hungerPenaltyMult * moralePenaltyMult
+      );
+      moraleDelta -= hungerHit;
+      h.hunger = clamp(h.hunger + 1, 0, 5);
+    } else {
+      h.hunger = Math.max(0, h.hunger - 1);
+    }
+    h.morale = clamp(Math.round(h.morale + moraleDelta), 10, 100);
+
+    // XCOM Elf Squad: Aging, XP/Rank-Up & Fatigue rotation
+    h.age = (Math.floor(Number(h.age)) || 24) + 1;
+    const assignedCell = h.roomCoord ? getHqCell(next.hq, h.roomCoord.row, h.roomCoord.col) : null;
+    const inRestRoom =
+      assignedCell &&
+      assignedCell.status === 'built' &&
+      (assignedCell.type === 'quarters' ||
+        assignedCell.type === 'mess_hall' ||
+        assignedCell.type === 'dormitory');
+
+    const prevFatigue = clamp(Math.round(Number(h.fatigue) || 0), 0, 100);
+    if (h.role === 'rest' || inRestRoom) {
+      const sweetBonus = h.trait === 'Sweet Tooth' ? 6 : 0;
+      const recovery = 35 + hqAdj.fatigueRecovery + sweetBonus;
+      h.fatigue = clamp(prevFatigue - recovery, 0, 100);
+    } else {
+      const adjTrim = Math.floor(hqAdj.fatigueRecovery * 0.5);
+      const baseGain = Math.max(
+        4,
+        14 + Math.round(deliveryMode.helperStress * 0.6) + pushCount * 3 - adjTrim
+      );
+      const staminaMult = Math.max(0.5, 1 - (staminaStat - 5) * 0.07);
+      const nightOwlMult = h.trait === 'Night Owl' && h.role === 'craft' ? 0.75 : 1.0;
+      const gain = Math.max(2, Math.round(baseGain * staminaMult * nightOwlMult));
+      h.fatigue = clamp(prevFatigue + gain, 0, 100);
+    }
+    h.exhausted = h.fatigue >= 75;
+
+    const xpGain = h.role === 'rest' ? 6 : h.trait === 'Night Owl' ? 22 : 18;
+    h.xp = (Math.floor(Number(h.xp)) || 0) + xpGain;
+    let curRank = clamp(Math.floor(Number(h.rank) || 0), 0, ELF_RANKS.length - 1);
+    while (curRank < ELF_RANKS.length - 1 && h.xp >= ELF_RANK_XP[curRank + 1]) {
+      curRank += 1;
+      if (!h.stats) h.stats = { craft: 5, speed: 5, cheer: 5, stamina: 5 };
+      h.stats.craft = clamp(h.stats.craft + 1, 1, 10);
+      h.stats.speed = clamp(h.stats.speed + 1, 1, 10);
+      h.stats.cheer = clamp(h.stats.cheer + 1, 1, 10);
+      h.stats.stamina = clamp(h.stats.stamina + 1, 1, 10);
+      events.push(
+        `${h.name} promoted to ${ELF_RANKS[curRank]}!${curRank === 3 ? ' (+25% automated room output)' : ''}`
+      );
+    }
+    h.rank = curRank;
+  }
+
+  if (foodShortfall > 0) {
+    events.push(`Winter larder ran short by ${foodShortfall} rations. Crew spirits dipped.`);
+  }
+
+  // 6. Never Hard-Game-Over: Fading Hearth bitter recovery state
+  if (next.belief <= 18) {
+    next.fadingHearth = true;
+    next.resources.food += 3;
+    next.resources.materials += 3;
+    events.push(
+      'Fading Hearth: embers nearly died, but one child left a warm crust by the fire (+3 Food, +3 Materials).'
+    );
+  } else if (next.belief >= 30) {
+    next.fadingHearth = false;
+  }
+
+  // 7. Advance Year, 4-Age Transitions (Y3, Y6, Y9) & Generational Santa Dynasty (Y5, Y8, Y11)
+  const resolvedYear = next.year;
+  const resolvedEra = next.era;
+  const resolvedSantaName = next.santa.name;
+  next.year += 1;
+
+  let eraTransition = false;
+  let newEra = null;
+  let santaHandoff = false;
+
+  if (resolvedYear % 2 === 0) {
+    next.santaStatPoints = (Math.floor(Number(next.santaStatPoints)) || 0) + 1;
+    events.push(
+      `SANTA LEVEL UP — Earned +1 Santa Stat Point (${next.santaStatPoints} unspent). Boost Smarts, Athletics, Charm, or Endurance!`
+    );
+  }
+
+  if (next.year === 2) {
+    events.push(
+      'SLEIGH STRATEGY UNLOCKED — Choose Solo vs. Split Squad and Sleigh Runners before Christmas Eve.'
+    );
+  }
+
+  if (resolvedEra === 1 && resolvedYear >= 2) {
+    next.era = 2;
+    eraTransition = true;
+    newEra = 2;
+    next.tutorial.active = false;
+    next.tutorial.hint = '';
+    const newHelpers = INITIAL_HELPERS.filter((h) => h.eraIntroduced === 2).map((h) => hydrateHelper(h));
+    for (const nh of newHelpers) {
+      if (next.helpers.length < 6 && !next.helpers.some((existing) => existing.id === nh.id)) {
+        next.helpers.push(nh);
+      }
+    }
+    events.push(
+      'ERA 2 UNLOCKED — Age of Letters: Adults stopped looking up. Santa’s Desk, Wooden Toys, Oona, Pip & Marta, and Trade-Off Upgrades are now open.'
+    );
+  } else if (resolvedEra === 2 && next.year >= 6) {
+    next.era = 3;
+    next.hasElevator = true;
+    eraTransition = true;
+    newEra = 3;
+    next.economy.metal = Math.max(0, (Number(next.economy.metal) || 0) + 6);
+    if (!Array.isArray(next.regions) || next.regions.length === 0) {
+      next.regions = REGIONS.map((r) => ({ ...r }));
+    }
+    if (!next.focusRegionId) {
+      next.focusRegionId = next.regions[0].id;
+    }
+    events.push(
+      'ERA 3 UNLOCKED — World & Guilds: Permafrost Elevator installed (0 stair fatigue!), Metal economy unlocked (+6 Metal) for clockwork toys & Victorian rooms, Five global traditions open, and Soren joins the Guild!'
+    );
+  } else if (resolvedEra === 3 && next.year >= 9) {
+    next.era = 4;
+    eraTransition = true;
+    newEra = 4;
+    next.economy.plastics = Math.max(0, (Number(next.economy.plastics) || 0) + 6);
+    events.push(
+      'ERA 4 UNLOCKED — Malls, Robots & Crossroads: Plastics economy unlocked (+6 Plastics) for modern toys & robots! Weigh Assembly Robots vs. the Fair Elf Rights Charter.'
+    );
+  }
+
+  if (next.year >= 3 && !next.mrsClaus) {
+    next.mrsClaus = true;
+    events.push(
+      'MRS. CLAUS JOINS THE HEARTH — Santa marries Mrs. Claus! (+3 Food/yr hearth cooking, -30% Santa fatigue gain, and instant warm-soup sickness cure in Quarters!)'
+    );
+  }
+
+  if (next.year === 5 && next.santa.generation < 2) {
+    next.santa = { ...SANTA_LINEAGE[2] };
+    santaHandoff = true;
+    events.push(
+      'GENERATIONAL HANDOFF — Original Santa hangs up the heavy coat. Santa Jr. inherits the Red Stamp and the Miller Heirloom Ledger.'
+    );
+  } else if (next.year === 8 && next.santa.generation < 3) {
+    next.santa = { ...SANTA_LINEAGE[3] };
+    santaHandoff = true;
+    events.push(
+      'GENERATIONAL HANDOFF — Santa Jr. passes the compass to Nephew Nicholas, Guildmaster of the Five Routes.'
+    );
+  } else if (next.year === 11 && next.santa.generation < 4) {
+    next.santa = { ...SANTA_LINEAGE[4] };
+    santaHandoff = true;
+    events.push(
+      'GENERATIONAL HANDOFF — Nephew Nicholas hands the starlight sleigh to Clara Claus, Guardian of the Modern Hearth.'
+    );
+  }
+
+  next.unlocks = computeUnlocksForYear(next.year, next.era);
+  syncHqForEra(next.hq, next.era);
+
+  if (next.year === 2 && next.tutorial.active) {
+    next.tutorial.step = 1;
+    next.tutorial.hint =
+      'Year 2 Guide: Sleigh Strategy unlocked! Pick Solo vs. Split and Sleigh Runners, then balance the Hearth Arch.';
+  }
+
+  // Reset annual festival cooldown, recipe trackers & generate next year's era-appropriate letters
+  next.festivalUsedThisYear = false;
+  next.craftedRecipesThisYear = [];
+  next.recipeWarmthBonus = 0;
+  next.letters = next.era >= 2 ? generateLettersForYear(next) : [];
+
+  const report = {
+    year: resolvedYear,
+    era: resolvedEra,
+    mode,
+    G: round2(G),
+    joyDelta,
+    beliefBefore,
+    beliefAfter: next.belief,
+    giftsCrafted: preview.craftedGifts,
+    giftsDelivered: deliveredGifts,
+    wastedGifts: actualWasted,
+    demand,
+    foodShortfall,
+    pushCount,
+    reindeerStamina: next.reindeerStamina,
+    santaExhausted,
+    santaSick: santaSickBeforeRun,
+    santaHungry,
+    santaHunger: next.santaHunger,
+    santaStatPoints: next.santaStatPoints,
+    mrsClaus: Boolean(next.mrsClaus),
+    hasElevator: Boolean(next.hasElevator),
+    mallPressure: resolvedEra >= 4 ? next.mallPressure : 0,
+    mallDrag,
+    robotUnrest: next.robotUnrest,
+    simEfficiency,
+    manualSkillMult: mode === 'manual' ? manualSkillMult : null,
+    craftPolishBonus,
+    focusBonusApplied,
+    hits: manualHits,
+    attempts: manualAttempts,
+    maxStreak: manualMaxStreak,
+    fadingHearth: next.fadingHearth,
+    eraTransition,
+    newEra,
+    santaHandoff,
+    events,
+  };
+
+  next.lastReport = report;
+  next.history.push({
+    year: report.year,
+    era: report.era,
+    santa: resolvedSantaName,
+    belief: report.beliefAfter,
+    beliefAfter: report.beliefAfter,
+    giftsDelivered: report.giftsDelivered,
+    mallPressure: resolvedEra >= 4 ? next.mallPressure : 0,
+    G: report.G,
+    joyDelta: report.joyDelta,
+  });
+
+  return syncEconomy(next);
+}
+
+export function evaluateDynastyLegacy(state) {
+  const safeState = state || {};
+  const upgrades = Array.isArray(safeState.upgrades) ? safeState.upgrades : [];
+  const history = Array.isArray(safeState.history) ? safeState.history : [];
+  const belief = Number.isFinite(Number(safeState.belief)) ? Number(safeState.belief) : 50;
+  const year = Number.isFinite(Number(safeState.year)) ? Number(safeState.year) : 1;
+  const era = Number.isFinite(Number(safeState.era)) ? Number(safeState.era) : 1;
+  const unlocked = year >= 12;
+
+  const hasOutsourced = upgrades.includes('outsourced_toy_crates');
+  const hasUncharteredRobots =
+    upgrades.includes('toy_robots') && !upgrades.includes('elf_charter');
+  const toyTier = clamp(Math.floor(Number(safeState.toyTier) || 1), 1, 3);
+  const hasRedemption = toyTier >= 3 && upgrades.includes('elf_charter');
+  const everFadingHearth =
+    Boolean(safeState.fadingHearth) ||
+    history.some((h) => Number(h.belief ?? h.beliefAfter ?? 100) <= 18);
+  const peakMallPressure = Math.max(
+    Number(safeState.mallPressure) || 0,
+    ...history.map((h) => Number(h.mallPressure) || 0)
+  );
+
+  // 1. The Bargain Claus — Commercial Outsourcing or Unchartered Robots
+  // Era 4 Redemption Path: Tier 3 Heirloom Starlight + Fair Elf Rights Charter redeems prior outsourcing!
+  if ((hasOutsourced && !hasRedemption) || hasUncharteredRobots) {
+    return {
+      id: 'bargain_claus',
+      title: 'The Bargain Claus',
+      epitaph:
+        'Factory crates and tireless gears kept every sleigh packed, though the elves still miss the scent of fresh pine shavings.',
+      unlocked,
+      redeemed: false,
+    };
+  }
+
+  const redeemed = Boolean(hasOutsourced && hasRedemption);
+
+  // 2. The Stubborn Miracle — Weathered Fading Hearth winters and kept Christmas alive
+  if (everFadingHearth) {
+    return {
+      id: 'stubborn_miracle',
+      title: 'The Stubborn Miracle',
+      epitaph:
+        'When the embers nearly died in the deepest frost, you cupped the last spark and carried Christmas through.',
+      unlocked,
+      redeemed,
+    };
+  }
+
+  // 3. The Mall-Buster — Defeated high Age-4 Mall Pressure with strong global Belief
+  if (era >= 4 && peakMallPressure >= 35 && belief >= 60) {
+    return {
+      id: 'mall_buster',
+      title: 'The Mall-Buster',
+      epitaph:
+        'Neon shopping plazas rose on every continent, yet your sleigh outshone them all with true winter wonder.',
+      unlocked,
+      redeemed,
+    };
+  }
+
+  // 4. The Hearthkeeper — High Belief, hand-crafted, fair elves
+  return {
+    id: 'hearthkeeper',
+    title: 'The Hearthkeeper',
+    epitaph:
+      'Hand-crafted toys, fair-treated elves, and a golden hearth that warmed four generations of children.',
+    unlocked,
+    redeemed,
+  };
+}
+
+export function serializeState(state) {
+  return JSON.stringify(state);
+}
+
+export function deserializeState(json) {
+  const parsed = typeof json === 'string' ? JSON.parse(json) : json;
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Invalid saved state payload');
+  }
+  const resolvedDiff = resolveDifficulty(parsed.difficulty || 'classic');
+  const base = createInitialState(resolvedDiff.id, parsed.seed || 1225);
+  const year = Math.max(1, Math.floor(Number(parsed.year) || 1));
+  const era = clamp(Math.floor(Number(parsed.era) || 1), 1, 4);
+  const merged = {
+    ...base,
+    ...parsed,
+    difficulty: resolvedDiff.id,
+    belief: clamp(Number(parsed.belief), 0, 100),
+    year,
+    era,
+    reindeerStamina: clamp(
+      Number.isFinite(Number(parsed.reindeerStamina)) ? Number(parsed.reindeerStamina) : 100,
+      30,
+      100
+    ),
+    santaFatigue: clamp(
+      Number.isFinite(Number(parsed.santaFatigue)) ? Number(parsed.santaFatigue) : 0,
+      0,
+      100
+    ),
+    santaSick: Boolean(parsed.santaSick),
+    santaHunger: clamp(
+      Number.isFinite(Number(parsed.santaHunger)) ? Number(parsed.santaHunger) : 100,
+      0,
+      100
+    ),
+    santaStats: sanitizeSantaStats(parsed.santaStats || base.santaStats),
+    santaStatPoints: Math.max(0, Math.floor(Number(parsed.santaStatPoints) || 0)),
+    hasElevator: Boolean(parsed.hasElevator ?? era >= 3),
+    mrsClaus: Boolean(parsed.mrsClaus),
+    unlocks: computeUnlocksForYear(year, era),
+    rngState: (Number(parsed.rngState) >>> 0) || base.rngState,
+    resources: {
+      food: Math.max(0, Number(parsed.resources?.food ?? parsed.economy?.food ?? parsed.food) || 0),
+      materials: Math.max(0, Number(parsed.resources?.materials ?? parsed.economy?.wood ?? parsed.materials) || 0),
+      gifts: Math.max(0, Number(parsed.resources?.gifts) || 0),
+    },
+    economy: {
+      food: Math.max(0, Number(parsed.resources?.food ?? parsed.economy?.food ?? parsed.food) || 0),
+      wood: Math.max(0, Number(parsed.resources?.materials ?? parsed.economy?.wood ?? parsed.materials) || 0),
+      metal: Math.max(0, Number(parsed.economy?.metal ?? (era >= 3 ? 6 : 0)) || 0),
+      plastics: Math.max(0, Number(parsed.economy?.plastics ?? (era >= 4 ? 6 : 0)) || 0),
+    },
+    stock: {
+      wood: Math.max(0, Number(parsed.stock?.wood ?? base.stock.wood) || 0),
+      cloth: Math.max(0, Number(parsed.stock?.cloth ?? base.stock.cloth) || 0),
+      gears: Math.max(0, Number(parsed.stock?.gears ?? base.stock.gears) || 0),
+      magic: Math.max(0, Number(parsed.stock?.magic ?? base.stock.magic) || 0),
+    },
+    craftedRecipesThisYear: Array.isArray(parsed.craftedRecipesThisYear)
+      ? [...parsed.craftedRecipesThisYear]
+      : [],
+    recipeWarmthBonus: clamp(Number(parsed.recipeWarmthBonus) || 0, 0, 0.24),
+    hq:
+      parsed.hq && Array.isArray(parsed.hq.grid) && parsed.hq.grid.length === 4
+        ? parsed.hq
+        : createInitialHq(era),
+    preFlight: {
+      deliveryMode: DELIVERY_MODES[parsed.preFlight?.deliveryMode]
+        ? parsed.preFlight.deliveryMode
+        : 'solo',
+      sleighTune: SLEIGH_TUNES[parsed.preFlight?.sleighTune]
+        ? parsed.preFlight.sleighTune
+        : 'balanced',
+    },
+    upgrades: Array.isArray(parsed.upgrades) ? [...parsed.upgrades] : [],
+    toyTier: clamp(Math.floor(Number(parsed.toyTier) || 1), 1, 3),
+    festivalUsedThisYear: Boolean(parsed.festivalUsedThisYear),
+    lastLetterIds: Array.isArray(parsed.lastLetterIds) ? [...parsed.lastLetterIds] : [],
+    helpers: Array.isArray(parsed.helpers) ? parsed.helpers.map((h) => hydrateHelper(h)) : base.helpers,
+    letters: Array.isArray(parsed.letters) ? parsed.letters.map((l) => ({ ...l })) : [],
+    regions:
+      Array.isArray(parsed.regions) && parsed.regions.length > 0
+        ? parsed.regions.map((r) => {
+            const def = REGIONS.find((d) => d.id === r.id);
+            return { ...(def || {}), ...r };
+          })
+        : base.regions,
+    focusRegionId:
+      parsed.focusRegionId &&
+      (Array.isArray(parsed.regions) ? parsed.regions : base.regions).some(
+        (r) => r.id === parsed.focusRegionId
+      )
+        ? parsed.focusRegionId
+        : base.focusRegionId,
+    mallPressure: clamp(Number(parsed.mallPressure) || 0, 0, 100),
+    robotUnrest: Boolean(parsed.robotUnrest),
+    history: Array.isArray(parsed.history) ? parsed.history.map((r) => ({ ...r })) : [],
+  };
+  syncHqForEra(merged.hq, merged.era);
+  if (merged.hq && Array.isArray(merged.hq.grid)) {
+    for (const rowArr of merged.hq.grid) {
+      if (!Array.isArray(rowArr)) continue;
+      for (const cell of rowArr) {
+        if (cell && cell.status === 'built' && !cell.size) {
+          cell.size = 'small';
+        }
+      }
+    }
+  }
+  return syncEconomy(merged);
+}

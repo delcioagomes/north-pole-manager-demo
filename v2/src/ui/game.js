@@ -1,0 +1,3150 @@
+// North Pole Manager v2 — Playable SNES Game UI Controller (Sprint 5)
+// Fixed 1280x720 HD Cartridge Frame, Advent Almanac Stepper, Auto Era Palettes.
+// Strictly decoupled from headless simulation (src/sim/sim.js).
+
+import {
+  SANTA_STAT_KEYS,
+  SANTA_STAT_LABELS,
+  HQ_ROOM_SIZES,
+  assignHelper,
+  hireElf,
+  fireElf,
+  getAvailableElfCandidates,
+  selectFocusRegion,
+  fundWinterFestival,
+  evolveToyLine,
+  setPreFlight,
+  stampLetter,
+  buyUpgrade,
+  getProjectedProduction,
+  forecastHearthRange,
+  getHqAdjacencyBonuses,
+  getDormitoryCapacity,
+  excavateHqSlot,
+  buildHqRoom,
+  upgradeHqRoom,
+  resizeHqRoom,
+  convertHqRoom,
+  upgradeShaftToElevator,
+  recordSantaStairStep,
+  upgradeSantaStat,
+  feedSantaSnack,
+  renameElf,
+  assignElfToRoom,
+  restSantaInQuarters,
+  craftPresentRecipe,
+} from '../sim/sim.js';
+
+import {
+  resolveDifficulty,
+  ERAS,
+  ROLES,
+  DELIVERY_MODES,
+  SLEIGH_TUNES,
+  UPGRADES,
+  TOY_TIERS,
+  HQ_ROOM_TYPES,
+  HQ_EXCAVATE_COST,
+  ELF_RANKS,
+  PRESENT_RECIPES,
+} from '../sim/data.js';
+
+import {
+  getEraPaletteKey,
+  applyPaletteToCSS,
+} from '../art/palette.js';
+
+import {
+  drawTitleScene,
+  drawDeskLetter,
+  drawWorldMap,
+  hitTestXcomHq,
+  drawXcomHqCutaway,
+  drawCompactHearthStrip,
+  drawCharacterPortrait,
+} from '../art/sprites.js';
+
+import {
+  unlockAudio,
+  setMuted,
+  setVolume,
+  startMusic,
+  setMusicEnabled,
+  isMusicEnabled,
+  setMusicEra,
+  playClick,
+  playStamp,
+  playSleighBell,
+  playEraFanfare,
+  playPageTurn,
+  playCoinClink,
+  playGrumble,
+} from '../audio/sfx.js';
+
+import { createToybenchController } from './toybench.js';
+import { renderXrayLedger } from './xray.js';
+import { createClimaxController } from './climax.js';
+import { createAlmanacController } from './almanac.js';
+import {
+  loadSettings,
+  markDawnCleared,
+  writeSaveSlot,
+  createMenuController,
+} from './menu.js';
+import { createSnesInput } from './input.js';
+
+/* ============================================================================
+ * FIXED 1280x720 HD CARTRIDGE SCALER
+ * ========================================================================== */
+
+const gameFrameEl = document.getElementById('game-frame');
+
+function resizeStage() {
+  if (!gameFrameEl) return;
+  const scale = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+  gameFrameEl.style.transform = `scale(${scale})`;
+}
+
+window.addEventListener('resize', resizeStage);
+resizeStage();
+
+/* ============================================================================
+ * APP STATE & AUTOMATIC 4-AGE COLOR SCRIPT
+ * ========================================================================== */
+
+const settings = loadSettings();
+setVolume(settings.volume);
+setMuted(settings.muted);
+setMusicEnabled(settings.musicEnabled);
+
+const app = {
+  screen: 'title', // 'title' | 'menu' | 'hub' | 'climax' | 'debrief'
+  activeStepId: 'workshop_helpers',
+  mountedHubLayout: null, // 'workshop_stage' | 'desk_stage' | 'upgrades_stage'
+  state: null,
+  activePaletteKey: 'pineHearth',
+  activeMusicEra: null,
+  bark: 'Santa: "Stoke the hearth, assign the crew, and watch the snow."',
+  selectedLetterId: null,
+  stampAnim: null, // { letterId, decision, startTime, progress, hitStopUntil }
+  craftPolishBonus: 0,
+  craftCompletedYear: null,
+  confirmReleaseElfId: null,
+  confirmReleaseTimer: null,
+  xrayOpen: false,
+  hqDrawerTab: 'room', // 'room' | 'elves' | 'toys'
+  selectedBuildSize: 'small', // 'small' | 'medium' | 'large'
+  editingElfId: null,
+  hqFocusMode: 'grid', // 'grid' | 'drawer'
+  drawerFocusIndex: 0,
+  worldFocusIndex: 0,
+  upgradeFocusIndex: 0,
+  sleighFocusIndex: 0,
+  hqCursor: { row: 1, col: 1 },
+  hqHovered: null,
+  hqCamera: { zoom: 1.0, panX: 0, panY: 0 },
+  santaActor: { row: 1, col: 1, targetRow: 1, targetCol: 1, walking: false },
+  lastFrameMs: performance.now(),
+  elapsedSec: 0,
+};
+
+function syncPaletteForScreen() {
+  const isTitleOrMenu = app.screen === 'title' || app.screen === 'menu' || !app.state;
+  const nextKey = isTitleOrMenu ? 'pineHearth' : getEraPaletteKey(app.state.era);
+  if (app.activePaletteKey !== nextKey) {
+    app.activePaletteKey = nextKey;
+    applyPaletteToCSS(nextKey);
+  }
+  const nextMusicEra = isTitleOrMenu ? 0 : app.state.era;
+  if (app.activeMusicEra !== nextMusicEra) {
+    app.activeMusicEra = nextMusicEra;
+    setMusicEra(nextMusicEra);
+  }
+}
+
+applyPaletteToCSS('pineHearth');
+syncPaletteForScreen();
+
+/* ============================================================================
+ * DOM REFERENCES
+ * ========================================================================== */
+
+const screens = {
+  title: document.getElementById('screen-title'),
+  menu: document.getElementById('screen-menu'),
+  hub: document.getElementById('screen-hub'),
+  climax: document.getElementById('screen-climax'),
+  debrief: document.getElementById('screen-debrief'),
+};
+
+const canvasTitle = document.getElementById('canvas-title');
+const btnPressStart = document.getElementById('btn-press-start');
+
+const menuBtnCampaign = document.getElementById('menu-btn-campaign');
+const menuBtnContinue = document.getElementById('menu-btn-continue');
+const menuBtnSaves = document.getElementById('menu-btn-saves');
+const menuBtnOptions = document.getElementById('menu-btn-options');
+const menuBtnTitle = document.getElementById('menu-btn-title');
+const menuContent = document.getElementById('menu-content');
+
+const hubTopbar = document.getElementById('hub-topbar');
+const hubAlmanac = document.getElementById('hub-almanac');
+const hubAlmanacSteps = document.getElementById('hub-almanac-steps');
+const liveHearthStripCanvas = document.getElementById('canvas-hearth-strip');
+const hubMain = document.getElementById('hub-main');
+const hubFooter = document.getElementById('hub-footer');
+
+const climaxTopbar = document.getElementById('climax-topbar');
+const climaxStage = document.getElementById('climax-stage');
+const climaxSidebar = document.getElementById('climax-sidebar');
+const canvasClimax = document.getElementById('canvas-climax');
+const climaxTicker = document.getElementById('climax-ticker');
+const climaxSimControls = document.getElementById('climax-sim-controls');
+const climaxTimerLabel = document.getElementById('climax-timer-label');
+const climaxStopsLabel = document.getElementById('climax-stops-label');
+const climaxProgressFill = document.getElementById('climax-progress-fill');
+
+const climaxManualControls = document.getElementById('climax-manual-controls');
+const manualGiftsLeftEl = document.getElementById('manual-gifts-left');
+const manualHitsLabelEl = document.getElementById('manual-hits-label');
+const manualStreakLabelEl = document.getElementById('manual-streak-label');
+const manualWindLabelEl = document.getElementById('manual-wind-label');
+const btnManualDrop = document.getElementById('btn-manual-drop');
+const btnManualPush = document.getElementById('btn-manual-push');
+const btnManualSkip = document.getElementById('btn-manual-skip');
+
+const debriefContent = document.getElementById('debrief-content');
+
+const modalXray = document.getElementById('modal-xray');
+const xrayBody = document.getElementById('xray-body');
+const btnCloseXray = document.getElementById('btn-close-xray');
+
+const modalSave = document.getElementById('modal-save');
+const saveModalBody = document.getElementById('save-modal-body');
+const btnCloseSave = document.getElementById('btn-close-save');
+
+const modalOptions = document.getElementById('modal-options');
+const optionsModalBody = document.getElementById('options-modal-body');
+const btnCloseOptions = document.getElementById('btn-close-options');
+
+const modalToybench = document.getElementById('modal-toybench');
+const canvasToybench = document.getElementById('canvas-toybench');
+const btnCloseToybench = document.getElementById('btn-close-toybench');
+const btnToybenchStamp = document.getElementById('btn-toybench-stamp');
+const toybenchCountLabel = document.getElementById('toybench-count-label');
+const toybenchStarsLabel = document.getElementById('toybench-stars-label');
+const toybenchBonusLabel = document.getElementById('toybench-bonus-label');
+
+const toybenchCtrl = createToybenchController({
+  modalEl: modalToybench,
+  canvasEl: canvasToybench,
+  btnCloseEl: btnCloseToybench,
+  btnStampEl: btnToybenchStamp,
+  countLabelEl: toybenchCountLabel,
+  starsLabelEl: toybenchStarsLabel,
+  bonusLabelEl: toybenchBonusLabel,
+  getState: () => app.state,
+  getPaletteKey: () => app.activePaletteKey,
+  getElapsedSec: () => app.elapsedSec,
+  onCommit: ({ bonus, stars, total, year }) => {
+    app.craftPolishBonus = bonus;
+    app.craftCompletedYear = year;
+    const pct = Math.round(bonus * 100);
+    setBark(
+      pct > 0
+        ? `Bram: "Stamped ${stars}/${total} heirloom stars — +${pct}% Hand-Crafted Magic warmth locked in!"`
+        : 'Bram: "Finished the bench shift — toys packed and ready for the sleigh."'
+    );
+    if (app.screen === 'hub') renderHub();
+  },
+});
+
+// Persistent live canvas refs (never destroyed on same-layout updates)
+let liveHqCanvas = null;
+let liveSantaCardCanvas = null;
+let liveDeskCanvas = null;
+let liveWorldMapCanvas = null;
+
+function getActiveCraftBonus() {
+  if (!app.state) return 0;
+  return app.craftCompletedYear === app.state.year ? app.craftPolishBonus : 0;
+}
+
+function finalizeRunToDebrief(nextState) {
+  app.state = nextState;
+  if (nextState.era >= 2) markDawnCleared();
+  writeSaveSlot(0, app.state);
+
+  if (nextState.lastReport?.eraTransition || nextState.lastReport?.santaHandoff) {
+    playEraFanfare();
+  } else if (nextState.lastReport?.robotUnrest) {
+    playGrumble();
+  } else {
+    playSleighBell();
+  }
+
+  app.craftPolishBonus = 0;
+  app.craftCompletedYear = null;
+  app.selectedLetterId = app.state.letters?.[0]?.instanceId || null;
+  app.mountedHubLayout = null;
+  showScreen('debrief');
+}
+
+const climaxCtrl = createClimaxController({
+  topbarEl: climaxTopbar,
+  stageEl: climaxStage,
+  sidebarEl: climaxSidebar,
+  canvasEl: canvasClimax,
+  tickerEl: climaxTicker,
+  simControlsEl: climaxSimControls,
+  timerLabelEl: climaxTimerLabel,
+  stopsLabelEl: climaxStopsLabel,
+  progressFillEl: climaxProgressFill,
+  manualControlsEl: climaxManualControls,
+  manualGiftsLeftEl,
+  manualHitsLabelEl,
+  manualStreakLabelEl,
+  manualWindLabelEl,
+  btnManualDropEl: btnManualDrop,
+  btnManualPushEl: btnManualPush,
+  btnManualSkipEl: btnManualSkip,
+  getState: () => app.state,
+  getPaletteKey: () => app.activePaletteKey,
+  isClimaxScreen: () => app.screen === 'climax',
+  getCraftBonus: getActiveCraftBonus,
+  renderTopBar,
+  onShowClimax: () => showScreen('climax'),
+  onFinishRun: finalizeRunToDebrief,
+});
+
+const almanacCtrl = createAlmanacController({
+  containerEl: debriefContent,
+  getState: () => app.state,
+  getPaletteKey: () => app.activePaletteKey,
+  getElapsedSec: () => app.elapsedSec,
+  onOpenXray: () => openXrayModal(),
+  onNextChristmas: () => {
+    app.activeStepId = getInteractiveSteps(app.state)[0].id;
+    app.mountedHubLayout = null;
+    app.hqFocusMode = 'grid';
+    app.drawerFocusIndex = 0;
+    app.upgradeFocusIndex = 0;
+    app.sleighFocusIndex = 0;
+    app.bark = `Santa: "Year ${app.state.year} begins! Check the Advent Almanac above."`;
+    showScreen('hub');
+  },
+});
+
+const menuCtrl = createMenuController({
+  settings,
+  menuContentEl: menuContent,
+  menuBtnCampaignEl: menuBtnCampaign,
+  menuBtnContinueEl: menuBtnContinue,
+  menuBtnSavesEl: menuBtnSaves,
+  menuBtnOptionsEl: menuBtnOptions,
+  menuBtnTitleEl: menuBtnTitle,
+  modalSaveEl: modalSave,
+  saveModalBodyEl: saveModalBody,
+  btnCloseSaveEl: btnCloseSave,
+  modalOptionsEl: modalOptions,
+  optionsModalBodyEl: optionsModalBody,
+  btnCloseOptionsEl: btnCloseOptions,
+  getState: () => app.state,
+  setState: (next) => {
+    app.state = next;
+  },
+  isHubScreen: () => app.screen === 'hub',
+  onStartState: (nextState, bark) => {
+    app.state = nextState;
+    app.activeStepId = getInteractiveSteps(nextState)[0].id;
+    app.mountedHubLayout = null;
+    app.selectedLetterId = nextState.letters?.[0]?.instanceId || null;
+    app.craftPolishBonus = 0;
+    app.craftCompletedYear = null;
+    app.hqDrawerTab = 'room';
+    app.selectedBuildSize = 'small';
+    app.editingElfId = null;
+    app.hqFocusMode = 'grid';
+    app.drawerFocusIndex = 0;
+    app.worldFocusIndex = 0;
+    app.upgradeFocusIndex = 0;
+    app.sleighFocusIndex = 0;
+    app.hqCursor = { row: 1, col: 1 };
+    app.hqHovered = null;
+    app.hqCamera = { zoom: 1.0, panX: 0, panY: 0 };
+    app.santaActor = { row: 1, col: 1, targetRow: 1, targetCol: 1, walking: false };
+    app.bark = bark;
+    showScreen('hub');
+  },
+  onShowTitle: () => showScreen('title'),
+  onSetBark: setBark,
+  onRenderHub: () => renderHub(),
+});
+
+/* ============================================================================
+ * ADVENT ALMANAC STEPPER & HELPERS
+ * ========================================================================== */
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function getActiveYearSteps(state) {
+  if (!state || state.year <= 1) {
+    return [
+      { id: 'workshop_helpers', label: '1. HQ & Crew', interactive: true },
+      { id: 'deliver', label: '2. Deliver', interactive: true },
+      { id: 'chronicle', label: '3. Chronicle', interactive: false },
+    ];
+  }
+  if (state.year === 2 && state.era < 2) {
+    return [
+      { id: 'workshop_helpers', label: '1. HQ & Crew', interactive: true },
+      { id: 'sleigh_route', label: '2. Sleigh', interactive: true },
+      { id: 'deliver', label: '3. Deliver', interactive: true },
+      { id: 'chronicle', label: '4. Chronicle', interactive: false },
+    ];
+  }
+  if (state.era >= 3 || state.unlocks?.worldMap) {
+    return [
+      { id: 'upgrades', label: '1. Upgrades', interactive: true },
+      { id: 'helpers', label: '2. HQ', interactive: true },
+      { id: 'world_map', label: '3. Map', interactive: true },
+      { id: 'letters', label: '4. Letters', interactive: true },
+      { id: 'deliver', label: '5. Deliver', interactive: true },
+      { id: 'chronicle', label: '6. Chronicle', interactive: false },
+    ];
+  }
+  return [
+    { id: 'upgrades', label: '1. Upgrades', interactive: true },
+    { id: 'helpers', label: '2. HQ & Crew', interactive: true },
+    { id: 'letters', label: '3. Letters', interactive: true },
+    { id: 'deliver', label: '4. Deliver', interactive: true },
+    { id: 'chronicle', label: '5. Chronicle', interactive: false },
+  ];
+}
+
+function getInteractiveSteps(state) {
+  return getActiveYearSteps(state).filter((s) => s.interactive);
+}
+
+function ensureValidActiveStep(state) {
+  const steps = getInteractiveSteps(state);
+  if (!steps.some((s) => s.id === app.activeStepId)) {
+    app.activeStepId = steps[0].id;
+  }
+  return steps;
+}
+
+function setActiveHubStep(targetId) {
+  if (!app.state || !targetId) return;
+  app.activeStepId = targetId;
+  app.hqFocusMode = 'grid';
+  app.drawerFocusIndex = 0;
+  app.upgradeFocusIndex = 0;
+  app.sleighFocusIndex = 0;
+  if (targetId === 'letters' && !app.selectedLetterId && app.state.letters.length > 0) {
+    const firstUnread = app.state.letters.find((l) => !l.verdict) || app.state.letters[0];
+    app.selectedLetterId = firstUnread.instanceId;
+  }
+  if (targetId === 'world_map' && Array.isArray(app.state.regions)) {
+    const idx = app.state.regions.findIndex((r) => r.id === app.state.focusRegionId);
+    app.worldFocusIndex = idx >= 0 ? idx : 0;
+  }
+  renderHub();
+}
+
+function setBark(line) {
+  app.bark = line;
+  const el = document.getElementById('footer-bark-ribbon');
+  if (el) el.textContent = line;
+}
+
+function getDiegeticZoneInfo(zone) {
+  if (zone === 'starving') {
+    return {
+      pill: 'COLD HEARTH',
+      cls: 'zone-cold',
+      note: 'Too few gifts projected. Assign a helper to Craft so the fire stays bright.',
+    };
+  }
+  if (zone === 'spoiling') {
+    return {
+      pill: 'OVERHEATED',
+      cls: 'zone-hot',
+      note: 'Too many gifts can spoil the magic. Shift a helper to Gather or Rest.',
+    };
+  }
+  return {
+    pill: 'WARM GOLD · SWEET SPOT',
+    cls: 'zone-sweet',
+    note: 'Hearth forecast sits right in the golden sweet spot for Christmas magic.',
+  };
+}
+
+function getUnreadLetterCount(state) {
+  if (!state || !state.unlocks?.desk || !Array.isArray(state.letters)) return 0;
+  return state.letters.filter((l) => !l.verdict).length;
+}
+
+function anyModalOpen() {
+  return (
+    app.xrayOpen ||
+    menuCtrl.isSaveModalOpen() ||
+    menuCtrl.isOptionsModalOpen() ||
+    toybenchCtrl.isOpen()
+  );
+}
+
+function showScreen(name) {
+  app.screen = name;
+  for (const [key, el] of Object.entries(screens)) {
+    el.classList.toggle('hidden', key !== name);
+  }
+  syncPaletteForScreen();
+  if (name === 'menu') menuCtrl.renderMenu();
+  if (name === 'hub') renderHub();
+  if (name === 'debrief') almanacCtrl.render();
+}
+
+/* ============================================================================
+ * 1. TITLE SCREEN ENTRY
+ * ========================================================================== */
+
+function handlePressStart() {
+  if (app.screen !== 'title') return;
+  unlockAudio();
+  playSleighBell();
+  if (isMusicEnabled()) {
+    startMusic();
+  }
+  menuCtrl.setTab('campaign');
+  showScreen('menu');
+}
+
+btnPressStart.addEventListener('click', handlePressStart);
+
+/* ============================================================================
+ * 2. GAMEPLAY HUB — ADVENT ALMANAC STEPPER & ZERO-THRASH CANVAS HOSTING
+ * ========================================================================== */
+
+function renderHub() {
+  const st = app.state;
+  if (!st) return;
+
+  if (st.era >= 2) markDawnCleared();
+  syncPaletteForScreen();
+  ensureValidActiveStep(st);
+
+  renderTopBar(hubTopbar, st, true);
+  renderAlmanacBar(st);
+  renderHubFooter(st);
+
+  const stepId = app.activeStepId;
+  if (stepId === 'workshop_helpers' || stepId === 'helpers' || stepId === 'sleigh_route' || stepId === 'deliver') {
+    mountOrPatchWorkshopStage(st, stepId);
+  } else if (stepId === 'world_map') {
+    mountOrPatchWorldMapStage(st);
+  } else if (stepId === 'letters') {
+    mountOrPatchDeskStage(st);
+  } else if (stepId === 'upgrades') {
+    mountOrPatchUpgradesStage(st);
+  }
+
+  drawLiveCanvases(app.elapsedSec);
+}
+
+function renderTopBar(container, st, showHubButtons) {
+  const eraDef = ERAS[st.era] || ERAS[1];
+  const diffLabel = resolveDifficulty(st.difficulty).label;
+  const beliefCls = st.belief < 35 ? 'stat-belief-cold' : '';
+  const woodVal = st.economy?.wood ?? st.resources.materials;
+  const metalPill =
+    st.era >= 3
+      ? `<span class="stat-pill">METAL <strong>${st.economy?.metal ?? 0}</strong></span>`
+      : '';
+  const plasticPill =
+    st.era >= 4
+      ? `<span class="stat-pill">PLASTIC <strong>${st.economy?.plastics ?? 0}</strong></span>`
+      : '';
+  const mallPill =
+    st.era >= 4
+      ? `<span class="stat-pill ${st.mallPressure >= 45 ? 'stat-mall-hot' : ''}">MALL <strong>${Math.round(st.mallPressure || 0)}%</strong></span>`
+      : '';
+
+  container.innerHTML = `
+    <div class="topbar-group">
+      <span class="stat-pill">YR <strong>${st.year}</strong> · <strong>${esc(eraDef.name.replace(/^Era \d+:\s*/, ''))}</strong></span>
+      ${st.era < 3 ? `<span class="stat-pill">${esc(diffLabel)}</span>` : ''}
+    </div>
+    <div class="topbar-group">
+      <span class="stat-pill">FOOD <strong>${st.resources.food}</strong></span>
+      <span class="stat-pill">WOOD <strong>${woodVal}</strong></span>
+      ${metalPill}
+      ${plasticPill}
+      <span class="stat-pill">GIFTS <strong>${st.resources.gifts}</strong></span>
+      <span class="stat-pill ${beliefCls}">BELIEF <strong>${Math.round(st.belief)}%</strong></span>
+      ${mallPill}
+    </div>
+    ${
+      showHubButtons
+        ? `<div class="topbar-group">
+            <button id="btn-open-options" class="snes-btn snes-btn-sm" type="button">OPT</button>
+            <button id="btn-open-xray" class="snes-btn snes-btn-sm" type="button">X-RAY</button>
+            <button id="btn-open-save" class="snes-btn snes-btn-sm" type="button">SAVE</button>
+            <button id="btn-open-menu" class="snes-btn snes-btn-muted snes-btn-sm" type="button">MENU</button>
+          </div>`
+        : ''
+    }
+  `;
+
+  if (showHubButtons) {
+    document.getElementById('btn-open-options').addEventListener('click', () => {
+      playClick();
+      menuCtrl.openOptionsModal();
+    });
+    document.getElementById('btn-open-xray').addEventListener('click', () => {
+      playClick();
+      openXrayModal();
+    });
+    document.getElementById('btn-open-save').addEventListener('click', () => {
+      playClick();
+      menuCtrl.openSaveModal();
+    });
+    document.getElementById('btn-open-menu').addEventListener('click', () => {
+      playClick();
+      menuCtrl.setTab('campaign');
+      showScreen('menu');
+    });
+  }
+}
+
+function renderAlmanacBar(st) {
+  const allSteps = getActiveYearSteps(st);
+  const currentIdx = allSteps.findIndex((s) => s.id === app.activeStepId);
+  const unread = getUnreadLetterCount(st);
+
+  const parts = [];
+  allSteps.forEach((step, idx) => {
+    const isCurrent = step.id === app.activeStepId;
+    const isDone = idx < currentIdx;
+    const badge =
+      step.id === 'letters' && unread > 0 ? `<span class="tab-badge">${unread}</span>` : '';
+    const cls = isCurrent ? 'is-current' : isDone ? 'is-done' : '';
+    parts.push(`
+      <button type="button"
+        class="almanac-step ${cls}"
+        data-step-id="${esc(step.id)}"
+        ${step.interactive ? '' : 'disabled'}>
+        ${esc(step.label)} ${badge}
+      </button>
+    `);
+    if (idx < allSteps.length - 1) {
+      parts.push('<span class="almanac-arrow">→</span>');
+    }
+  });
+
+  hubAlmanacSteps.innerHTML = parts.join('');
+
+  hubAlmanacSteps.querySelectorAll('[data-step-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-step-id');
+      if (!targetId || targetId === app.activeStepId) return;
+      playPageTurn();
+      setActiveHubStep(targetId);
+    });
+  });
+}
+
+function renderHubFooter(st) {
+  const steps = getInteractiveSteps(st);
+  const idx = steps.findIndex((s) => s.id === app.activeStepId);
+  const hasPrev = idx > 0;
+  const hasNext = idx < steps.length - 1;
+  const isDeliver = app.activeStepId === 'deliver';
+  const nextStep = hasNext ? steps[idx + 1] : null;
+
+  hubFooter.innerHTML = `
+    <div class="footer-nav-group">
+      <button id="btn-step-back" class="snes-btn snes-btn-sm" type="button" ${hasPrev ? '' : 'disabled'}>
+        ← BACK
+      </button>
+    </div>
+    <div class="footer-center-wrap">
+      <div id="footer-bark-ribbon" class="footer-bark-ribbon">${esc(app.bark)}</div>
+      <div class="footer-snes-legend">[D-PAD] Walk · [A] Select · [L/R] Stage</div>
+    </div>
+    <div class="footer-nav-group">
+      ${
+        !isDeliver
+          ? `<button id="btn-skip-deliver" class="snes-btn snes-btn-pine snes-btn-sm" type="button">SKIP TO DELIVER</button>`
+          : ''
+      }
+      <button id="btn-step-next" class="snes-btn snes-btn-primary snes-btn-sm" type="button">
+        ${isDeliver ? 'FLY & DROP →' : `NEXT →`}
+      </button>
+    </div>
+  `;
+
+  if (hasPrev) {
+    document.getElementById('btn-step-back').addEventListener('click', () => {
+      playPageTurn();
+      setActiveHubStep(steps[idx - 1].id);
+    });
+  }
+
+  const skipBtn = document.getElementById('btn-skip-deliver');
+  if (skipBtn) {
+    skipBtn.addEventListener('click', () => {
+      playPageTurn();
+      setBark('Santa: "Sleigh runners waxed! Ready for Christmas Eve takeoff."');
+      setActiveHubStep('deliver');
+    });
+  }
+
+  document.getElementById('btn-step-next').addEventListener('click', () => {
+    if (isDeliver) {
+      unlockAudio();
+      playSleighBell();
+      climaxCtrl.startManual();
+    } else {
+      playPageTurn();
+      setActiveHubStep(steps[idx + 1].id);
+    }
+  });
+}
+
+/* --- XCOM UNDERGROUND HQ CUTAWAY + CONTEXT DRAWER (ZERO CANVAS THRASHING) --- */
+
+function clampHqCamera(cam) {
+  const zoom = Math.max(0.85, Math.min(1.85, Number(cam?.zoom) || 1.0));
+  const maxPanX = Math.max(60, Math.round((zoom - 0.85) * 440));
+  const maxPanY = Math.max(40, Math.round((zoom - 0.85) * 280));
+  return {
+    zoom: Math.round(zoom * 100) / 100,
+    panX: Math.max(-maxPanX, Math.min(maxPanX, Math.round(Number(cam?.panX) || 0))),
+    panY: Math.max(-maxPanY, Math.min(maxPanY, Math.round(Number(cam?.panY) || 0))),
+  };
+}
+
+function updateZoomPillLabel() {
+  const el = document.getElementById('hq-zoom-pct');
+  if (el) el.textContent = `${Math.round(app.hqCamera.zoom * 100)}%`;
+}
+
+function setHqZoom(nextZoom) {
+  app.hqCamera = clampHqCamera({ ...app.hqCamera, zoom: nextZoom });
+  updateZoomPillLabel();
+}
+
+function resetHqCamera() {
+  app.hqCamera = { zoom: 1.0, panX: 0, panY: 0 };
+  updateZoomPillLabel();
+}
+
+function stepSantaActor(dt) {
+  const s = app.santaActor;
+  if (!s) return;
+  const hSpeed = 3.4 * dt;
+  const vSpeed = 2.6 * dt;
+
+  const moveToward = (cur, target, step) => {
+    const diff = target - cur;
+    if (Math.abs(diff) <= step) return target;
+    return cur + Math.sign(diff) * step;
+  };
+
+  if (Math.abs(s.row - s.targetRow) > 0.02) {
+    // Walk horizontally to central Access Lift (col 2) first, then ride lift vertically
+    if (Math.abs(s.col - 2) > 0.03) {
+      s.col = moveToward(s.col, 2, hSpeed);
+    } else {
+      s.col = 2;
+      s.row = moveToward(s.row, s.targetRow, vSpeed);
+    }
+  } else {
+    s.row = s.targetRow;
+    if (Math.abs(s.col - s.targetCol) > 0.02) {
+      s.col = moveToward(s.col, s.targetCol, hSpeed);
+    } else {
+      s.col = s.targetCol;
+    }
+  }
+
+  s.walking =
+    Math.abs(s.row - s.targetRow) > 0.015 || Math.abs(s.col - s.targetCol) > 0.015;
+}
+
+function isHqSlotWalkable(cell) {
+  return Boolean(cell && (cell.status === 'built' || cell.status === 'empty'));
+}
+
+function walkSantaTo(row, col) {
+  const prevRow = Math.round(app.santaActor.targetRow);
+  const grid = app.state?.hq?.grid;
+  let nextRow = 1;
+  let nextCol = 2;
+
+  if (Array.isArray(grid)) {
+    const r = Math.max(0, Math.min(3, Math.floor(row)));
+    const c = Math.max(0, Math.min(4, Math.floor(col)));
+    const rowArr = grid[r] || [];
+    const targetCell = rowArr[c];
+    const rowLift = rowArr[2];
+    const rowHasBuiltLift = Boolean(rowLift && rowLift.status === 'built' && rowLift.type === 'lift');
+
+    if (isHqSlotWalkable(targetCell) && (rowHasBuiltLift || Math.round(app.santaActor.row) === r)) {
+      nextRow = r;
+      nextCol = c;
+    } else if (rowHasBuiltLift) {
+      let bestCol = null;
+      let bestDist = Infinity;
+      for (let cc = 0; cc < rowArr.length; cc++) {
+        if (isHqSlotWalkable(rowArr[cc])) {
+          const dist = Math.abs(cc - c);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestCol = cc;
+          }
+        }
+      }
+      nextRow = r;
+      nextCol = bestCol !== null ? bestCol : 2;
+    } else {
+      nextRow = 1;
+      nextCol = 2;
+    }
+  }
+
+  app.santaActor.targetRow = nextRow;
+  app.santaActor.targetCol = nextCol;
+
+  const floorsMoved = Math.abs(nextRow - prevRow);
+  if (floorsMoved > 0 && app.state) {
+    const wasSick = Boolean(app.state.santaSick);
+    const prevFatigue = Math.round(Number(app.state.santaFatigue) || 0);
+    app.state = recordSantaStairStep(app.state, floorsMoved);
+    const newFatigue = Math.round(Number(app.state.santaFatigue) || 0);
+    if (!app.state.hasElevator) {
+      if (app.state.santaSick && !wasSick) {
+        playGrumble();
+        setBark('Santa: "Those stairs gave me a winter cold! Rest in Quarters or feed a snack."');
+      } else if (app.state.santaSick) {
+        setBark(`Santa: "Still under the weather (${newFatigue}% fatigue) — rest in Quarters!"`);
+      } else if (newFatigue >= 65 && newFatigue > prevFatigue) {
+        setBark(`Santa: "Whew, steep permafrost stairs! Fatigue ${newFatigue}% (Elevator unlocks Age 3)."`);
+      }
+    }
+    patchSantaCard(app.state);
+  }
+}
+
+function selectHqCell(row, col, { focusDrawer = false } = {}) {
+  const r = Math.max(0, Math.min(3, Math.floor(row)));
+  const c = Math.max(0, Math.min(4, Math.floor(col)));
+  app.hqCursor = { row: r, col: c };
+  walkSantaTo(r, c);
+  if (focusDrawer) {
+    app.hqDrawerTab = 'room';
+  }
+  app.hqFocusMode = 'grid';
+  app.drawerFocusIndex = 0;
+  const drawerTop = document.getElementById('hq-drawer-top');
+  if (
+    app.state &&
+    drawerTop &&
+    (app.activeStepId === 'workshop_helpers' || app.activeStepId === 'helpers')
+  ) {
+    patchHqContextDrawer(drawerTop, app.state);
+  }
+}
+
+function previewBuildAdjacency(st, row, col, candidateType) {
+  const grid = st?.hq?.grid;
+  if (!Array.isArray(grid)) return [];
+  const matchesPair = (a, b, t1, t2) => (a === t1 && b === t2) || (a === t2 && b === t1);
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
+  const notes = [];
+  for (const [dr, dc] of dirs) {
+    const nr = row + dr;
+    const nc = col + dc;
+    const nb = grid[nr]?.[nc];
+    if (!nb || nb.status !== 'built' || !nb.type || nb.type === 'lift') continue;
+    const t2 = nb.type;
+    if (
+      (candidateType === 'workshop' && t2 === 'workshop') ||
+      matchesPair(candidateType, t2, 'workshop', 'packaging')
+    ) {
+      notes.push('+2 Gifts & +10% Craft');
+    } else if (matchesPair(candidateType, t2, 'quarters', 'mess_hall')) {
+      notes.push('-10 Fatigue & +5 Morale');
+    } else if (matchesPair(candidateType, t2, 'stables', 'sleigh_bay')) {
+      notes.push('+15% Speed & Stamina');
+    } else if (
+      matchesPair(candidateType, t2, 'rd_lab', 'workshop') ||
+      matchesPair(candidateType, t2, 'mailroom', 'rd_lab')
+    ) {
+      notes.push('-4% Mall & +1 Magic/yr');
+    }
+  }
+  return notes;
+}
+
+function bindHqCanvasInteractions(canvas) {
+  let dragging = false;
+  let movedDist = 0;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let panStartX = 0;
+  let panStartY = 0;
+
+  const toCanvasLocal = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / Math.max(1, rect.width);
+    const scaleY = canvas.height / Math.max(1, rect.height);
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY,
+    };
+  };
+
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.14 : -0.14;
+      setHqZoom(app.hqCamera.zoom + delta);
+    },
+    { passive: false }
+  );
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    dragging = true;
+    movedDist = 0;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    panStartX = app.hqCamera.panX;
+    panStartY = app.hqCamera.panY;
+    if (canvas.setPointerCapture) {
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (dragging) {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / Math.max(1, rect.width);
+      const scaleY = canvas.height / Math.max(1, rect.height);
+      const dx = (e.clientX - dragStartX) * scaleX;
+      const dy = (e.clientY - dragStartY) * scaleY;
+      movedDist = Math.max(movedDist, Math.hypot(dx, dy));
+      if (movedDist > 5) {
+        app.hqCamera = clampHqCamera({
+          zoom: app.hqCamera.zoom,
+          panX: panStartX + dx,
+          panY: panStartY + dy,
+        });
+      }
+      return;
+    }
+
+    const pt = toCanvasLocal(e);
+    app.hqHovered = hitTestXcomHq(
+      pt.x,
+      pt.y,
+      { x: 0, y: 0, w: canvas.width, h: canvas.height },
+      app.hqCamera
+    );
+  });
+
+  const endPointer = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    if (movedDist <= 6) {
+      const pt = toCanvasLocal(e);
+      const hit = hitTestXcomHq(
+        pt.x,
+        pt.y,
+        { x: 0, y: 0, w: canvas.width, h: canvas.height },
+        app.hqCamera
+      );
+      if (hit) {
+        playClick();
+        selectHqCell(hit.row, hit.col, { focusDrawer: true });
+      }
+    }
+  };
+
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', () => {
+    dragging = false;
+  });
+  canvas.addEventListener('pointerleave', () => {
+    app.hqHovered = null;
+  });
+}
+
+function mountOrPatchWorkshopStage(st, stepId) {
+  if (
+    app.mountedHubLayout !== 'workshop_stage' ||
+    !liveHqCanvas ||
+    !document.getElementById('hq-drawer-top') ||
+    !document.getElementById('hq-santa-card')
+  ) {
+    hubMain.innerHTML = `
+      <div class="hq-stage-grid">
+        <div class="wood-frame hq-canvas-stage">
+          <canvas id="canvas-hq" width="898" height="546"></canvas>
+          <div class="hq-zoom-controls" aria-label="HQ Camera Zoom Controls">
+            <button id="btn-hq-zoom-out" class="snes-btn snes-btn-sm hq-zoom-btn" type="button" title="Zoom Out [-]">-</button>
+            <span id="hq-zoom-pct" class="hq-zoom-pill">${Math.round(app.hqCamera.zoom * 100)}%</span>
+            <button id="btn-hq-zoom-in" class="snes-btn snes-btn-sm hq-zoom-btn" type="button" title="Zoom In [+]">+</button>
+            <button id="btn-hq-zoom-fit" class="snes-btn snes-btn-sm hq-zoom-btn" type="button" title="Reset Zoom & Pan">FIT</button>
+          </div>
+        </div>
+        <aside id="workshop-right-slot" class="hq-drawer">
+          <div id="hq-drawer-top" class="hq-drawer-top"></div>
+          <section id="hq-santa-card" class="wood-panel hq-santa-card" aria-label="Santa Status Card"></section>
+        </aside>
+      </div>
+    `;
+    liveHqCanvas = document.getElementById('canvas-hq');
+    liveDeskCanvas = null;
+    liveWorldMapCanvas = null;
+    app.mountedHubLayout = 'workshop_stage';
+
+    bindHqCanvasInteractions(liveHqCanvas);
+    document.getElementById('btn-hq-zoom-out').addEventListener('click', () => {
+      playClick();
+      setHqZoom(app.hqCamera.zoom - 0.18);
+    });
+    document.getElementById('btn-hq-zoom-in').addEventListener('click', () => {
+      playClick();
+      setHqZoom(app.hqCamera.zoom + 0.18);
+    });
+    document.getElementById('btn-hq-zoom-fit').addEventListener('click', () => {
+      playClick();
+      resetHqCamera();
+    });
+  }
+
+  updateZoomPillLabel();
+  const forecast = forecastHearthRange(st);
+  const drawerTop = document.getElementById('hq-drawer-top');
+  if (stepId === 'workshop_helpers' || stepId === 'helpers') {
+    patchHqContextDrawer(drawerTop, st);
+  } else if (stepId === 'sleigh_route') {
+    patchSleighRoutePanel(drawerTop, st);
+  } else if (stepId === 'deliver') {
+    patchDeliverPanel(drawerTop, st, forecast);
+  }
+
+  patchSantaCard(st);
+}
+
+const SANTA_STAT_ABBR = {
+  smarts: 'SMT',
+  athletics: 'ATH',
+  charm: 'CHM',
+  endurance: 'END',
+};
+
+function patchSantaCard(st) {
+  const card = document.getElementById('hq-santa-card');
+  if (!card || !st) return;
+
+  const fed = Math.max(0, Math.min(100, Math.round(Number(st.santaHunger ?? 100))));
+  const fatigue = Math.max(0, Math.min(100, Math.round(Number(st.santaFatigue ?? 0))));
+  const isSick = Boolean(st.santaSick);
+  const statPts = Math.max(0, Math.floor(Number(st.santaStatPoints) || 0));
+  const stats = st.santaStats || { smarts: 6, athletics: 6, charm: 6, endurance: 6 };
+  const canFeed = (st.resources?.food || 0) >= 2 && (fed < 100 || fatigue > 0);
+  const santaName = st.santa?.name || 'Original Santa';
+
+  const statsHtml = SANTA_STAT_KEYS.map((key) => {
+    const val = Math.max(1, Math.min(10, Math.round(Number(stats[key] ?? 6))));
+    const showPlus = statPts > 0 && val < 10;
+    return `
+      <div class="santa-stat-cell">
+        <span>${SANTA_STAT_ABBR[key]} <strong>${val}</strong></span>
+        ${
+          showPlus
+            ? `<button type="button" class="snes-btn btn-stat-plus" data-upgrade-santa-stat="${esc(key)}" title="Upgrade ${esc(SANTA_STAT_LABELS[key])}">+</button>`
+            : ''
+        }
+      </div>
+    `;
+  }).join('');
+
+  card.innerHTML = `
+    <div class="santa-card-portrait-col">
+      <canvas id="canvas-santa-card" class="santa-card-canvas" width="68" height="68"></canvas>
+      ${st.mrsClaus ? '<div class="mrs-claus-pill">♥ MRS. CLAUS</div>' : ''}
+    </div>
+    <div class="santa-card-info">
+      <div class="santa-card-head">
+        <span class="santa-card-name">${esc(santaName)}</span>
+        ${isSick ? '<span class="santa-sick-badge">SICK!</span>' : ''}
+        ${statPts > 0 ? `<span class="santa-pts-badge">+${statPts} PT</span>` : ''}
+      </div>
+      <div class="santa-bar-row">
+        <span class="santa-bar-lbl">FED</span>
+        <div class="fatigue-track santa-bar-track">
+          <div class="fatigue-fill ${fed < 35 ? 'is-hot' : ''}" style="width:${fed}%;"></div>
+        </div>
+        <button id="btn-feed-santa" type="button" class="snes-btn btn-feed-snack" ${canFeed ? '' : 'disabled'}>FEED 2F</button>
+      </div>
+      <div class="santa-bar-row">
+        <span class="santa-bar-lbl">FAT</span>
+        <div class="fatigue-track santa-bar-track">
+          <div class="fatigue-fill ${fatigue >= 70 ? 'is-hot' : ''}" style="width:${fatigue}%;"></div>
+        </div>
+        <span class="santa-bar-val">${fatigue}%</span>
+      </div>
+      <div class="santa-stats-grid">${statsHtml}</div>
+    </div>
+  `;
+
+  liveSantaCardCanvas = card.querySelector('#canvas-santa-card');
+  if (liveSantaCardCanvas) {
+    const ctx = liveSantaCardCanvas.getContext('2d');
+    drawCharacterPortrait(
+      ctx,
+      68,
+      app.activePaletteKey,
+      { era: st.era, santaSick: Boolean(st.santaSick) },
+      true,
+      app.elapsedSec
+    );
+  }
+
+  const feedBtn = card.querySelector('#btn-feed-santa');
+  if (feedBtn && canFeed) {
+    feedBtn.addEventListener('click', () => {
+      playClick();
+      app.state = feedSantaSnack(app.state);
+      setBark(`Santa: "${app.state.lastNotice || 'Warm cocoa and gingerbread hit the spot!'}"`);
+      renderHub();
+    });
+  }
+
+  card.querySelectorAll('[data-upgrade-santa-stat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-upgrade-santa-stat');
+      playCoinClink();
+      app.state = upgradeSantaStat(app.state, key);
+      setBark(`Santa: "${app.state.lastNotice || 'Santa feels stronger!'}"`);
+      renderHub();
+    });
+  });
+}
+
+function patchHqContextDrawer(rightSlot, st) {
+  const tab = app.hqDrawerTab || 'room';
+  rightSlot.innerHTML = `
+    <div class="hq-drawer-tabs" role="tablist" aria-label="HQ Context Tabs">
+      <button type="button" class="snes-btn snes-btn-sm ${tab === 'room' ? 'is-active' : ''}" data-hq-tab="room">ROOM</button>
+      <button type="button" class="snes-btn snes-btn-sm ${tab === 'elves' ? 'is-active' : ''}" data-hq-tab="elves">ELVES</button>
+      <button type="button" class="snes-btn snes-btn-sm ${tab === 'toys' ? 'is-active' : ''}" data-hq-tab="toys">TOYS</button>
+    </div>
+    <div id="hq-drawer-body" class="hq-drawer-body"></div>
+  `;
+
+  rightSlot.querySelectorAll('[data-hq-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playClick();
+      app.hqDrawerTab = btn.getAttribute('data-hq-tab');
+      patchHqContextDrawer(rightSlot, app.state);
+    });
+  });
+
+  const body = document.getElementById('hq-drawer-body');
+  if (tab === 'room') {
+    patchRoomTab(body, st);
+  } else if (tab === 'elves') {
+    patchElvesTab(body, st);
+  } else {
+    patchToysTab(body, st);
+  }
+
+  if (app.hqFocusMode === 'drawer') {
+    applyHqDrawerFocus({ scroll: false });
+  }
+}
+
+function patchRoomTab(body, st) {
+  const { row, col } = app.hqCursor;
+  const cell = st.hq?.grid?.[row]?.[col] || { row, col, status: 'locked', type: null, level: 0, unlockEra: 2 };
+  const floorLabel = row === 0 ? 'SURFACE' : `FLOOR B${row}`;
+  const adj = getHqAdjacencyBonuses(st);
+
+  if (cell.status === 'surface') {
+    body.innerHTML = `
+      <div class="parchment-panel drawer-card">
+        <div class="panel-heading">SNOWY PINE GROVE · ${floorLabel}</div>
+        <div class="drawer-card-body">
+          <p class="drawer-note">North Pole surface pines flanking your Stables and Sleigh Bay. Walk Santa down the Lift to expand underground!</p>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (cell.status === 'locked') {
+    const reqEra = cell.unlockEra || (row >= 3 ? 3 : 2);
+    body.innerHTML = `
+      <div class="parchment-panel drawer-card">
+        <div class="panel-heading">DEEP PERMAFROST · ${floorLabel}</div>
+        <div class="drawer-card-body">
+          <p class="drawer-note"><strong>FROZEN SOLID — UNLOCKS IN AGE ${reqEra}.</strong></p>
+          <p class="drawer-note">Advance through Christmas chronicles to thaw deeper caverns for new facilities.</p>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (cell.status === 'excavatable') {
+    const cost = st.hq?.excavateCost || HQ_EXCAVATE_COST;
+    const canAfford = st.resources.materials >= cost;
+    body.innerHTML = `
+      <div class="parchment-panel drawer-card">
+        <div class="panel-heading">PERMAFROST ROCK · ${floorLabel}</div>
+        <div class="drawer-card-body">
+          <p class="drawer-note">Solid ice-bound rock ready for excavation. Clear this cavern to build a new HQ facility.</p>
+          <button id="btn-excavate-slot" type="button" class="wax-btn wax-btn-gold drawer-full-btn" ${canAfford ? '' : 'disabled'}>
+            EXCAVATE ROCK (${cost} MAT)
+          </button>
+          ${!canAfford ? `<div class="drawer-warn">Need ${cost} MAT (Have ${st.resources.materials}).</div>` : ''}
+        </div>
+      </div>
+    `;
+    const btn = body.querySelector('#btn-excavate-slot');
+    if (btn && canAfford) {
+      btn.addEventListener('click', () => {
+        playCoinClink();
+        app.state = excavateHqSlot(app.state, row, col);
+        walkSantaTo(row, col);
+        setBark(`Bram: "${app.state.lastNotice || 'Cavern excavated!'}"`);
+        renderHub();
+      });
+    }
+    return;
+  }
+
+  if (cell.status === 'empty') {
+    const selectedSize = HQ_ROOM_SIZES[app.selectedBuildSize] ? app.selectedBuildSize : 'small';
+    const sizeDef = HQ_ROOM_SIZES[selectedSize];
+    const sizeBtnsHtml = Object.values(HQ_ROOM_SIZES)
+      .map(
+        (sz) => `
+          <button type="button"
+            class="snes-btn snes-btn-sm ${selectedSize === sz.id ? 'is-active' : ''}"
+            data-build-size="${esc(sz.id)}">
+            ${esc(sz.label.toUpperCase())}
+          </button>`
+      )
+      .join('');
+
+    const buildable = Object.values(HQ_ROOM_TYPES).filter((r) => r.buildable);
+    const rowsHtml = buildable
+      .map((r) => {
+        const eraLocked = st.era < (r.minEra || 1);
+        const scaledCost = Math.max(1, Math.round((r.costMaterials || 5) * sizeDef.costMult));
+        const canAfford = !eraLocked && st.resources.materials >= scaledCost;
+        const adjPreview = previewBuildAdjacency(st, row, col, r.id);
+        const adjBadge =
+          adjPreview.length > 0
+            ? `<div class="adj-preview-pill">+ ${esc(adjPreview[0])}</div>`
+            : '';
+        return `
+          <div class="build-room-row">
+            <div class="build-room-info">
+              <div class="build-room-name">${esc(r.shortName)} ${eraLocked ? `<span class="drawer-lock-tag">AGE ${r.minEra}</span>` : ''}</div>
+              ${adjBadge}
+            </div>
+            <button type="button" class="snes-btn snes-btn-sm ${canAfford ? 'snes-btn-pine' : ''}" data-build-room="${esc(r.id)}" ${canAfford ? '' : 'disabled'}>
+              ${eraLocked ? 'LOCKED' : `BUILD (${scaledCost}W)`}
+            </button>
+          </div>
+        `;
+      })
+      .join('');
+
+    body.innerHTML = `
+      <div class="parchment-panel drawer-card drawer-card-fill">
+        <div class="panel-heading">BUILD FACILITY · ${floorLabel}</div>
+        <div class="size-selector-row" role="group" aria-label="Room Size Selector">
+          ${sizeBtnsHtml}
+        </div>
+        <div class="build-room-list">${rowsHtml}</div>
+      </div>
+    `;
+
+    body.querySelectorAll('[data-build-size]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        playClick();
+        app.selectedBuildSize = btn.getAttribute('data-build-size') || 'small';
+        patchRoomTab(body, app.state);
+      });
+    });
+
+    body.querySelectorAll('[data-build-room]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const roomType = btn.getAttribute('data-build-room');
+        playCoinClink();
+        app.state = buildHqRoom(app.state, row, col, roomType, selectedSize);
+        if (app.state.year <= 2) {
+          setBark('Hire a helper by their stats or click [NEXT] to drive the sleigh (SPACE/CLICK drops gifts)!');
+        } else {
+          setBark(`Workshop: "${app.state.lastNotice || 'Facility constructed!'}"`);
+        }
+        renderHub();
+      });
+    });
+    return;
+  }
+
+  // Built room (including lift)
+  const roomDef = HQ_ROOM_TYPES[cell.type] || { name: cell.type, shortName: cell.type, maxLevel: 1, upgradeCost: 6, desc: '' };
+  const isLift = cell.type === 'lift';
+  const lvl = Math.max(1, Number(cell.level) || 1);
+  const maxLvl = roomDef.maxLevel || 1;
+  const curSize = HQ_ROOM_SIZES[cell.size] ? cell.size : 'small';
+  const curSizeShort = curSize === 'large' ? 'L' : curSize === 'medium' ? 'M' : 'S';
+  const canUpgrade = !isLift && lvl < maxLvl;
+  const upgCost = (roomDef.upgradeCost || 6) + (lvl - 1) * 2;
+  const affordUpg = canUpgrade && st.resources.materials >= upgCost;
+
+  const roomAdjLinks = (adj.links || []).filter(
+    (l) =>
+      (l.from.row === row && l.from.col === col) ||
+      (l.to.row === row && l.to.col === col)
+  );
+  const adjHtml =
+    roomAdjLinks.length > 0
+      ? roomAdjLinks
+          .map((l) => `<div class="adj-active-pill">+ ${esc(l.label)}</div>`)
+          .join('')
+      : '';
+
+  const isQuarters = cell.type === 'quarters';
+  const santaFatigue = Math.max(0, Math.min(100, Math.round(Number(st.santaFatigue) || 0)));
+  const santaRestHtml = isQuarters
+    ? `
+      <div class="santa-rest-box">
+        <button id="btn-rest-santa" type="button" class="snes-btn snes-btn-pine snes-btn-sm drawer-full-btn" ${santaFatigue <= 0 && !st.santaSick ? 'disabled' : ''}>
+          ${santaFatigue <= 0 && !st.santaSick ? 'SANTA RESTED ✓' : 'REST SANTA IN QUARTERS'}
+        </button>
+      </div>
+    `
+    : '';
+
+  let liftUpgradeHtml = '';
+  if (isLift) {
+    if (st.hasElevator) {
+      liftUpgradeHtml = `<div class="adj-active-pill">PERMAFROST ELEVATOR ACTIVE ✓ (0 STAIR FATIGUE)</div>`;
+    } else if (st.era >= 3) {
+      const canElev = st.resources.materials >= 8;
+      liftUpgradeHtml = `
+        <button id="btn-upgrade-elevator" type="button" class="wax-btn wax-btn-gold drawer-full-btn" ${canElev ? '' : 'disabled'}>
+          UPGRADE TO ELEVATOR (8 WOOD)
+        </button>
+        <div class="drawer-note">Removes stair fatigue permanently when walking between floors.</div>
+      `;
+    } else {
+      liftUpgradeHtml = `<div class="drawer-note">Climbing stairs adds +3 Fatigue/floor. Permafrost Elevator unlocks in Age 3!</div>`;
+    }
+  }
+
+  let resizeConvertHtml = '';
+  if (!isLift) {
+    const baseCost = roomDef.costMaterials || 5;
+    const oldCost = Math.max(1, Math.round(baseCost * HQ_ROOM_SIZES[curSize].costMult));
+    const sizeRowBtns = ['small', 'medium', 'large']
+      .map((sz) => {
+        const lbl = sz === 'large' ? 'L' : sz === 'medium' ? 'M' : 'S';
+        const isCur = sz === curSize;
+        const newCost = Math.max(1, Math.round(baseCost * HQ_ROOM_SIZES[sz].costMult));
+        const diff = newCost - oldCost;
+        const canAffordSz = diff <= 0 || st.resources.materials >= diff;
+        const costTag = isCur ? '' : diff > 0 ? ` -${diff}W` : ` +${Math.round(Math.abs(diff) * 0.5)}W`;
+        return `
+          <button type="button"
+            class="snes-btn snes-btn-sm ${isCur ? 'is-active' : ''}"
+            data-resize-room="${esc(sz)}"
+            ${isCur || !canAffordSz ? 'disabled' : ''}>
+            ${lbl}${costTag}
+          </button>`;
+      })
+      .join('');
+
+    const convertOpts = Object.values(HQ_ROOM_TYPES)
+      .filter((r) => r.buildable && r.id !== cell.type && st.era >= (r.minEra || 1))
+      .map((r) => `<option value="${esc(r.id)}">${esc(r.shortName)}</option>`)
+      .join('');
+    const canConvert = st.resources.materials >= 3 && convertOpts.length > 0;
+
+    resizeConvertHtml = `
+      <div class="room-manage-row">
+        <span class="room-manage-lbl">SIZE</span>
+        <div class="room-size-btns">${sizeRowBtns}</div>
+      </div>
+      <div class="room-convert-row">
+        <select id="select-convert-room" class="snes-select" aria-label="Convert room type">
+          ${convertOpts}
+        </select>
+        <button id="btn-convert-room" type="button" class="snes-btn snes-btn-sm" ${canConvert ? '' : 'disabled'}>
+          CONVERT (3W)
+        </button>
+      </div>
+    `;
+  }
+
+  let assignHtml = '';
+  if (!isLift) {
+    const elfBtns = st.helpers
+      .map((h) => {
+        const here = h.roomCoord && h.roomCoord.row === row && h.roomCoord.col === col;
+        return `
+          <button type="button" class="snes-btn snes-btn-sm ${here ? 'is-active' : ''}" data-assign-elf="${esc(h.id)}">
+            ${esc(h.name)}${here ? ' ✓' : ''}
+          </button>
+        `;
+      })
+      .join('');
+    assignHtml = `
+      <div class="drawer-assign-section">
+        <div class="drawer-subhead">ASSIGN ELVES TO ROOM</div>
+        <div class="drawer-elf-chips">${elfBtns}</div>
+      </div>
+    `;
+  }
+
+  body.innerHTML = `
+    <div class="parchment-panel drawer-card drawer-card-fill">
+      <div class="panel-heading">${esc(roomDef.shortName.toUpperCase())} · ${isLift ? (st.hasElevator ? 'ELEVATOR' : 'STAIRS') : `LV.${lvl}/${maxLvl} · ${curSizeShort}`}</div>
+      <div class="drawer-card-body drawer-card-scroll">
+        <div class="drawer-note">${esc(roomDef.desc)}</div>
+        ${adjHtml}
+        ${liftUpgradeHtml}
+        ${
+          canUpgrade
+            ? `<button id="btn-upgrade-room" type="button" class="snes-btn snes-btn-primary snes-btn-sm drawer-full-btn" ${affordUpg ? '' : 'disabled'}>
+                UPGRADE TO LV.${lvl + 1} (${upgCost}W)
+              </button>`
+            : !isLift
+              ? `<div class="adj-active-pill">MAX LEVEL REACHED ✓</div>`
+              : ''
+        }
+        ${resizeConvertHtml}
+        ${santaRestHtml}
+        ${assignHtml}
+      </div>
+    </div>
+  `;
+
+  const elevBtn = body.querySelector('#btn-upgrade-elevator');
+  if (elevBtn && !elevBtn.disabled) {
+    elevBtn.addEventListener('click', () => {
+      playCoinClink();
+      app.state = upgradeShaftToElevator(app.state);
+      setBark(`Engineering: "${app.state.lastNotice || 'Permafrost Elevator installed!'}"`);
+      renderHub();
+    });
+  }
+
+  const upgBtn = body.querySelector('#btn-upgrade-room');
+  if (upgBtn && affordUpg) {
+    upgBtn.addEventListener('click', () => {
+      playCoinClink();
+      app.state = upgradeHqRoom(app.state, row, col);
+      setBark(`Workshop: "${app.state.lastNotice || 'Facility upgraded!'}"`);
+      renderHub();
+    });
+  }
+
+  body.querySelectorAll('[data-resize-room]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextSize = btn.getAttribute('data-resize-room');
+      playCoinClink();
+      app.state = resizeHqRoom(app.state, row, col, nextSize);
+      setBark(`Workshop: "${app.state.lastNotice || 'Room resized!'}"`);
+      renderHub();
+    });
+  });
+
+  const convBtn = body.querySelector('#btn-convert-room');
+  const convSel = body.querySelector('#select-convert-room');
+  if (convBtn && convSel && !convBtn.disabled) {
+    convBtn.addEventListener('click', () => {
+      const nextType = convSel.value;
+      playCoinClink();
+      app.state = convertHqRoom(app.state, row, col, nextType);
+      setBark(`Workshop: "${app.state.lastNotice || 'Room converted!'}"`);
+      renderHub();
+    });
+  }
+
+  const restBtn = body.querySelector('#btn-rest-santa');
+  if (restBtn && !restBtn.disabled) {
+    restBtn.addEventListener('click', () => {
+      playClick();
+      app.state = restSantaInQuarters(app.state);
+      setBark(`Santa: "${app.state.lastNotice || 'Warm cocoa by the hearth!'}"`);
+      renderHub();
+    });
+  }
+
+  body.querySelectorAll('[data-assign-elf]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playClick();
+      const eid = btn.getAttribute('data-assign-elf');
+      app.state = assignElfToRoom(app.state, eid, row, col);
+      setBark(`Roster: "${app.state.lastNotice || 'Elf reassigned!'}"`);
+      renderHub();
+    });
+  });
+}
+
+function patchElvesTab(body, st) {
+  const canHireFire = st.era >= 3 || Boolean(st.unlocks?.hireFire);
+  const bedCap = getDormitoryCapacity(st);
+  const atCap = st.helpers.length >= bedCap;
+  const candidates = getAvailableElfCandidates(st);
+
+  const elfCards = st.helpers
+    .map((h) => {
+      const rankLabel = ELF_RANKS[Math.min(ELF_RANKS.length - 1, Number(h.rank) || 0)] || 'Apprentice';
+      const stats = h.stats || { craft: 5, speed: 5, cheer: 5, stamina: 5 };
+      const fatigue = Math.max(0, Math.min(100, Math.round(Number(h.fatigue) || 0)));
+      const exhausted = fatigue >= 75;
+      const isConfirming = app.confirmReleaseElfId === h.id;
+      const isEditing = app.editingElfId === h.id;
+      const releaseBtn = canHireFire
+        ? `<button type="button" class="snes-btn btn-release-elf ${isConfirming ? 'is-confirm' : ''}" data-fire-elf="${esc(h.id)}" ${st.helpers.length <= 2 ? 'disabled' : ''}>${isConfirming ? 'SURE?' : 'X'}</button>`
+        : '';
+
+      const roleBtns = Object.values(ROLES)
+        .map(
+          (r) => `
+          <button type="button"
+            class="snes-btn snes-btn-sm ${h.role === r.id ? 'is-active' : ''}"
+            data-helper-id="${esc(h.id)}"
+            data-role-id="${esc(r.id)}">
+            ${esc(r.label.slice(0, 4))}
+          </button>`
+        )
+        .join('');
+
+      const nameRowHtml = isEditing
+        ? `
+          <div class="elf-rename-row">
+            <input id="input-rename-elf" class="snes-input elf-rename-input" type="text" maxlength="18" value="${esc(h.name)}" autocomplete="off" spellcheck="false" />
+            <button type="button" class="snes-btn snes-btn-pine elf-rename-btn" data-save-rename="${esc(h.id)}">✓</button>
+            <button type="button" class="snes-btn snes-btn-muted elf-rename-btn" data-cancel-rename="1">✕</button>
+          </div>
+        `
+        : `
+          <div class="xcom-elf-head">
+            <span class="xcom-elf-name">${esc(h.name)}</span>
+            <span class="xcom-elf-actions">
+              <button type="button" class="snes-btn btn-edit-elf" data-edit-elf="${esc(h.id)}">EDIT</button>
+              ${releaseBtn}
+            </span>
+          </div>
+        `;
+
+      return `
+        <div class="parchment-panel xcom-elf-card">
+          <div class="elf-card-row">
+            <canvas class="elf-portrait-canvas" width="52" height="52" data-elf-portrait="${esc(h.id)}"></canvas>
+            <div class="elf-card-details">
+              ${nameRowHtml}
+              <div class="xcom-elf-meta">${esc(h.country || 'North')} · ${esc(h.trait || 'Steady')} · ${esc(rankLabel)}</div>
+              <div class="xcom-elf-stats">C:${stats.craft} S:${stats.speed} Ch:${stats.cheer} St:${stats.stamina}</div>
+            </div>
+          </div>
+          <div class="xcom-elf-fatigue">
+            <span>${exhausted ? '<strong class="exhausted-tag">EXHAUSTED</strong>' : `FAT ${fatigue}%`}</span>
+            <div class="fatigue-track fatigue-track-inline">
+              <div class="fatigue-fill ${exhausted ? 'is-hot' : ''}" style="width:${fatigue}%;"></div>
+            </div>
+          </div>
+          <div class="helper-roles">${roleBtns}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const candRowsHtml =
+    candidates.length > 0
+      ? candidates
+          .map((cand) => {
+            const cost = cand.hireCostMaterials || 3;
+            const canAfford = !atCap && st.resources.materials >= cost;
+            const cs = cand.stats || { craft: 5, speed: 5, cheer: 5, stamina: 5 };
+            return `
+              <div class="parchment-panel hire-cand-row">
+                <canvas class="hire-portrait-canvas" width="44" height="44" data-cand-portrait="${esc(cand.id)}"></canvas>
+                <div class="hire-cand-info">
+                  <div class="hire-cand-name">${esc(cand.name)} · ${esc(cand.country || 'Guild')}</div>
+                  <div class="hire-cand-stats">C:${cs.craft} S:${cs.speed} Ch:${cs.cheer} St:${cs.stamina}</div>
+                </div>
+                <button type="button" class="snes-btn snes-btn-pine snes-btn-sm" data-hire-id="${esc(cand.id)}" ${canAfford ? '' : 'disabled'}>
+                  ${atCap ? 'FULL' : `HIRE ${cost}W`}
+                </button>
+              </div>
+            `;
+          })
+          .join('')
+      : `<div class="wood-panel hire-empty-note">ALL HIRING CAMP ELVES RECRUITED ✓</div>`;
+
+  body.innerHTML = `
+    <div class="wood-panel dorm-cap-bar">
+      <span>ELVES <strong>${st.helpers.length} / ${bedCap} BEDS</strong></span>
+      ${atCap ? '<span class="dorm-cap-warn">BUILD DORMITORY</span>' : '<span class="dorm-cap-ok">BEDS OPEN</span>'}
+    </div>
+    <div class="xcom-elves-list">
+      ${elfCards}
+      <div class="hire-camp-section">
+        <div class="hire-camp-head">HIRING CAMP (${candidates.length} READY)</div>
+        ${candRowsHtml}
+      </div>
+    </div>
+  `;
+
+  // Paint elf & candidate portraits immediately
+  drawElfDrawerPortraits(app.elapsedSec, app.activePaletteKey);
+
+  // Bind rename controls
+  body.querySelectorAll('[data-edit-elf]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playClick();
+      app.editingElfId = btn.getAttribute('data-edit-elf');
+      patchElvesTab(body, app.state);
+      const inp = body.querySelector('#input-rename-elf');
+      if (inp) {
+        inp.focus();
+        inp.select();
+      }
+    });
+  });
+
+  const commitRename = (eid) => {
+    const inp = body.querySelector('#input-rename-elf');
+    const nextName = inp ? inp.value.trim() : '';
+    app.editingElfId = null;
+    if (nextName) {
+      playClick();
+      app.state = renameElf(app.state, eid, nextName);
+      setBark(`Roster: "${app.state.lastNotice || 'Elf renamed!'}"`);
+    }
+    renderHub();
+  };
+
+  const saveRenameBtn = body.querySelector('[data-save-rename]');
+  if (saveRenameBtn) {
+    const eid = saveRenameBtn.getAttribute('data-save-rename');
+    saveRenameBtn.addEventListener('click', () => commitRename(eid));
+    const inp = body.querySelector('#input-rename-elf');
+    if (inp) {
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitRename(eid);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          app.editingElfId = null;
+          patchElvesTab(body, app.state);
+        }
+      });
+    }
+  }
+
+  const cancelRenameBtn = body.querySelector('[data-cancel-rename]');
+  if (cancelRenameBtn) {
+    cancelRenameBtn.addEventListener('click', () => {
+      playClick();
+      app.editingElfId = null;
+      patchElvesTab(body, app.state);
+    });
+  }
+
+  body.querySelectorAll('[data-helper-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playClick();
+      const hid = btn.getAttribute('data-helper-id');
+      const rid = btn.getAttribute('data-role-id');
+      app.state = assignHelper(app.state, hid, rid);
+      const helper = app.state.helpers.find((h) => h.id === hid);
+      setBark(`${helper?.name || 'Elf'}: "Switching shift to ${ROLES[rid]?.label || rid}, Santa!"`);
+      renderHub();
+    });
+  });
+
+  body.querySelectorAll('[data-fire-elf]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const hid = btn.getAttribute('data-fire-elf');
+      if (app.confirmReleaseElfId !== hid) {
+        playClick();
+        app.confirmReleaseElfId = hid;
+        if (app.confirmReleaseTimer) clearTimeout(app.confirmReleaseTimer);
+        const targetElf = app.state.helpers.find((h) => h.id === hid);
+        setBark(`Santa: "Click SURE? within 3s to release ${targetElf?.name || 'this elf'} (-4 morale)."`);
+        app.confirmReleaseTimer = setTimeout(() => {
+          app.confirmReleaseElfId = null;
+          app.confirmReleaseTimer = null;
+          if (app.screen === 'hub' && app.hqDrawerTab === 'elves') renderHub();
+        }, 3000);
+        renderHub();
+        return;
+      }
+      if (app.confirmReleaseTimer) {
+        clearTimeout(app.confirmReleaseTimer);
+        app.confirmReleaseTimer = null;
+      }
+      app.confirmReleaseElfId = null;
+      playGrumble();
+      app.state = fireElf(app.state, hid);
+      setBark(`Santa: "${app.state.lastNotice || 'Roster updated.'}"`);
+      renderHub();
+    });
+  });
+
+  body.querySelectorAll('[data-hire-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playCoinClink();
+      const cid = btn.getAttribute('data-hire-id');
+      app.state = hireElf(app.state, cid);
+      setBark(`Hiring Camp: "${app.state.lastNotice || 'New elf joined!'}"`);
+      renderHub();
+    });
+  });
+}
+
+function drawElfDrawerPortraits(time, pal) {
+  if (!app.state || app.mountedHubLayout !== 'workshop_stage' || app.hqDrawerTab !== 'elves') return;
+  const body = document.getElementById('hq-drawer-body');
+  if (!body) return;
+
+  body.querySelectorAll('[data-elf-portrait]').forEach((canvas) => {
+    const eid = canvas.getAttribute('data-elf-portrait');
+    const elf = (app.state.helpers || []).find((h) => h.id === eid);
+    if (!elf) return;
+    const ctx = canvas.getContext('2d');
+    drawCharacterPortrait(ctx, canvas.width, pal, elf, false, time);
+  });
+
+  const candidates = getAvailableElfCandidates(app.state);
+  body.querySelectorAll('[data-cand-portrait]').forEach((canvas) => {
+    const cid = canvas.getAttribute('data-cand-portrait');
+    const cand = candidates.find((c) => c.id === cid);
+    if (!cand) return;
+    const ctx = canvas.getContext('2d');
+    drawCharacterPortrait(ctx, canvas.width, pal, cand, false, time);
+  });
+}
+
+function patchToysTab(body, st) {
+  const stock = st.stock || { wood: 0, cloth: 0, gears: 0, magic: 0 };
+  const hasRdLab = (st.hq?.grid || []).some((row) =>
+    row.some((c) => c && c.status === 'built' && c.type === 'rd_lab')
+  );
+  const maxEra = st.era + (hasRdLab ? 1 : 0);
+
+  const recipeCards = PRESENT_RECIPES.map((rec) => {
+    const locked = rec.era > maxEra;
+    const costEntries = Object.entries(rec.cost);
+    const hasStock = costEntries.every(([k, qty]) => (Number(stock[k]) || 0) >= qty);
+    const canCraft = !locked && hasStock;
+    const costText = costEntries
+      .map(([k, qty]) => `${qty} ${k.slice(0, 1).toUpperCase() + k.slice(1)}`)
+      .join(' + ');
+
+    const bonusParts = [`+${rec.gifts} Gift`];
+    if (rec.beliefWarmth > 0) bonusParts.push(`+${Math.round(rec.beliefWarmth * 100)}% Warmth`);
+    else if (rec.beliefBonus > 0) bonusParts.push(`+${rec.beliefBonus} Belief`);
+    if (rec.cheerBonus > 0) bonusParts.push(`+${rec.cheerBonus}% Cheer`);
+    if (rec.mallReduction > 0) bonusParts.push(`-${rec.mallReduction}% Mall`);
+
+    return `
+      <div class="parchment-panel recipe-card">
+        <div class="recipe-head">
+          <span class="recipe-name">${esc(rec.name)}</span>
+          <button type="button" class="snes-btn snes-btn-sm ${canCraft ? 'snes-btn-pine' : ''}" data-craft-recipe="${esc(rec.id)}" ${canCraft ? '' : 'disabled'}>
+            ${locked ? `AGE ${rec.era}` : 'CRAFT'}
+          </button>
+        </div>
+        <div class="recipe-cost">${esc(costText)} → <strong>${esc(bonusParts.join(' · '))}</strong></div>
+      </div>
+    `;
+  }).join('');
+
+  let toybenchHtml = '';
+  if (st.year >= 2) {
+    const doneThisYear = app.craftCompletedYear === st.year;
+    const bonusPct = Math.round((doneThisYear ? app.craftPolishBonus : 0) * 100);
+    toybenchHtml = `
+      <button id="btn-open-toybench" type="button" class="snes-btn snes-btn-sm drawer-full-btn ${doneThisYear ? 'snes-btn-pine' : 'snes-btn-primary'}" ${doneThisYear ? 'disabled' : ''}>
+        ${doneThisYear ? `HAND-FINISHED (+${bonusPct}%) ✓` : 'HAND-FINISH TOYS (SKILL)'}
+      </button>
+    `;
+  }
+
+  body.innerHTML = `
+    <div class="stock-pill-bar wood-panel">
+      <span>WD <strong>${stock.wood || 0}</strong></span>
+      <span>CL <strong>${stock.cloth || 0}</strong></span>
+      <span>GR <strong>${stock.gears || 0}</strong></span>
+      <span>MG <strong>${stock.magic || 0}</strong></span>
+    </div>
+    <div class="recipe-list">${recipeCards}</div>
+    ${toybenchHtml}
+  `;
+
+  body.querySelectorAll('[data-craft-recipe]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rid = btn.getAttribute('data-craft-recipe');
+      playCoinClink();
+      app.state = craftPresentRecipe(app.state, rid);
+      setBark(`Toybench: "${app.state.lastNotice || 'Present crafted!'}"`);
+      renderHub();
+    });
+  });
+
+  const toybenchBtn = body.querySelector('#btn-open-toybench');
+  if (toybenchBtn) {
+    toybenchBtn.addEventListener('click', () => {
+      unlockAudio();
+      playClick();
+      if (app.craftCompletedYear !== app.state.year) {
+        toybenchCtrl.open();
+      }
+    });
+  }
+}
+
+function patchSleighRoutePanel(rightSlot, st) {
+  const modeBtns = Object.values(DELIVERY_MODES)
+    .map(
+      (m) => `
+      <button type="button"
+        class="snes-btn ${st.preFlight.deliveryMode === m.id ? 'is-active' : ''}"
+        data-delivery-mode="${esc(m.id)}">
+        ${esc(m.id === 'solo' ? 'SOLO SANTA' : 'SPLIT ELVES')}
+      </button>`
+    )
+    .join('');
+
+  const tuneBtns = Object.values(SLEIGH_TUNES)
+    .map(
+      (t) => `
+      <button type="button"
+        class="snes-btn ${st.preFlight.sleighTune === t.id ? 'is-active' : ''}"
+        data-sleigh-tune="${esc(t.id)}">
+        ${esc(t.id.toUpperCase())}
+      </button>`
+    )
+    .join('');
+
+  const activeMode = DELIVERY_MODES[st.preFlight.deliveryMode] || DELIVERY_MODES.solo;
+  const activeTune = SLEIGH_TUNES[st.preFlight.sleighTune] || SLEIGH_TUNES.balanced;
+
+  rightSlot.innerHTML = `
+    <div class="parchment-panel preflight-panel" style="flex:1; justify-content:space-between;">
+      <div class="panel-heading">SLEIGH &amp; ROUTE STRATEGY</div>
+      ${
+        st.year === 2
+          ? '<div class="preflight-callout">YEAR 2 UNLOCK: Choose Solo vs. Split Squad &amp; Sleigh Runners!</div>'
+          : ''
+      }
+      <div class="preflight-row">
+        <span class="preflight-label">DELIVERY ROUTE:</span>
+        <div class="preflight-btn-group">${modeBtns}</div>
+        <div>${esc(activeMode.desc)}</div>
+      </div>
+      <div class="preflight-row">
+        <span class="preflight-label">SLEIGH RUNNERS:</span>
+        <div class="preflight-btn-group">${tuneBtns}</div>
+        <div>${esc(activeTune.desc)}</div>
+      </div>
+      <div style="padding-top:8px; border-top:2px solid var(--npm-outline);">
+        <strong>Reindeer Stamina:</strong> ${Math.round(st.reindeerStamina ?? 100)}%
+      </div>
+    </div>
+  `;
+
+  rightSlot.querySelectorAll('[data-delivery-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playClick();
+      const mode = btn.getAttribute('data-delivery-mode');
+      app.state = setPreFlight(app.state, { deliveryMode: mode });
+      setBark(
+        mode === 'solo'
+          ? 'Santa: "I will fly solo tonight — pure Christmas wonder."'
+          : 'Bram: "Split squad ready! We will cover extra rooftops."'
+      );
+      renderHub();
+    });
+  });
+
+  rightSlot.querySelectorAll('[data-sleigh-tune]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playClick();
+      const tune = btn.getAttribute('data-sleigh-tune');
+      app.state = setPreFlight(app.state, { sleighTune: tune });
+      setBark(`Santa: "Runners tuned to ${tune.toUpperCase()} for tonight's snow."`);
+      renderHub();
+    });
+  });
+
+  applySleighFocus({ scroll: false });
+}
+
+function patchDeliverPanel(rightSlot, st, forecast) {
+  const preflightUnlocked = Boolean(st.unlocks?.preflight);
+  const unread = getUnreadLetterCount(st);
+
+  let inlineSleighHtml = '';
+  if (preflightUnlocked) {
+    const modeBtns = Object.values(DELIVERY_MODES)
+      .map(
+        (m) => `
+        <button type="button"
+          class="snes-btn snes-btn-sm ${st.preFlight.deliveryMode === m.id ? 'is-active' : ''}"
+          data-delivery-mode="${esc(m.id)}">
+          ${esc(m.id === 'solo' ? 'SOLO' : 'SPLIT')}
+        </button>`
+      )
+      .join('');
+    const tuneBtns = Object.values(SLEIGH_TUNES)
+      .map(
+        (t) => `
+        <button type="button"
+          class="snes-btn snes-btn-sm ${st.preFlight.sleighTune === t.id ? 'is-active' : ''}"
+          data-sleigh-tune="${esc(t.id)}">
+          ${esc(t.id.toUpperCase())}
+        </button>`
+      )
+      .join('');
+    inlineSleighHtml = `
+      <div class="parchment-panel preflight-panel" style="padding:8px 10px; gap:6px;">
+        <div class="preflight-btn-group">${modeBtns}</div>
+        <div class="preflight-btn-group">${tuneBtns}</div>
+      </div>
+    `;
+  }
+
+  const warnText =
+    st.unlocks?.desk && unread > 0
+      ? `<span style="color:var(--npm-gold);">${unread} UNSTAMPED LETTER${unread > 1 ? 'S' : ''}</span>`
+      : `<span>STAMINA: <strong>${Math.round(st.reindeerStamina ?? 100)}%</strong></span>`;
+
+  rightSlot.innerHTML = `
+    <div class="wood-panel deliver-stage-panel">
+      <div>
+        <div class="panel-heading" style="margin-bottom:8px;">CHRISTMAS EVE DEPARTURE</div>
+        <div class="launch-summary">
+          <span>SACK: <strong>${forecast.projectedGifts} GIFTS</strong></span>
+          ${warnText}
+        </div>
+      </div>
+      ${inlineSleighHtml}
+      <div class="launch-btn-stack">
+        <button id="btn-launch-manual" class="wax-btn wax-btn-crimson" type="button">
+          FLY &amp; DROP YOURSELF
+          <span class="btn-sub">CHIMNEY SKILL · UP TO +20% BELIEF</span>
+        </button>
+        <button id="btn-launch-sim" class="wax-btn wax-btn-pine" type="button">
+          SIMULATE RUN (3s)
+          <span class="btn-sub">FAST ELIFOOT BALLPARK TICKER</span>
+        </button>
+      </div>
+    </div>
+  `;
+
+  if (preflightUnlocked) {
+    rightSlot.querySelectorAll('[data-delivery-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        playClick();
+        app.state = setPreFlight(app.state, { deliveryMode: btn.getAttribute('data-delivery-mode') });
+        renderHub();
+      });
+    });
+    rightSlot.querySelectorAll('[data-sleigh-tune]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        playClick();
+        app.state = setPreFlight(app.state, { sleighTune: btn.getAttribute('data-sleigh-tune') });
+        renderHub();
+      });
+    });
+  }
+
+  const manualBtn = document.getElementById('btn-launch-manual');
+  if (manualBtn) {
+    manualBtn.classList.add('snes-focused');
+    manualBtn.addEventListener('click', () => {
+      unlockAudio();
+      playSleighBell();
+      climaxCtrl.startManual();
+    });
+  }
+
+  document.getElementById('btn-launch-sim').addEventListener('click', () => {
+    unlockAudio();
+    playSleighBell();
+    climaxCtrl.startSimulate();
+  });
+}
+
+/* --- VIEW: LETTERS & JUDGE (CONTROL YOURSELF vs. SIMULATE / DELEGATE) --- */
+
+function mountOrPatchDeskStage(st) {
+  const letters = st.letters || [];
+  if (letters.length === 0) {
+    app.mountedHubLayout = null;
+    liveDeskCanvas = null;
+    hubMain.innerHTML = `
+      <div class="parchment-panel" style="padding:18px;">
+        <strong>No letters on Santa's Desk this winter.</strong> Click NEXT to prepare the sleigh.
+      </div>
+    `;
+    return;
+  }
+
+  let active = letters.find((l) => l.instanceId === app.selectedLetterId);
+  if (!active) {
+    active = letters.find((l) => !l.verdict) || letters[0];
+    app.selectedLetterId = active.instanceId;
+  }
+
+  if (
+    app.mountedHubLayout !== 'desk_stage' ||
+    !liveDeskCanvas ||
+    !document.getElementById('desk-queue-slot')
+  ) {
+    hubMain.innerHTML = `
+      <div class="desk-grid">
+        <aside id="desk-queue-slot" class="wood-panel desk-queue"></aside>
+        <div class="desk-stage">
+          <div class="wood-frame desk-canvas-wrap">
+            <canvas id="canvas-desk" width="920" height="460"></canvas>
+          </div>
+          <div id="desk-stamp-slot" class="wood-panel desk-stamp-bar"></div>
+        </div>
+      </div>
+    `;
+    liveDeskCanvas = document.getElementById('canvas-desk');
+    liveHqCanvas = null;
+    liveWorldMapCanvas = null;
+    app.mountedHubLayout = 'desk_stage';
+  }
+
+  const unreadCount = getUnreadLetterCount(st);
+  const queueHtml = letters
+    .map((l) => {
+      const isSelected = l.instanceId === active.instanceId;
+      const badgeCls =
+        l.verdict === 'nice' ? 'verdict-nice' : l.verdict === 'coal' ? 'verdict-coal' : 'verdict-pending';
+      const badgeText = l.verdict ? l.verdict.toUpperCase() : 'UNREAD';
+      return `
+        <button type="button" class="snes-btn letter-tab ${isSelected ? 'is-active' : ''}" data-letter-id="${esc(l.instanceId)}">
+          <span>${esc(l.sender.split('(')[0].trim())}</span>
+          <span class="verdict-tag ${badgeCls}">${badgeText}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  const queueSlot = document.getElementById('desk-queue-slot');
+  queueSlot.innerHTML = `
+    <div class="panel-heading">WINTER MAILBAG (${letters.length})</div>
+    ${queueHtml}
+    <div class="desk-delegate-box">
+      <div style="font-weight:700; color:var(--npm-gold);">CONTROL OR DELEGATE</div>
+      <button id="btn-delegate-letters" class="snes-btn snes-btn-pine snes-btn-sm" type="button" ${unreadCount === 0 ? 'disabled' : ''}>
+        ${unreadCount > 0 ? `SIMULATE / DELEGATE (${unreadCount})` : 'ALL LETTERS STAMPED'}
+      </button>
+    </div>
+  `;
+
+  queueSlot.querySelectorAll('[data-letter-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playClick();
+      app.selectedLetterId = btn.getAttribute('data-letter-id');
+      app.stampAnim = null;
+      renderHub();
+    });
+  });
+
+  const delegateBtn = document.getElementById('btn-delegate-letters');
+  if (delegateBtn && unreadCount > 0) {
+    delegateBtn.addEventListener('click', () => {
+      unlockAudio();
+      playStamp(true);
+      let nextSt = app.state;
+      let count = 0;
+      for (const l of nextSt.letters) {
+        if (!l.verdict) {
+          // Clerks stamp based on sensible intuition (heirloom nice, clear mischief coal, else nice)
+          const clerkVerdict = l.trueAlignment === 'naughty' ? 'coal' : 'nice';
+          nextSt = stampLetter(nextSt, l.instanceId, clerkVerdict);
+          count += 1;
+        }
+      }
+      app.state = nextSt;
+      setBark(`Marta: "Clerks sealed ${count} remaining letter${count === 1 ? '' : 's'} — mailbag ready!"`);
+      renderHub();
+    });
+  }
+
+  // Note: Duplicate `Clue:` line removed (ELF NOTE is already drawn diegetically on the parchment canvas!)
+  const stampSlot = document.getElementById('desk-stamp-slot');
+  stampSlot.innerHTML = `
+    <div>
+      <strong>${esc(active.sender)}</strong> · Demand: <strong>${active.giftDemand} Gift${active.giftDemand > 1 ? 's' : ''}</strong><br/>
+      <span>CONTROL YOURSELF: Slam Wax Seal on Parchment</span>
+    </div>
+    <div class="desk-stamp-actions">
+      <button id="btn-stamp-nice" class="wax-btn wax-btn-pine" type="button">
+        STAMP NICE <span class="keycap-hint">[N]</span>
+        <span class="btn-sub">APPROVE GIFT</span>
+      </button>
+      <button id="btn-stamp-coal" class="wax-btn wax-btn-crimson" type="button">
+        STAMP COAL <span class="keycap-hint">[C]</span>
+        <span class="btn-sub">DENY &amp; WARN</span>
+      </button>
+    </div>
+  `;
+
+  document.getElementById('btn-stamp-nice').addEventListener('click', () => stampActiveLetter('nice'));
+  document.getElementById('btn-stamp-coal').addEventListener('click', () => stampActiveLetter('coal'));
+}
+
+function stampActiveLetter(verdict) {
+  const st = app.state;
+  if (!st || app.screen !== 'hub' || app.activeStepId !== 'letters') return;
+  const letters = st.letters || [];
+  if (letters.length === 0) return;
+
+  const active =
+    letters.find((l) => l.instanceId === app.selectedLetterId) ||
+    letters.find((l) => !l.verdict) ||
+    letters[0];
+  if (!active) return;
+
+  const isNice = verdict === 'nice';
+  unlockAudio();
+  playStamp(isNice);
+  app.state = stampLetter(app.state, active.instanceId, verdict);
+  setBark(
+    isNice
+      ? `Santa: "Wax sealed NICE for ${active.sender.split('(')[0].trim()}!"`
+      : `Santa: "Coal stamped for ${active.sender.split('(')[0].trim()}. Let's hope they learn."`
+  );
+
+  const now = performance.now();
+  app.stampAnim = {
+    letterId: active.instanceId,
+    decision: verdict,
+    hitStopUntil: now + 60,
+    startTime: now + 60,
+    progress: 0.05,
+  };
+
+  renderTopBar(hubTopbar, app.state, true);
+  renderAlmanacBar(app.state);
+
+  const stampedId = active.instanceId;
+  setTimeout(() => {
+    if (app.screen === 'hub' && app.activeStepId === 'letters' && app.selectedLetterId === stampedId) {
+      const nextUnread = app.state.letters.find((l) => !l.verdict);
+      if (nextUnread) {
+        app.selectedLetterId = nextUnread.instanceId;
+        app.stampAnim = null;
+      }
+      renderHub();
+    }
+  }, 440);
+}
+
+/* --- VIEW: WORLD MAP (AGE 3+ CARMEN SANDIEGO ROUTE & COUNTRY VIGNETTES) --- */
+
+function mountOrPatchWorldMapStage(st) {
+  const regions = st.regions || [];
+  if (
+    app.mountedHubLayout !== 'world_stage' ||
+    !liveWorldMapCanvas ||
+    !document.getElementById('world-regions-slot')
+  ) {
+    hubMain.innerHTML = `
+      <div class="world-grid">
+        <div class="world-left">
+          <div class="wood-frame world-canvas-wrap">
+            <canvas id="canvas-world-map" width="700" height="460"></canvas>
+          </div>
+          <div id="world-summary-slot" class="wood-panel world-summary-bar"></div>
+        </div>
+        <div id="world-regions-slot" class="world-regions-list"></div>
+      </div>
+    `;
+    liveWorldMapCanvas = document.getElementById('canvas-world-map');
+    liveHqCanvas = null;
+    liveDeskCanvas = null;
+    app.mountedHubLayout = 'world_stage';
+
+    liveWorldMapCanvas.addEventListener('click', (e) => {
+      if (!app.state || !Array.isArray(app.state.regions)) return;
+      const rect = liveWorldMapCanvas.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+      let closest = null;
+      let bestDist = 0.09;
+      for (const reg of app.state.regions) {
+        const d = Math.hypot(reg.x - nx, reg.y - ny);
+        if (d < bestDist) {
+          bestDist = d;
+          closest = reg;
+        }
+      }
+      if (closest) {
+        playClick();
+        app.state = selectFocusRegion(app.state, closest.id);
+        setBark(`Navigator: "Priority sleigh lane locked on ${closest.name} (${closest.tradition})!"`);
+        renderHub();
+      }
+    });
+  }
+
+  const focusReg = regions.find((r) => r.id === st.focusRegionId) || regions[0];
+  const festivalUsed = Boolean(st.festivalUsedThisYear);
+  const canFundFestival = !festivalUsed && st.resources.materials >= 10;
+  const summarySlot = document.getElementById('world-summary-slot');
+  summarySlot.innerHTML = `
+    <span>PRIORITY: <strong style="color:var(--npm-gold);">${esc(focusReg?.name || 'None')}</strong>${
+      st.era >= 4
+        ? ` · MALL <strong style="color:${st.mallPressure >= 45 ? 'var(--npm-crimsonBright)' : 'var(--npm-gold)'};">${Math.round(st.mallPressure || 0)}%</strong>`
+        : ''
+    }</span>
+    <button id="btn-fund-festival" type="button"
+      class="snes-btn snes-btn-sm ${festivalUsed ? 'snes-btn-pine' : canFundFestival ? 'snes-btn-primary' : ''}"
+      ${!canFundFestival ? 'disabled' : ''}>
+      ${festivalUsed ? 'FESTIVAL FUNDED! ✓' : 'FUND WINTER FESTIVAL (10 MAT)'}
+    </button>
+  `;
+
+  const festivalBtn = document.getElementById('btn-fund-festival');
+  if (festivalBtn && canFundFestival) {
+    festivalBtn.addEventListener('click', () => {
+      unlockAudio();
+      app.state = fundWinterFestival(app.state);
+      playEraFanfare();
+      setBark(`Festival: "${app.state.lastNotice || 'Winter Festival hosted!'}"`);
+      renderHub();
+    });
+  }
+
+  const regionsSlot = document.getElementById('world-regions-slot');
+  regionsSlot.innerHTML = regions
+    .map((r) => {
+      const isFocus = r.id === st.focusRegionId;
+      const mallHot = r.mallPressure >= 45;
+      return `
+        <article class="parchment-panel region-card ${isFocus ? 'is-priority' : ''}">
+          <div class="region-head">
+            <span class="region-name">${esc(r.name)}</span>
+            <span class="region-tradition">${esc(r.tradition)}</span>
+          </div>
+          <div class="region-flavor">${esc(r.flavor)}</div>
+          ${r.focusBonusLabel ? `<div class="region-bonus">★ ${esc(r.focusBonusLabel)}</div>` : ''}
+          <div class="region-footer">
+            <div class="region-metrics">
+              <span>BELIEF ${Math.round(r.belief)}%</span>
+              <span class="${mallHot ? 'mall-hot' : ''}">MALL ${Math.round(r.mallPressure)}%</span>
+            </div>
+            <button type="button"
+              class="snes-btn snes-btn-sm ${isFocus ? 'snes-btn-pine' : 'snes-btn-primary'}"
+              data-focus-region="${esc(r.id)}"
+              ${isFocus ? 'disabled' : ''}>
+              ${isFocus ? 'PRIORITY ROUTE' : 'SET PRIORITY REGION'}
+            </button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  regionsSlot.querySelectorAll('[data-focus-region]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rid = btn.getAttribute('data-focus-region');
+      playClick();
+      app.state = selectFocusRegion(app.state, rid);
+      const pickedIdx = app.state.regions.findIndex((r) => r.id === rid);
+      if (pickedIdx >= 0) app.worldFocusIndex = pickedIdx;
+      const picked = app.state.regions.find((r) => r.id === rid);
+      setBark(`Santa: "Setting priority visit to ${picked?.name || rid} (${picked?.tradition || ''})!"`);
+      renderHub();
+    });
+  });
+
+  applyWorldRegionFocus({ scroll: false });
+}
+
+/* --- VIEW: WORKSHOP UPGRADES (2x2 AGE 2-3 / 3x2 AGE 4+ SPLIT CARDS — ZERO SCROLL) --- */
+
+function mountOrPatchUpgradesStage(st) {
+  liveHqCanvas = null;
+  liveDeskCanvas = null;
+  liveWorldMapCanvas = null;
+  app.mountedHubLayout = 'upgrades_stage';
+
+  const visibleUpgrades = UPGRADES.filter((u) => (u.minEra || 2) <= st.era);
+  const isEra4Grid = visibleUpgrades.length > 4;
+
+  const cards = visibleUpgrades
+    .map((u) => {
+      const owned = st.upgrades.includes(u.id);
+      const canAfford = st.resources.materials >= u.costMaterials;
+      const isEra4Card = (u.minEra || 2) >= 4;
+      return `
+        <article class="split-card">
+          <header class="split-card-header">
+            <span>${esc(u.name)}${isEra4Card ? '<span class="era4-badge">AGE 4</span>' : ''}</span>
+            <span>${u.costMaterials} MAT</span>
+          </header>
+          <div class="split-card-cols">
+            <div class="split-col split-col-boost">
+              <span class="split-tag-boost">+ BOOST</span>
+              <div>${esc(u.boostText)}</div>
+            </div>
+            <div class="split-col split-col-penalty">
+              <span class="split-tag-penalty">- TRADE-OFF</span>
+              <div>${esc(u.disadvantageText)}</div>
+            </div>
+          </div>
+          <footer class="split-card-footer">
+            <span>${owned ? 'ACTIVE' : canAfford ? 'READY' : 'NEED MAT'}</span>
+            <button type="button"
+              class="snes-btn snes-btn-sm ${owned ? 'snes-btn-pine' : canAfford ? 'snes-btn-primary' : ''}"
+              data-buy-upgrade="${esc(u.id)}"
+              ${owned || !canAfford ? 'disabled' : ''}>
+              ${owned ? 'BUILT' : `BUILD (${u.costMaterials})`}
+            </button>
+          </footer>
+        </article>
+      `;
+    })
+    .join('');
+
+  let toyLineBannerHtml = '';
+  if (st.era >= 3) {
+    const curTierNum = Math.max(1, Math.min(3, Math.floor(Number(st.toyTier) || 1)));
+    const curTier = TOY_TIERS[curTierNum] || TOY_TIERS[1];
+    const nextTier = curTierNum < 3 ? TOY_TIERS[curTierNum + 1] : null;
+    const cost = nextTier ? nextTier.upgradeCostMaterials || 12 : 0;
+    const canEvolve = Boolean(nextTier) && st.resources.materials >= cost;
+    const tierPath = [1, 2, 3]
+      .map((n) => (n === curTierNum ? `<strong>${esc(TOY_TIERS[n].name)}</strong>` : esc(TOY_TIERS[n].name)))
+      .join(' → ');
+    const bonusSummary = nextTier
+      ? `NEXT: -${nextTier.mallCounterPerYear}%/yr Mall Pressure & +${Math.round((nextTier.magicMult - 1) * 100)}% Belief Warmth`
+      : `MAX TIER: -${curTier.mallCounterPerYear}%/yr Mall Pressure & +${Math.round((curTier.magicMult - 1) * 100)}% Belief Warmth`;
+
+    toyLineBannerHtml = `
+      <div class="wood-panel toyline-banner">
+        <div class="toyline-meta">
+          <div class="toyline-title">TOY LINE TIER ${curTierNum}/3 — ${esc(bonusSummary)}</div>
+          <div class="toyline-tiers">${tierPath}</div>
+        </div>
+        <button id="btn-evolve-toy-line" type="button"
+          class="snes-btn snes-btn-sm ${!nextTier ? 'snes-btn-pine' : canEvolve ? 'snes-btn-primary' : ''}"
+          ${!canEvolve ? 'disabled' : ''}>
+          ${nextTier ? `EVOLVE TOY LINE (${cost} MAT)` : 'HEIRLOOM MAX ✓'}
+        </button>
+      </div>
+    `;
+  }
+
+  hubMain.innerHTML = `
+    <div class="upgrades-stage-wrap">
+      ${toyLineBannerHtml}
+      <div class="upgrades-grid ${isEra4Grid ? 'is-era4' : ''}">${cards}</div>
+    </div>
+  `;
+
+  const evolveBtn = document.getElementById('btn-evolve-toy-line');
+  if (evolveBtn && !evolveBtn.disabled) {
+    evolveBtn.addEventListener('click', () => {
+      unlockAudio();
+      app.state = evolveToyLine(app.state);
+      playEraFanfare();
+      setBark(`Workshop: "${app.state.lastNotice || 'Toy Line evolved!'}"`);
+      renderHub();
+    });
+  }
+
+  hubMain.querySelectorAll('[data-buy-upgrade]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const uid = btn.getAttribute('data-buy-upgrade');
+      app.state = buyUpgrade(app.state, uid);
+      if (uid === 'toy_robots' && app.state.robotUnrest) {
+        playGrumble();
+      } else {
+        playCoinClink();
+      }
+      const upg = UPGRADES.find((u) => u.id === uid);
+      setBark(`Bram: "Built ${upg?.name || 'upgrade'}! Mind the trade-off, Santa."`);
+      renderHub();
+    });
+  });
+
+  applyUpgradeFocus({ scroll: false });
+}
+
+/* ============================================================================
+ * 5. MODALS: TAB X-RAY LEDGER (EXACT G RATIO), SAVE SLOTS & OPTIONS
+ * ========================================================================== */
+
+function openXrayModal() {
+  if (!app.state) return;
+  app.xrayOpen = true;
+  modalXray.classList.remove('hidden');
+  renderXrayLedger(xrayBody, app.state, app.activePaletteKey);
+}
+
+function closeXrayModal() {
+  app.xrayOpen = false;
+  modalXray.classList.add('hidden');
+}
+
+btnCloseXray.addEventListener('click', () => {
+  playClick();
+  closeXrayModal();
+});
+
+/* ============================================================================
+ * 6. UNIFIED SNES CONTROLLER + KEYBOARD INPUT LAYER
+ * ========================================================================== */
+
+const HQ_DRAWER_TABS = ['room', 'elves', 'toys'];
+
+function clearSnesFocus(root = document) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  root.querySelectorAll('.snes-focused').forEach((el) => el.classList.remove('snes-focused'));
+}
+
+function getVisibleEnabledButtons(container) {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll('button:not(:disabled)')).filter(
+    (btn) => btn.offsetParent !== null
+  );
+}
+
+function applyHqDrawerFocus({ scroll = true } = {}) {
+  const rightSlot = document.getElementById('workshop-right-slot');
+  if (!rightSlot) return null;
+  clearSnesFocus(rightSlot);
+  if (app.hqFocusMode !== 'drawer') return null;
+
+  const body = rightSlot.querySelector('.hq-drawer-body');
+  const btns = getVisibleEnabledButtons(body);
+  if (btns.length === 0) {
+    // Highlight active tab so player sees they are in drawer mode and can cycle [ROOM]/[ELVES]/[TOYS]
+    const activeTabBtn = rightSlot.querySelector(`[data-hq-tab="${app.hqDrawerTab}"]`);
+    if (activeTabBtn) activeTabBtn.classList.add('snes-focused');
+    return null;
+  }
+
+  app.drawerFocusIndex = ((app.drawerFocusIndex % btns.length) + btns.length) % btns.length;
+  const target = btns[app.drawerFocusIndex];
+  target.classList.add('snes-focused');
+  if (scroll && typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  return target;
+}
+
+function applyWorldRegionFocus({ scroll = true } = {}) {
+  const regionsSlot = document.getElementById('world-regions-slot');
+  if (!regionsSlot) return null;
+  clearSnesFocus(regionsSlot);
+  const cards = Array.from(regionsSlot.querySelectorAll('.region-card'));
+  if (cards.length === 0) return null;
+  app.worldFocusIndex = ((app.worldFocusIndex % cards.length) + cards.length) % cards.length;
+  const target = cards[app.worldFocusIndex];
+  target.classList.add('snes-focused');
+  if (scroll && typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  return target;
+}
+
+function applyUpgradeFocus({ scroll = true } = {}) {
+  if (!hubMain) return null;
+  clearSnesFocus(hubMain);
+  const btns = Array.from(hubMain.querySelectorAll('#btn-evolve-toy-line, [data-buy-upgrade]')).filter(
+    (btn) => btn.offsetParent !== null
+  );
+  if (btns.length === 0) return null;
+  app.upgradeFocusIndex = ((app.upgradeFocusIndex % btns.length) + btns.length) % btns.length;
+  const target = btns[app.upgradeFocusIndex];
+  target.classList.add('snes-focused');
+  if (scroll && typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  return target;
+}
+
+function applySleighFocus({ scroll = true } = {}) {
+  const drawerTop = document.getElementById('hq-drawer-top');
+  if (!drawerTop) return null;
+  clearSnesFocus(drawerTop);
+  const btns = getVisibleEnabledButtons(drawerTop);
+  if (btns.length === 0) return null;
+  app.sleighFocusIndex = ((app.sleighFocusIndex % btns.length) + btns.length) % btns.length;
+  const target = btns[app.sleighFocusIndex];
+  target.classList.add('snes-focused');
+  if (scroll && typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  return target;
+}
+
+function stepHubAlmanacStage(dir) {
+  if (!app.state || app.screen !== 'hub') return false;
+  const steps = getInteractiveSteps(app.state);
+  const idx = steps.findIndex((s) => s.id === app.activeStepId);
+  const nextIdx = idx + (dir > 0 ? 1 : -1);
+  if (nextIdx < 0 || nextIdx >= steps.length) return false;
+  playPageTurn();
+  setActiveHubStep(steps[nextIdx].id);
+  return true;
+}
+
+function handleSnesAction(action, meta) {
+  const prevent = () => {
+    if (meta?.event) meta.event.preventDefault();
+  };
+
+  // 1. Title Screen
+  if (app.screen === 'title') {
+    if (action === 'confirm' || action === 'start') {
+      prevent();
+      handlePressStart();
+    }
+    return;
+  }
+
+  // 2. Main Menu (3 Visual Difficulty Cards + Create Your Santa)
+  if (app.screen === 'menu') {
+    const tab = menuCtrl.getTab();
+    if (tab === 'campaign') {
+      if (action === 'left') {
+        prevent();
+        menuCtrl.moveDifficultySelection(-1);
+      } else if (action === 'right') {
+        prevent();
+        menuCtrl.moveDifficultySelection(1);
+      } else if (action === 'confirm' || action === 'start') {
+        prevent();
+        menuCtrl.openSantaCreator();
+      }
+    } else if (tab === 'create_santa') {
+      if (action === 'up') {
+        prevent();
+        menuCtrl.moveCreatorCursor(-1);
+      } else if (action === 'down') {
+        prevent();
+        menuCtrl.moveCreatorCursor(1);
+      } else if (action === 'left') {
+        prevent();
+        menuCtrl.adjustFocusedCreatorStat(-1);
+      } else if (action === 'right') {
+        prevent();
+        menuCtrl.adjustFocusedCreatorStat(1);
+      } else if (action === 'confirm' || action === 'start') {
+        prevent();
+        menuCtrl.confirmCreatorAction();
+      } else if (action === 'cancel') {
+        prevent();
+        playClick();
+        menuCtrl.setTab('campaign');
+        menuCtrl.renderMenu();
+      }
+    }
+    return;
+  }
+
+  // 3. Global Cancel / Back closes open modals first (otherwise falls through to stage handlers!)
+  if (action === 'cancel') {
+    if (toybenchCtrl.isOpen()) {
+      prevent();
+      toybenchCtrl.close(false);
+      return;
+    }
+    if (app.xrayOpen) {
+      prevent();
+      closeXrayModal();
+      return;
+    }
+    if (menuCtrl.isSaveModalOpen()) {
+      prevent();
+      menuCtrl.closeSaveModal();
+      return;
+    }
+    if (menuCtrl.isOptionsModalOpen()) {
+      prevent();
+      menuCtrl.closeOptionsModal();
+      return;
+    }
+  }
+
+  // 4. Select (TAB / Gamepad Select) toggles X-Ray Ledger
+  if (
+    action === 'select' &&
+    app.state &&
+    (app.screen === 'hub' || app.screen === 'climax' || app.screen === 'debrief')
+  ) {
+    prevent();
+    if (app.xrayOpen) {
+      closeXrayModal();
+    } else {
+      openXrayModal();
+    }
+    return;
+  }
+
+  // 5. Toybench skill overlay confirm
+  if (toybenchCtrl.isOpen()) {
+    if (action === 'confirm') {
+      prevent();
+      toybenchCtrl.stamp();
+    }
+    return;
+  }
+
+  if (anyModalOpen()) return;
+
+  // 6. Climax manual chimney drop
+  if (app.screen === 'climax' && climaxCtrl.getMode() === 'manual') {
+    if (action === 'confirm') {
+      prevent();
+      climaxCtrl.dropGift();
+    }
+    return;
+  }
+
+  // 7. Dec 26 Chronicle debrief advance
+  if (app.screen === 'debrief') {
+    if (action === 'confirm' || action === 'start') {
+      prevent();
+      almanacCtrl.advanceToNextChristmas();
+    }
+    return;
+  }
+
+  // 8. Gameplay Hub
+  if (app.screen === 'hub' && app.state) {
+    // L / R (Q / E / Shoulder buttons) switch Advent Almanac stages
+    if (action === 'l') {
+      prevent();
+      stepHubAlmanacStage(-1);
+      return;
+    }
+    if (action === 'r') {
+      prevent();
+      stepHubAlmanacStage(1);
+      return;
+    }
+
+    const stepId = app.activeStepId;
+
+    // 8A. HQ Stage (workshop_helpers / helpers): Grid <-> Drawer two-level SNES navigation
+    if (stepId === 'workshop_helpers' || stepId === 'helpers') {
+      if (action === 'zoom_in') {
+        prevent();
+        setHqZoom(app.hqCamera.zoom + 0.16);
+        return;
+      }
+      if (action === 'zoom_out') {
+        prevent();
+        setHqZoom(app.hqCamera.zoom - 0.16);
+        return;
+      }
+
+      if (app.hqFocusMode === 'drawer') {
+        if (action === 'cancel') {
+          prevent();
+          playClick();
+          app.hqFocusMode = 'grid';
+          clearSnesFocus(document.getElementById('workshop-right-slot'));
+          return;
+        }
+        if (action === 'left' || action === 'right') {
+          prevent();
+          playClick();
+          const curIdx = Math.max(0, HQ_DRAWER_TABS.indexOf(app.hqDrawerTab));
+          const delta = action === 'right' ? 1 : -1;
+          app.hqDrawerTab = HQ_DRAWER_TABS[(curIdx + delta + HQ_DRAWER_TABS.length) % HQ_DRAWER_TABS.length];
+          app.drawerFocusIndex = 0;
+          const drawerTop = document.getElementById('hq-drawer-top');
+          if (drawerTop) patchHqContextDrawer(drawerTop, app.state);
+          applyHqDrawerFocus({ scroll: true });
+          return;
+        }
+        if (action === 'up' || action === 'down') {
+          prevent();
+          const rightSlot = document.getElementById('workshop-right-slot');
+          const body = rightSlot?.querySelector('.hq-drawer-body');
+          const btns = getVisibleEnabledButtons(body);
+          if (btns.length > 0) {
+            playClick();
+            const delta = action === 'down' ? 1 : -1;
+            app.drawerFocusIndex = (app.drawerFocusIndex + delta + btns.length) % btns.length;
+            applyHqDrawerFocus({ scroll: true });
+          }
+          return;
+        }
+        if (action === 'confirm') {
+          prevent();
+          const focusedBtn = applyHqDrawerFocus({ scroll: false });
+          if (focusedBtn && !focusedBtn.disabled) {
+            focusedBtn.click();
+          } else {
+            playGrumble();
+          }
+          return;
+        }
+        return;
+      }
+
+      // HQ 'grid' mode
+      if (action === 'up' || action === 'down' || action === 'left' || action === 'right') {
+        prevent();
+        const dr = action === 'up' ? -1 : action === 'down' ? 1 : 0;
+        const dc = action === 'left' ? -1 : action === 'right' ? 1 : 0;
+        const nextRow = Math.max(0, Math.min(3, app.hqCursor.row + dr));
+        const nextCol = Math.max(0, Math.min(4, app.hqCursor.col + dc));
+        if (nextRow !== app.hqCursor.row || nextCol !== app.hqCursor.col) {
+          playClick();
+          selectHqCell(nextRow, nextCol, { focusDrawer: false });
+        }
+        return;
+      }
+      if (action === 'confirm') {
+        prevent();
+        playClick();
+        app.hqFocusMode = 'drawer';
+        app.drawerFocusIndex = 0;
+        applyHqDrawerFocus({ scroll: true });
+        return;
+      }
+      if (action === 'cancel') {
+        prevent();
+        stepHubAlmanacStage(-1);
+        return;
+      }
+      return;
+    }
+
+    // 8B. Sleigh & Route Stage (Year 2)
+    if (stepId === 'sleigh_route') {
+      if (action === 'up' || action === 'down' || action === 'left' || action === 'right') {
+        prevent();
+        const drawerTop = document.getElementById('hq-drawer-top');
+        const btns = getVisibleEnabledButtons(drawerTop);
+        if (btns.length > 0) {
+          playClick();
+          const delta = action === 'down' || action === 'right' ? 1 : -1;
+          app.sleighFocusIndex = (app.sleighFocusIndex + delta + btns.length) % btns.length;
+          applySleighFocus({ scroll: true });
+        }
+        return;
+      }
+      if (action === 'confirm') {
+        prevent();
+        const focusedBtn = applySleighFocus({ scroll: false });
+        if (focusedBtn && !focusedBtn.disabled) focusedBtn.click();
+        return;
+      }
+      if (action === 'cancel') {
+        prevent();
+        stepHubAlmanacStage(-1);
+        return;
+      }
+      return;
+    }
+
+    // 8C. Santa's Desk (Letters): A = Stamp NICE, B = Stamp COAL (if letters remain, else step back)
+    if (stepId === 'letters') {
+      const letters = app.state.letters || [];
+      if ((action === 'up' || action === 'down') && letters.length > 0) {
+        prevent();
+        playClick();
+        const curIdx = Math.max(
+          0,
+          letters.findIndex((l) => l.instanceId === app.selectedLetterId)
+        );
+        const delta = action === 'down' ? 1 : -1;
+        const nextLetter = letters[(curIdx + delta + letters.length) % letters.length];
+        if (nextLetter) {
+          app.selectedLetterId = nextLetter.instanceId;
+          app.stampAnim = null;
+          renderHub();
+        }
+        return;
+      }
+      if (action === 'confirm') {
+        prevent();
+        const unread = getUnreadLetterCount(app.state);
+        if (unread > 0) {
+          const active = letters.find((l) => l.instanceId === app.selectedLetterId);
+          if (!active || active.verdict) {
+            const firstUnread = letters.find((l) => !l.verdict);
+            if (firstUnread) app.selectedLetterId = firstUnread.instanceId;
+          }
+          stampActiveLetter('nice');
+        } else {
+          stepHubAlmanacStage(1);
+        }
+        return;
+      }
+      if (action === 'cancel') {
+        prevent();
+        const unread = getUnreadLetterCount(app.state);
+        if (unread > 0) {
+          const active = letters.find((l) => l.instanceId === app.selectedLetterId);
+          if (!active || active.verdict) {
+            const firstUnread = letters.find((l) => !l.verdict);
+            if (firstUnread) app.selectedLetterId = firstUnread.instanceId;
+          }
+          stampActiveLetter('coal');
+        } else {
+          stepHubAlmanacStage(-1);
+        }
+        return;
+      }
+      if (action === 'left' || action === 'right') {
+        prevent();
+        stepHubAlmanacStage(action === 'right' ? 1 : -1);
+        return;
+      }
+      return;
+    }
+
+    // 8D. World Map: Up/Down cycles 5 regions, A selects priority region (or funds festival if already selected)
+    if (stepId === 'world_map') {
+      const regions = app.state.regions || [];
+      if ((action === 'up' || action === 'down') && regions.length > 0) {
+        prevent();
+        playClick();
+        const delta = action === 'down' ? 1 : -1;
+        app.worldFocusIndex = (app.worldFocusIndex + delta + regions.length) % regions.length;
+        applyWorldRegionFocus({ scroll: true });
+        return;
+      }
+      if (action === 'confirm' && regions.length > 0) {
+        prevent();
+        const idx = ((app.worldFocusIndex % regions.length) + regions.length) % regions.length;
+        const targetReg = regions[idx];
+        if (!targetReg) return;
+
+        if (targetReg.id !== app.state.focusRegionId) {
+          playClick();
+          app.state = selectFocusRegion(app.state, targetReg.id);
+          setBark(`Santa: "Setting priority visit to ${targetReg.name} (${targetReg.tradition})!"`);
+          renderHub();
+        } else if (!app.state.festivalUsedThisYear && app.state.resources.materials >= 10) {
+          unlockAudio();
+          app.state = fundWinterFestival(app.state);
+          playEraFanfare();
+          setBark(`Festival: "${app.state.lastNotice || 'Winter Festival hosted!'}"`);
+          renderHub();
+        } else {
+          playGrumble();
+          setBark(
+            app.state.festivalUsedThisYear
+              ? 'Festival: "Winter Festival already hosted this year!"'
+              : 'Festival: "Need 10 MAT to fund a Winter Festival."'
+          );
+        }
+        return;
+      }
+      if (action === 'cancel') {
+        prevent();
+        stepHubAlmanacStage(-1);
+        return;
+      }
+      if (action === 'left' || action === 'right') {
+        prevent();
+        stepHubAlmanacStage(action === 'right' ? 1 : -1);
+        return;
+      }
+      return;
+    }
+
+    // 8E. Upgrades: D-Pad steps through visible upgrade/evolve buttons with .snes-focused, A clicks focused card
+    if (stepId === 'upgrades') {
+      if (action === 'up' || action === 'down' || action === 'left' || action === 'right') {
+        prevent();
+        const btns = Array.from(hubMain.querySelectorAll('#btn-evolve-toy-line, [data-buy-upgrade]')).filter(
+          (btn) => btn.offsetParent !== null
+        );
+        if (btns.length > 0) {
+          playClick();
+          const hasEvolve = btns[0]?.id === 'btn-evolve-toy-line';
+          const gridCols = hubMain.querySelector('.upgrades-grid.is-era4') ? 3 : 2;
+          let idx = ((app.upgradeFocusIndex % btns.length) + btns.length) % btns.length;
+          if (action === 'left') {
+            idx = (idx - 1 + btns.length) % btns.length;
+          } else if (action === 'right') {
+            idx = (idx + 1) % btns.length;
+          } else if (action === 'down') {
+            if (hasEvolve && idx === 0) idx = Math.min(1, btns.length - 1);
+            else idx = (idx + gridCols) % btns.length;
+          } else if (action === 'up') {
+            if (hasEvolve && idx > 0 && idx <= gridCols) idx = 0;
+            else idx = (idx - gridCols + btns.length) % btns.length;
+          }
+          app.upgradeFocusIndex = idx;
+          applyUpgradeFocus({ scroll: true });
+        }
+        return;
+      }
+      if (action === 'confirm') {
+        prevent();
+        const focusedBtn = applyUpgradeFocus({ scroll: false });
+        if (focusedBtn && !focusedBtn.disabled) {
+          focusedBtn.click();
+        } else {
+          playGrumble();
+        }
+        return;
+      }
+      if (action === 'cancel') {
+        prevent();
+        stepHubAlmanacStage(-1);
+        return;
+      }
+      return;
+    }
+
+    // 8F. Deliver Stage: A launches FLY & DROP YOURSELF, B steps back
+    if (stepId === 'deliver') {
+      if (action === 'confirm' || action === 'start') {
+        prevent();
+        unlockAudio();
+        playSleighBell();
+        climaxCtrl.startManual();
+        return;
+      }
+      if (action === 'cancel') {
+        prevent();
+        stepHubAlmanacStage(-1);
+        return;
+      }
+      return;
+    }
+  }
+}
+
+createSnesInput(handleSnesAction);
+
+// Companion keyboard shortcuts for Space (Title / Toybench / Chimney Drop) and Desk [N]/[C]
+window.addEventListener('keydown', (e) => {
+  const tag = e.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) {
+    return;
+  }
+
+  if (app.screen === 'title' && e.code === 'Space') {
+    e.preventDefault();
+    handlePressStart();
+    return;
+  }
+
+  if (toybenchCtrl.isOpen() && e.code === 'Space') {
+    e.preventDefault();
+    toybenchCtrl.stamp();
+    return;
+  }
+
+  if (app.screen === 'climax' && climaxCtrl.getMode() === 'manual' && !anyModalOpen() && e.code === 'Space') {
+    e.preventDefault();
+    climaxCtrl.dropGift();
+    return;
+  }
+
+  if (anyModalOpen()) return;
+
+  if (app.screen === 'hub' && app.activeStepId === 'letters') {
+    if (e.code === 'KeyN') {
+      e.preventDefault();
+      stampActiveLetter('nice');
+      return;
+    }
+    if (e.code === 'KeyC') {
+      e.preventDefault();
+      stampActiveLetter('coal');
+    }
+  }
+});
+
+/* ============================================================================
+ * 7. MAIN ANIMATION LOOP (60FPS CANVAS RENDERING & CLIMAX CLOCK)
+ * ========================================================================== */
+
+function drawLiveCanvases(time) {
+  const pal = app.activePaletteKey;
+
+  if (app.screen === 'title' && canvasTitle) {
+    const ctx = canvasTitle.getContext('2d');
+    drawTitleScene(ctx, canvasTitle.width, canvasTitle.height, pal, time);
+    return;
+  }
+
+  if (app.screen === 'menu') {
+    menuCtrl.drawMenuCanvases(time, pal);
+    return;
+  }
+
+  if (app.screen === 'hub' && app.state) {
+    const st = app.state;
+
+    // Compact Hearth Arch Strip in top Almanac Bar
+    if (liveHearthStripCanvas) {
+      const hCtx = liveHearthStripCanvas.getContext('2d');
+      const f = forecastHearthRange(st);
+      const fMinPct = Math.max(0, Math.min(100, f.minRatio * 50));
+      const fMaxPct = Math.max(fMinPct + 4, Math.min(100, f.maxRatio * 50));
+      drawCompactHearthStrip(
+        hCtx,
+        { x: 0, y: 0, w: liveHearthStripCanvas.width, h: liveHearthStripCanvas.height },
+        pal,
+        st.belief,
+        { min: fMinPct, max: fMaxPct },
+        time
+      );
+    }
+
+    if (app.mountedHubLayout === 'workshop_stage') {
+      if (liveHqCanvas) {
+        const ctx = liveHqCanvas.getContext('2d');
+        const adj = getHqAdjacencyBonuses(st);
+        drawXcomHqCutaway(
+          ctx,
+          { x: 0, y: 0, w: liveHqCanvas.width, h: liveHqCanvas.height },
+          pal,
+          st,
+          app.hqCamera,
+          app.santaActor,
+          app.hqCursor,
+          app.hqHovered,
+          adj,
+          time
+        );
+      }
+      if (liveSantaCardCanvas && liveSantaCardCanvas.isConnected) {
+        const sCtx = liveSantaCardCanvas.getContext('2d');
+        drawCharacterPortrait(
+          sCtx,
+          liveSantaCardCanvas.width,
+          pal,
+          { era: st.era, santaSick: Boolean(st.santaSick) },
+          true,
+          time
+        );
+      }
+      drawElfDrawerPortraits(time, pal);
+    } else if (app.mountedHubLayout === 'world_stage' && liveWorldMapCanvas) {
+      const ctx = liveWorldMapCanvas.getContext('2d');
+      drawWorldMap(
+        ctx,
+        { x: 0, y: 0, w: liveWorldMapCanvas.width, h: liveWorldMapCanvas.height },
+        pal,
+        st.regions,
+        st.focusRegionId,
+        time
+      );
+    } else if (app.mountedHubLayout === 'desk_stage' && liveDeskCanvas) {
+      const ctx = liveDeskCanvas.getContext('2d');
+      const letter = (st.letters || []).find((l) => l.instanceId === app.selectedLetterId) || st.letters?.[0];
+      if (letter) {
+        let anim = null;
+        if (app.stampAnim && app.stampAnim.letterId === letter.instanceId) {
+          const now = performance.now();
+          if (now < app.stampAnim.hitStopUntil) {
+            anim = { decision: app.stampAnim.decision, progress: 0.08 };
+          } else {
+            const prog = Math.min(1, (now - app.stampAnim.startTime) / 260);
+            app.stampAnim.progress = prog;
+            anim = { decision: app.stampAnim.decision, progress: prog };
+          }
+        }
+        drawDeskLetter(
+          ctx,
+          { x: 0, y: 0, w: liveDeskCanvas.width, h: liveDeskCanvas.height },
+          pal,
+          {
+            id: letter.instanceId || letter.id,
+            name: letter.sender,
+            region: `${letter.family} House`,
+            wish: `${letter.giftDemand} Gift${letter.giftDemand > 1 ? 's' : ''}`,
+            text: letter.text,
+            deed: letter.clue,
+            decision: letter.verdict,
+          },
+          anim
+        );
+      }
+    }
+    return;
+  }
+
+  if (app.screen === 'climax') {
+    climaxCtrl.draw(time);
+    return;
+  }
+
+  if (app.screen === 'debrief') {
+    almanacCtrl.draw(time);
+  }
+}
+
+function tick(nowMs) {
+  const dt = Math.min(0.1, Math.max(0, (nowMs - app.lastFrameMs) / 1000));
+  app.lastFrameMs = nowMs;
+  app.elapsedSec += dt;
+
+  if (app.screen === 'hub' && app.mountedHubLayout === 'workshop_stage') {
+    stepSantaActor(dt);
+  }
+
+  if (toybenchCtrl.isOpen()) {
+    toybenchCtrl.step(dt, app.elapsedSec);
+  }
+
+  if (app.screen === 'climax' && !anyModalOpen()) {
+    climaxCtrl.step(dt);
+  }
+
+  drawLiveCanvases(app.elapsedSec);
+  requestAnimationFrame(tick);
+}
+
+requestAnimationFrame(tick);

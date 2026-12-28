@@ -1,0 +1,586 @@
+// North Pole Manager v2 — Christmas Eve Climax Controller
+// Extracted from game.js (Sprint 13B): Manual Chimney Drop & 3s Elifoot Simulate Ticker.
+
+import {
+  forecastHearthRange,
+  buildClimaxRun,
+  resolveChristmasEve,
+} from '../sim/sim.js';
+
+import { SLEIGH_TUNES } from '../sim/data.js';
+
+import {
+  drawClimaxRun,
+  drawManualClimaxRun,
+} from '../art/sprites.js';
+
+import {
+  playClick,
+  playDeliveryChime,
+  playPushReindeer,
+} from '../audio/sfx.js';
+
+export function createClimaxController({
+  topbarEl,
+  stageEl,
+  sidebarEl,
+  canvasEl,
+  tickerEl,
+  simControlsEl,
+  timerLabelEl,
+  stopsLabelEl,
+  progressFillEl,
+  manualControlsEl,
+  manualGiftsLeftEl,
+  manualHitsLabelEl,
+  manualStreakLabelEl,
+  manualWindLabelEl,
+  btnManualDropEl,
+  btnManualPushEl,
+  btnManualSkipEl,
+  getState,
+  getPaletteKey,
+  isClimaxScreen,
+  getCraftBonus,
+  renderTopBar,
+  onShowClimax,
+  onFinishRun,
+}) {
+  let mode = 'simulate'; // 'manual' | 'simulate'
+  let sim = null;
+  let manual = null;
+
+  /* ==========================================================================
+   * MANUAL CHIMNEY GIFT-DROP MINI-GAME (EXACT AIM-ARC + HIT-STOP)
+   * ======================================================================== */
+
+  function updateManualHudUI() {
+    if (!manual) return;
+
+    if (manualGiftsLeftEl) manualGiftsLeftEl.textContent = String(manual.giftsLeft);
+    if (manualHitsLabelEl) manualHitsLabelEl.textContent = `${manual.hits} / ${manual.houses.length}`;
+    if (manualStreakLabelEl) manualStreakLabelEl.textContent = String(manual.streak);
+
+    const mag = Math.abs(manual.wind);
+    const wText = mag < 18 ? 'CALM' : manual.wind > 0 ? `→ ${Math.round(mag)}` : `← ${Math.round(mag)}`;
+    if (manualWindLabelEl) manualWindLabelEl.textContent = wText;
+
+    if (btnManualDropEl) btnManualDropEl.disabled = manual.finished || manual.giftsLeft <= 0;
+
+    const pushCd = Math.max(0, manual.pushCooldownUntil - manual.elapsed);
+    if (btnManualPushEl) {
+      btnManualPushEl.disabled = manual.finished || pushCd > 0;
+      const subEl = btnManualPushEl.querySelector('.btn-sub');
+      if (subEl) {
+        subEl.textContent =
+          pushCd > 0
+            ? `RECOVERING (${pushCd.toFixed(1)}s)`
+            : `BURST SPEED · PUSHED ${manual.pushCount}x`;
+      }
+    }
+  }
+
+  function startManual() {
+    const st = getState();
+    if (!st || !canvasEl) return;
+
+    const run = buildClimaxRun(st);
+    const forecast = forecastHearthRange(st);
+    const tune = SLEIGH_TUNES[st.preFlight.sleighTune] || SLEIGH_TUNES.balanced;
+
+    const cw = canvasEl.width; // 960
+    const ch = canvasEl.height; // 540
+    const groundY = Math.round(ch * 0.84);
+
+    const houses = run.stops.map((stop, idx) => {
+      const hw = 136;
+      const hh = 74 + (idx % 3) * 10;
+      const spacing = 360 + (idx % 2) * 34;
+      const hx = cw + 60 + idx * spacing;
+      const chimW = Math.round(Math.max(30, Math.min(54, 34 * (stop.windowSec / 1.5))));
+      const chimH = 26;
+      const chimOffset = 34 + (idx % 3) * 26;
+
+      return {
+        index: idx,
+        id: stop.id,
+        name: stop.name,
+        family: stop.family,
+        x: hx,
+        w: hw,
+        h: hh,
+        chimneyOffset: chimOffset,
+        chimneyX: hx + chimOffset,
+        chimneyW: chimW,
+        chimneyH: chimH,
+        weatherGust: stop.weatherGust,
+        hit: false,
+      };
+    });
+
+    const initialWind = Math.round((houses[0]?.weatherGust || 0) * 240);
+
+    mode = 'manual';
+    sim = null;
+    manual = {
+      run,
+      elapsed: 0,
+      hitStopUntil: 0,
+      sleighX: Math.round(cw * 0.24),
+      sleighY: Math.round(ch * 0.21),
+      scrollX: 0,
+      baseScrollSpeed: 165 * (run.sleighSpeedMult || 1.0) * (tune.speedMod || 1.0),
+      gravity: 540,
+      wind: initialWind,
+      targetWind: initialWind,
+      groundY,
+      houses,
+      gifts: [],
+      particles: [],
+      banners: [],
+      giftsLeft: Math.max(0, forecast.projectedGifts),
+      dropsMade: 0,
+      hits: 0,
+      streak: 0,
+      maxStreak: 0,
+      wastedGifts: 0,
+      pushCount: 0,
+      pushActiveUntil: 0,
+      pushCooldownUntil: 0,
+      lastDropAt: -1,
+      emptySince: null,
+      finished: false,
+    };
+
+    if (stageEl) stageEl.classList.add('is-manual');
+    if (sidebarEl) sidebarEl.classList.add('hidden');
+    if (simControlsEl) simControlsEl.classList.add('hidden');
+    if (manualControlsEl) manualControlsEl.classList.remove('hidden');
+
+    if (typeof renderTopBar === 'function' && topbarEl) {
+      renderTopBar(topbarEl, st, false);
+    }
+    updateManualHudUI();
+    if (typeof onShowClimax === 'function') onShowClimax();
+  }
+
+  function dropGift() {
+    if (!manual || manual.finished || !isClimaxScreen() || mode !== 'manual') return;
+    if (manual.giftsLeft <= 0) return;
+    if (manual.elapsed - manual.lastDropAt < 0.2) return;
+
+    manual.lastDropAt = manual.elapsed;
+    manual.giftsLeft -= 1;
+    manual.dropsMade += 1;
+    playClick();
+
+    manual.gifts.push({
+      x: manual.sleighX - 4,
+      y: manual.sleighY + 12,
+      vx: 0,
+      vy: 24,
+      colorIdx: manual.dropsMade,
+    });
+
+    updateManualHudUI();
+  }
+
+  function pushReindeer() {
+    if (!manual || manual.finished || manual.elapsed < manual.pushCooldownUntil) return;
+    playPushReindeer();
+    manual.pushCount += 1;
+    manual.pushActiveUntil = manual.elapsed + 2.8;
+    manual.pushCooldownUntil = manual.elapsed + 3.6;
+    updateManualHudUI();
+  }
+
+  function spawnParticles(m, x, y, kind, count) {
+    for (let k = 0; k < count; k++) {
+      const angle = (Math.PI * 2 * k) / count + (k % 2) * 0.2;
+      const speed = kind === 'gold' ? 70 + (k % 4) * 38 : 45 + (k % 3) * 28;
+      m.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - (kind === 'gold' ? 50 : 30),
+        size: kind === 'gold' ? 5 : 4,
+        kind,
+        life: 0.55 + (k % 3) * 0.12,
+      });
+    }
+  }
+
+  function finishManualRun() {
+    const m = manual;
+    const st = getState();
+    if (!m || !st) return;
+    const attempts = Math.max(m.dropsMade, m.houses.length);
+    const nextState = resolveChristmasEve(st, {
+      mode: 'manual',
+      hits: m.hits,
+      attempts,
+      maxStreak: m.maxStreak,
+      wastedGifts: m.wastedGifts,
+      pushCount: m.pushCount,
+      craftPolishBonus: typeof getCraftBonus === 'function' ? getCraftBonus() : 0,
+    });
+    reset();
+    if (typeof onFinishRun === 'function') onFinishRun(nextState);
+  }
+
+  function stepManual(dt) {
+    const m = manual;
+    if (!m || m.finished) return;
+
+    m.elapsed += dt;
+    // Crisp 40ms hit-stop freeze on chimney bullseye
+    if (m.elapsed < m.hitStopUntil) {
+      return;
+    }
+
+    const pushed = m.elapsed < m.pushActiveUntil;
+    const currentScrollSpeed = m.baseScrollSpeed * (pushed ? 1.38 : 1.0);
+    const scrollDelta = currentScrollSpeed * dt;
+    m.scrollX += scrollDelta;
+
+    for (const h of m.houses) {
+      h.x -= scrollDelta;
+      h.chimneyX = h.x + h.chimneyOffset;
+    }
+
+    const upcoming = m.houses.find((h) => h.x + h.w > m.sleighX - 20) || m.houses[m.houses.length - 1];
+    if (upcoming) {
+      m.targetWind = Math.round((upcoming.weatherGust || 0) * 260);
+    }
+    m.wind += (m.targetWind - m.wind) * Math.min(1, dt * 2.4);
+
+    const remainingGifts = [];
+    for (const g of m.gifts) {
+      g.vx += m.wind * dt;
+      g.vy += m.gravity * dt;
+      g.x += g.vx * dt;
+      g.y += g.vy * dt;
+
+      let resolved = false;
+      for (const h of m.houses) {
+        const hy = m.groundY - h.h;
+        const roofTopY = hy - 22;
+        const chimTopY = roofTopY - h.chimneyH + 10;
+
+        if (
+          g.x >= h.chimneyX - 12 &&
+          g.x <= h.chimneyX + h.chimneyW + 12 &&
+          g.y >= chimTopY - 8 &&
+          g.y <= chimTopY + 26
+        ) {
+          resolved = true;
+          if (!h.hit) {
+            h.hit = true;
+            m.hits += 1;
+            m.streak += 1;
+            m.maxStreak = Math.max(m.maxStreak, m.streak);
+            m.hitStopUntil = m.elapsed + 0.04;
+            const streakTag = m.streak >= 2 ? ` (STREAK x${m.streak})` : '';
+            m.banners.push({
+              x: h.chimneyX + h.chimneyW / 2,
+              y: chimTopY - 26,
+              text: `${(h.family || 'CHIMNEY').toUpperCase()} HIT!${streakTag}`,
+              kind: 'hit',
+              life: 1.15,
+            });
+            spawnParticles(m, h.chimneyX + h.chimneyW / 2, chimTopY, 'gold', 14);
+            playDeliveryChime(true);
+          } else {
+            // Prevent double-dipping already-lit chimneys from inflating m.hits
+            m.banners.push({
+              x: h.chimneyX + h.chimneyW / 2,
+              y: chimTopY - 26,
+              text: 'ALREADY LIT!',
+              kind: 'hit',
+              life: 0.85,
+            });
+            spawnParticles(m, h.chimneyX + h.chimneyW / 2, chimTopY, 'gold', 6);
+            playClick();
+          }
+          break;
+        }
+
+        if (
+          g.x >= h.x - 6 &&
+          g.x <= h.x + h.w + 6 &&
+          g.y >= roofTopY + 12 &&
+          g.y <= m.groundY
+        ) {
+          resolved = true;
+          m.streak = 0;
+          m.wastedGifts += 1;
+          spawnParticles(m, g.x, g.y, 'snow', 10);
+          m.banners.push({
+            x: g.x,
+            y: g.y - 22,
+            text: 'MISSED!',
+            kind: 'miss',
+            life: 0.9,
+          });
+          playDeliveryChime(false);
+          break;
+        }
+      }
+
+      if (!resolved && g.y >= m.groundY - 4) {
+        resolved = true;
+        m.streak = 0;
+        m.wastedGifts += 1;
+        spawnParticles(m, g.x, m.groundY - 4, 'snow', 10);
+        m.banners.push({
+          x: g.x,
+          y: m.groundY - 28,
+          text: 'MISSED!',
+          kind: 'miss',
+          life: 0.9,
+        });
+        playDeliveryChime(false);
+      }
+
+      if (!resolved) {
+        remainingGifts.push(g);
+      }
+    }
+    m.gifts = remainingGifts;
+
+    m.particles = m.particles.filter((p) => {
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 180 * dt;
+      return p.life > 0;
+    });
+
+    m.banners = m.banners.filter((b) => {
+      b.life -= dt;
+      b.y -= 34 * dt;
+      return b.life > 0;
+    });
+
+    updateManualHudUI();
+
+    const lastHouse = m.houses[m.houses.length - 1];
+    const allHousesPassed = lastHouse && lastHouse.x + lastHouse.w < 40;
+    const allOut = m.giftsLeft <= 0 && m.gifts.length === 0;
+    if (allOut && m.emptySince === null) {
+      m.emptySince = m.elapsed;
+    }
+    const emptyGraceDone = m.emptySince !== null && m.elapsed - m.emptySince >= 0.85;
+
+    if (allHousesPassed || emptyGraceDone) {
+      m.finished = true;
+      finishManualRun();
+    }
+  }
+
+  /* ==========================================================================
+   * SIMULATE RUN — SNAPPY 3-SECOND ELIFOOT DELIVERY TICKER (ZERO FAKE BUTTONS)
+   * ======================================================================== */
+
+  function appendTicker(msg, tone = 'good') {
+    if (!tickerEl) return;
+    const div = document.createElement('div');
+    div.className = `ticker-entry ticker-${tone}`;
+    div.textContent = msg;
+    tickerEl.prepend(div);
+  }
+
+  function updateSimControlsUI() {
+    if (!sim) return;
+    const ratio = sim.elapsed / sim.run.durationSec;
+    const displayTime = ratio * sim.displayDurationSec;
+
+    if (timerLabelEl) timerLabelEl.textContent = `${displayTime.toFixed(1)}s / ${sim.displayDurationSec.toFixed(1)}s`;
+    if (stopsLabelEl) stopsLabelEl.textContent = `STOPS: ${sim.stopsHit} / ${sim.run.stops.length}`;
+    if (progressFillEl) progressFillEl.style.width = `${Math.min(100, ratio * 100).toFixed(1)}%`;
+  }
+
+  function startSimulate() {
+    const st = getState();
+    if (!st) return;
+
+    const run = buildClimaxRun(st);
+
+    mode = 'simulate';
+    manual = null;
+    sim = {
+      run,
+      displayDurationSec: 3.0, // Snappy 3-second Elifoot ticker!
+      elapsed: 0,
+      nextStopIdx: 0,
+      stopsHit: 0,
+      houses: run.stops.map((s) => ({ id: s.id, name: s.name, lit: false, delivered: false, coal: false })),
+      currentRegion: run.stops[0]?.name || 'North Pole Takeoff',
+      finished: false,
+    };
+
+    if (stageEl) stageEl.classList.remove('is-manual');
+    if (sidebarEl) sidebarEl.classList.remove('hidden');
+    if (simControlsEl) simControlsEl.classList.remove('hidden');
+    if (manualControlsEl) manualControlsEl.classList.add('hidden');
+
+    if (tickerEl) tickerEl.innerHTML = '';
+    appendTicker(
+      `0.0s — Sleigh airborne! ${run.stops.length} stops ahead (${run.giftName}).`,
+      'good'
+    );
+
+    if (typeof renderTopBar === 'function' && topbarEl) {
+      renderTopBar(topbarEl, st, false);
+    }
+    updateSimControlsUI();
+    if (typeof onShowClimax === 'function') onShowClimax();
+  }
+
+  function stepSimulate(dt) {
+    if (!sim || sim.finished) return;
+
+    const baseRate = sim.run.durationSec / sim.displayDurationSec; // 20s / 3s
+    sim.elapsed = Math.min(sim.run.durationSec, sim.elapsed + dt * baseRate);
+
+    while (sim.nextStopIdx < sim.run.stops.length && sim.elapsed >= sim.run.stops[sim.nextStopIdx].arriveSec) {
+      const stop = sim.run.stops[sim.nextStopIdx];
+      const house = sim.houses[sim.nextStopIdx];
+      sim.currentRegion = stop.name;
+      const dispT = ((sim.elapsed / sim.run.durationSec) * sim.displayDurationSec).toFixed(1);
+
+      const toughGust = stop.weatherGust < -0.09;
+      if (toughGust) {
+        house.coal = true;
+        house.lit = false;
+        playDeliveryChime(false);
+        appendTicker(`${dispT}s — ${stop.name}: Brisk crosswind rattled the chimney drop!`, 'warn');
+      } else {
+        house.lit = true;
+        house.delivered = true;
+        sim.stopsHit += 1;
+        playDeliveryChime(true);
+        appendTicker(`${dispT}s — ${stop.name}: Clean chimney drop!`, 'good');
+      }
+      sim.nextStopIdx += 1;
+    }
+
+    updateSimControlsUI();
+
+    if (sim.elapsed >= sim.run.durationSec) {
+      sim.finished = true;
+      const st = getState();
+      const nextState = resolveChristmasEve(st, {
+        mode: 'simulate',
+        craftPolishBonus: typeof getCraftBonus === 'function' ? getCraftBonus() : 0,
+      });
+      reset();
+      if (typeof onFinishRun === 'function') onFinishRun(nextState);
+    }
+  }
+
+  function step(dt) {
+    if (mode === 'manual' && manual && !manual.finished) {
+      stepManual(dt);
+    } else if (mode === 'simulate' && sim && !sim.finished) {
+      stepSimulate(dt);
+    }
+  }
+
+  function draw(time) {
+    if (!canvasEl) return;
+    const ctx = canvasEl.getContext('2d');
+    const pal = getPaletteKey();
+    const st = getState();
+
+    if (mode === 'manual' && manual) {
+      const m = manual;
+      const pushed = m.elapsed < m.pushActiveUntil;
+      const currentScrollSpeed = m.baseScrollSpeed * (pushed ? 1.38 : 1.0);
+      drawManualClimaxRun(
+        ctx,
+        { x: 0, y: 0, w: canvasEl.width, h: canvasEl.height },
+        pal,
+        {
+          sleighX: m.sleighX,
+          sleighY: m.sleighY,
+          scrollX: m.scrollX,
+          scrollSpeed: currentScrollSpeed,
+          wind: m.wind,
+          gravity: m.gravity,
+          dropInitVx: 0,
+          dropInitVy: 24,
+          reindeer: st?.upgrades.includes('twin_runner_sleigh') ? 4 : 3,
+          pushed,
+          houses: m.houses,
+          gifts: m.gifts,
+          particles: m.particles,
+          banners: m.banners,
+          giftsLeft: m.giftsLeft,
+          finished: m.finished,
+        },
+        time
+      );
+    } else if (sim) {
+      const progress = sim.elapsed / sim.run.durationSec;
+      drawClimaxRun(
+        ctx,
+        { x: 0, y: 0, w: canvasEl.width, h: canvasEl.height },
+        pal,
+        {
+          progress,
+          delivered: sim.stopsHit,
+          reindeer: st?.upgrades.includes('twin_runner_sleigh') ? 4 : 3,
+          houses: sim.houses,
+          region: sim.currentRegion,
+        },
+        time
+      );
+    }
+  }
+
+  function reset() {
+    sim = null;
+    manual = null;
+  }
+
+  // Bind Climax UI controls once
+  if (canvasEl) {
+    canvasEl.addEventListener('click', () => {
+      if (isClimaxScreen() && mode === 'manual') {
+        dropGift();
+      }
+    });
+  }
+  if (btnManualDropEl) {
+    btnManualDropEl.addEventListener('click', dropGift);
+  }
+  if (btnManualPushEl) {
+    btnManualPushEl.addEventListener('click', pushReindeer);
+  }
+  if (btnManualSkipEl) {
+    btnManualSkipEl.addEventListener('click', () => {
+      if (!manual || manual.finished) return;
+      playClick();
+      manual.finished = true;
+      const st = getState();
+      const nextState = resolveChristmasEve(st, {
+        mode: 'simulate',
+        craftPolishBonus: typeof getCraftBonus === 'function' ? getCraftBonus() : 0,
+      });
+      reset();
+      if (typeof onFinishRun === 'function') onFinishRun(nextState);
+    });
+  }
+
+  return {
+    startManual,
+    startSimulate,
+    dropGift,
+    pushReindeer,
+    step,
+    draw,
+    reset,
+    getMode: () => mode,
+  };
+}

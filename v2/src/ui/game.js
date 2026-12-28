@@ -143,6 +143,8 @@ const app = {
   hqCursor: { row: 1, col: 1 },
   hqHovered: null,
   hqCamera: { zoom: 1.0, panX: 0, panY: 0 },
+  hqShake: { timer: 0, duration: 0.18, amp: 5 },
+  hqParticles: [],
   santaActor: { row: 1, col: 1, targetRow: 1, targetCol: 1, walking: false },
   lastFrameMs: performance.now(),
   elapsedSec: 0,
@@ -746,6 +748,49 @@ function resetHqCamera() {
   updateZoomPillLabel();
 }
 
+function triggerHqShake(amp = 5, duration = 0.18) {
+  app.hqShake = { timer: duration, duration, amp };
+}
+
+function spawnHqBurst(row, col, kind = 'excavate', count = 14) {
+  const paletteKeys =
+    kind === 'excavate'
+      ? ['hearthBrick', 'woodMid', 'parchmentShade', 'coldGlow', 'gold']
+      : ['woodLight', 'woodMid', 'parchment', 'gold', 'pineLight'];
+  for (let k = 0; k < count; k++) {
+    const angle = (Math.PI * 2 * k) / count + (k % 2) * 0.25;
+    const speed = 55 + (k % 4) * 34;
+    const isStar = (kind === 'build' && k % 3 === 0) || (kind === 'excavate' && k % 5 === 0);
+    app.hqParticles.push({
+      row,
+      col,
+      ox: ((k % 3) - 1) * 4,
+      oy: (((k >> 1) % 3) - 1) * 3,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 48,
+      size: isStar ? 5 : (k % 2 === 0 ? 4 : 3),
+      colorKey: isStar ? 'gold' : paletteKeys[k % paletteKeys.length],
+      star: isStar,
+      life: 0.52 + (k % 3) * 0.12,
+    });
+  }
+}
+
+function stepHqJuice(dt) {
+  if (app.hqShake && app.hqShake.timer > 0) {
+    app.hqShake.timer = Math.max(0, app.hqShake.timer - dt);
+  }
+  if (app.hqParticles.length > 0) {
+    app.hqParticles = app.hqParticles.filter((p) => {
+      p.life -= dt;
+      p.ox += p.vx * dt;
+      p.oy += p.vy * dt;
+      p.vy += 240 * dt;
+      return p.life > 0;
+    });
+  }
+}
+
 function stepSantaActor(dt) {
   const s = app.santaActor;
   if (!s) return;
@@ -1238,6 +1283,8 @@ function patchRoomTab(body, st) {
       btn.addEventListener('click', () => {
         playCoinClink();
         app.state = excavateHqSlot(app.state, row, col);
+        triggerHqShake(5, 0.18);
+        spawnHqBurst(row, col, 'excavate', 14);
         walkSantaTo(row, col);
         setBark(`Bram: "${app.state.lastNotice || 'Cavern excavated!'}"`);
         renderHub();
@@ -1308,6 +1355,8 @@ function patchRoomTab(body, st) {
         const roomType = btn.getAttribute('data-build-room');
         playCoinClink();
         app.state = buildHqRoom(app.state, row, col, roomType, selectedSize);
+        triggerHqShake(4, 0.16);
+        spawnHqBurst(row, col, 'build', 14);
         if (app.state.year <= 2) {
           setBark('Check [ELVES] or click [NEXT] to fly the sleigh!');
         } else {
@@ -2174,6 +2223,7 @@ function stampActiveLetter(verdict) {
   app.stampAnim = {
     letterId: active.instanceId,
     decision: verdict,
+    slamAt: now,
     hitStopUntil: now + 60,
     startTime: now + 60,
     progress: 0.05,
@@ -3058,6 +3108,14 @@ function drawLiveCanvases(time) {
       if (liveHqCanvas) {
         const ctx = liveHqCanvas.getContext('2d');
         const adj = getHqAdjacencyBonuses(st);
+        let hqShakeX = 0;
+        let hqShakeY = 0;
+        if (app.hqShake && app.hqShake.timer > 0) {
+          const frac = app.hqShake.timer / (app.hqShake.duration || 0.18);
+          const mag = (app.hqShake.amp || 5) * frac;
+          hqShakeX = Math.round(Math.sin(time * 92) * mag);
+          hqShakeY = Math.round(Math.cos(time * 76) * mag);
+        }
         drawXcomHqCutaway(
           ctx,
           { x: 0, y: 0, w: liveHqCanvas.width, h: liveHqCanvas.height },
@@ -3068,7 +3126,8 @@ function drawLiveCanvases(time) {
           app.hqCursor,
           app.hqHovered,
           adj,
-          time
+          time,
+          { shakeX: hqShakeX, shakeY: hqShakeY, particles: app.hqParticles }
         );
       }
       if (liveSantaCardCanvas && liveSantaCardCanvas.isConnected) {
@@ -3100,12 +3159,13 @@ function drawLiveCanvases(time) {
         let anim = null;
         if (app.stampAnim && app.stampAnim.letterId === letter.instanceId) {
           const now = performance.now();
+          const shakeElapsedSec = Math.max(0, (now - (app.stampAnim.slamAt ?? app.stampAnim.startTime)) / 1000);
           if (now < app.stampAnim.hitStopUntil) {
-            anim = { decision: app.stampAnim.decision, progress: 0.08 };
+            anim = { decision: app.stampAnim.decision, progress: 0.08, shakeElapsedSec, shakeDuration: 0.18 };
           } else {
             const prog = Math.min(1, (now - app.stampAnim.startTime) / 260);
             app.stampAnim.progress = prog;
-            anim = { decision: app.stampAnim.decision, progress: prog };
+            anim = { decision: app.stampAnim.decision, progress: prog, shakeElapsedSec, shakeDuration: 0.18 };
           }
         }
         drawDeskLetter(
@@ -3145,6 +3205,7 @@ function tick(nowMs) {
 
   if (app.screen === 'hub' && app.mountedHubLayout === 'workshop_stage') {
     stepSantaActor(dt);
+    stepHqJuice(dt);
   }
 
   if (toybenchCtrl.isOpen()) {

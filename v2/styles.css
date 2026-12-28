@@ -52,8 +52,9 @@ body {
 
 canvas {
   display: block;
-  image-rendering: pixelated;
+  image-rendering: -moz-crisp-edges;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
 }
 
 .hidden {
@@ -185,13 +186,15 @@ canvas {
 .snes-btn:disabled,
 .snes-btn-primary:disabled,
 .snes-btn-pine:disabled {
-  background: var(--npm-woodMid);
+  background: var(--npm-uiPanel);
   color: var(--npm-parchment);
+  text-shadow: 1px 1px 0 var(--npm-outline);
+  border-color: var(--npm-outline);
   box-shadow:
     inset 2px 2px 0 var(--npm-woodLight),
-    inset -2px -2px 0 var(--npm-woodDark),
+    inset -2px -2px 0 var(--npm-outline),
     2px 2px 0 var(--npm-outline);
-  opacity: 0.72;
+  opacity: 0.94;
   cursor: not-allowed;
 }
 
@@ -288,14 +291,21 @@ canvas {
 }
 
 .wax-btn:disabled {
-  background: var(--npm-woodMid);
+  background: var(--npm-uiPanel);
   color: var(--npm-parchment);
+  text-shadow: 1px 1px 0 var(--npm-outline);
+  border-color: var(--npm-outline);
   box-shadow:
     inset 2px 2px 0 var(--npm-woodLight),
-    inset -2px -2px 0 var(--npm-woodDark),
+    inset -2px -2px 0 var(--npm-outline),
     2px 2px 0 var(--npm-outline);
-  opacity: 0.72;
+  opacity: 0.96;
   cursor: not-allowed;
+}
+
+.wax-btn:disabled .btn-sub {
+  color: var(--npm-gold);
+  opacity: 0.96;
 }
 
 .wax-btn-title {
@@ -1165,6 +1175,21 @@ canvas {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+#btn-delegate-letters:disabled,
+.desk-delegate-box .snes-btn:disabled,
+.desk-delegate-box .wax-btn:disabled {
+  background: var(--npm-uiPanel);
+  color: var(--npm-gold);
+  text-shadow: 1px 1px 0 var(--npm-outline);
+  border-color: var(--npm-uiBorder);
+  box-shadow:
+    inset 2px 2px 0 var(--npm-woodLight),
+    inset -2px -2px 0 var(--npm-outline),
+    2px 2px 0 var(--npm-outline);
+  opacity: 1;
+  cursor: default;
 }
 
 .desk-stage {

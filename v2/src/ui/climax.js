@@ -126,6 +126,9 @@ export function createClimaxController({
       run,
       elapsed: 0,
       hitStopUntil: 0,
+      shakeTimer: 0,
+      shakeDuration: 0.18,
+      shakeAmp: 6,
       sleighX: Math.round(cw * 0.24),
       sleighY: Math.round(ch * 0.21),
       scrollX: 0,
@@ -195,17 +198,25 @@ export function createClimaxController({
   }
 
   function spawnParticles(m, x, y, kind, count) {
+    const christmasPalette = ['gold', 'crimson', 'pine', 'snow'];
     for (let k = 0; k < count; k++) {
-      const angle = (Math.PI * 2 * k) / count + (k % 2) * 0.2;
-      const speed = kind === 'gold' ? 70 + (k % 4) * 38 : 45 + (k % 3) * 28;
+      const angle = (Math.PI * 2 * k) / count + (k % 2) * 0.22;
+      const isBurst = kind === 'christmas' || kind === 'gold';
+      const speed = kind === 'christmas'
+        ? 85 + (k % 5) * 42
+        : kind === 'gold'
+          ? 70 + (k % 4) * 38
+          : 45 + (k % 3) * 28;
       m.particles.push({
         x,
         y,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - (kind === 'gold' ? 50 : 30),
-        size: kind === 'gold' ? 5 : 4,
+        vy: Math.sin(angle) * speed - (isBurst ? 68 : 30),
+        size: kind === 'christmas' ? (k % 3 === 0 ? 6 : 4) : kind === 'gold' ? 5 : 4,
         kind,
-        life: 0.55 + (k % 3) * 0.12,
+        colorKey: kind === 'christmas' ? christmasPalette[k % christmasPalette.length] : null,
+        star: kind === 'christmas' && k % 3 === 0,
+        life: (kind === 'christmas' ? 0.62 : 0.55) + (k % 3) * 0.12,
       });
     }
   }
@@ -233,6 +244,9 @@ export function createClimaxController({
     if (!m || m.finished) return;
 
     m.elapsed += dt;
+    if (m.shakeTimer > 0) {
+      m.shakeTimer = Math.max(0, m.shakeTimer - dt);
+    }
     // Crisp 40ms hit-stop freeze on chimney bullseye
     if (m.elapsed < m.hitStopUntil) {
       return;
@@ -280,15 +294,25 @@ export function createClimaxController({
             m.streak += 1;
             m.maxStreak = Math.max(m.maxStreak, m.streak);
             m.hitStopUntil = m.elapsed + 0.04;
-            const streakTag = m.streak >= 2 ? ` (STREAK x${m.streak})` : '';
+            m.shakeTimer = 0.18;
+            m.shakeDuration = 0.18;
+            m.shakeAmp = 6;
+            const chimCx = h.chimneyX + h.chimneyW / 2;
             m.banners.push({
-              x: h.chimneyX + h.chimneyW / 2,
+              x: chimCx,
               y: chimTopY - 26,
-              text: `${(h.family || 'CHIMNEY').toUpperCase()} HIT!${streakTag}`,
+              text: `${(h.family || 'CHIMNEY').toUpperCase()} HIT!`,
               kind: 'hit',
-              life: 1.15,
+              life: 1.1,
             });
-            spawnParticles(m, h.chimneyX + h.chimneyW / 2, chimTopY, 'gold', 14);
+            m.banners.push({
+              x: chimCx,
+              y: chimTopY - 54,
+              text: m.streak >= 2 ? `+STREAK x${m.streak}!` : '+STREAK!',
+              kind: 'streak',
+              life: 1.05,
+            });
+            spawnParticles(m, chimCx, chimTopY, 'christmas', 18);
             playDeliveryChime(true);
           } else {
             // Prevent double-dipping already-lit chimneys from inflating m.hits
@@ -507,6 +531,14 @@ export function createClimaxController({
       const m = manual;
       const pushed = m.elapsed < m.pushActiveUntil;
       const currentScrollSpeed = m.baseScrollSpeed * (pushed ? 1.38 : 1.0);
+      let shakeX = 0;
+      let shakeY = 0;
+      if (m.shakeTimer > 0) {
+        const frac = m.shakeTimer / (m.shakeDuration || 0.18);
+        const mag = (m.shakeAmp || 6) * frac;
+        shakeX = Math.round(Math.sin(m.elapsed * 95) * mag);
+        shakeY = Math.round(Math.cos(m.elapsed * 78) * mag);
+      }
       drawManualClimaxRun(
         ctx,
         { x: 0, y: 0, w: canvasEl.width, h: canvasEl.height },
@@ -528,6 +560,8 @@ export function createClimaxController({
           banners: m.banners,
           giftsLeft: m.giftsLeft,
           finished: m.finished,
+          shakeX,
+          shakeY,
         },
         time
       );
@@ -543,6 +577,7 @@ export function createClimaxController({
           reindeer: st?.upgrades.includes('twin_runner_sleigh') ? 4 : 3,
           houses: sim.houses,
           region: sim.currentRegion,
+          giftsLeft: sim.simGiftsLeft,
         },
         time
       );

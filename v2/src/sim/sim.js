@@ -609,7 +609,7 @@ function computeWorkshopPreview(state) {
 
     cheerBeliefBonus += (cheerStat - 5) * 0.25;
     if (h.trait === 'Perfectionist' && h.role === 'craft') {
-      traitBeliefBonus += 1.0;
+      traitBeliefBonus += 1.5;
     }
 
     if (h.role === 'gather') {
@@ -725,6 +725,7 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     reindeerStamina: 100,
     santaFatigue: 0,
     santaSick: false,
+    santaRestedThisYear: false,
     santaHunger: 100,
     santaName: initialSantaName,
     santaStats,
@@ -1101,7 +1102,32 @@ export function evolveToyLine(state) {
   }
   next.resources.materials -= cost;
   next.toyTier = nextTier;
-  next.lastNotice = `Toy Line evolved to Tier ${nextTier}: ${tierDef.name}! ${tierDef.desc}`;
+
+  let bonusNote = '';
+  if (nextTier === 3 && next.era >= 4 && next.economy) {
+    let spentBonusResource = null;
+    if ((Number(next.economy.plastics) || 0) >= 4) {
+      next.economy.plastics -= 4;
+      spentBonusResource = '4 Plastics';
+    } else if ((Number(next.economy.metal) || 0) >= 4) {
+      next.economy.metal -= 4;
+      spentBonusResource = '4 Metal';
+    }
+    if (spentBonusResource) {
+      next.belief = round2(clamp(next.belief + 4, 0, 100));
+      if (Array.isArray(next.regions) && next.regions.length > 0) {
+        let mallSum = 0;
+        for (const reg of next.regions) {
+          reg.mallPressure = round2(clamp(reg.mallPressure - 5, 0, 100));
+          mallSum += reg.mallPressure;
+        }
+        next.mallPressure = round2(mallSum / next.regions.length);
+      }
+      bonusNote = ` (+${spentBonusResource} precision boost: +4 Belief, -5% Mall Pressure!)`;
+    }
+  }
+
+  next.lastNotice = `Toy Line evolved to Tier ${nextTier}: ${tierDef.name}! ${tierDef.desc}${bonusNote}`;
   return syncEconomy(next);
 }
 
@@ -1203,11 +1229,21 @@ export function buildHqRoom(state, row, col, roomType, size = 'small') {
   const sizeDef = HQ_ROOM_SIZES[size] || HQ_ROOM_SIZES.small;
   const baseCost = roomDef.costMaterials || 5;
   const cost = Math.max(1, Math.round(baseCost * sizeDef.costMult));
-  if (next.resources.materials < cost) {
-    next.lastNotice = `Need ${cost} Wood to build ${sizeDef.label} ${roomDef.name}.`;
+  const metalCost =
+    next.era >= 3 && (roomDef.metalCostAge3 || 0) > 0 && typeof next.economy?.metal === 'number'
+      ? roomDef.metalCostAge3
+      : 0;
+  if (next.resources.materials < cost || (metalCost > 0 && next.economy.metal < metalCost)) {
+    next.lastNotice =
+      metalCost > 0
+        ? `Need ${cost} Wood + ${metalCost} Metal to build ${sizeDef.label} ${roomDef.name}.`
+        : `Need ${cost} Wood to build ${sizeDef.label} ${roomDef.name}.`;
     return next;
   }
   next.resources.materials -= cost;
+  if (metalCost > 0) {
+    next.economy.metal -= metalCost;
+  }
   cell.status = 'built';
   cell.type = roomType;
   cell.level = 1;
@@ -1241,7 +1277,8 @@ export function buildHqRoom(state, row, col, roomType, size = 'small') {
 
   const fatGain = applySantaFatigue(next, 12);
   const sickNote = next.santaSick ? ' Santa caught a winter cold — rest in Quarters!' : '';
-  next.lastNotice = `Built ${sizeDef.label} ${roomDef.name} at (${row}, ${col}) for ${cost} Wood (+${fatGain} Santa fatigue).${sickNote}`;
+  const costLabel = metalCost > 0 ? `${cost} Wood + ${metalCost} Metal` : `${cost} Wood`;
+  next.lastNotice = `Built ${sizeDef.label} ${roomDef.name} at (${row}, ${col}) for ${costLabel} (+${fatGain} Santa fatigue).${sickNote}`;
   return syncEconomy(next);
 }
 
@@ -1255,14 +1292,25 @@ export function upgradeShaftToElevator(state) {
     next.lastNotice = 'Central shaft is already upgraded to a Permafrost Elevator.';
     return next;
   }
-  const cost = 8;
-  if (next.resources.materials < cost) {
-    next.lastNotice = `Need ${cost} Wood to upgrade central stairs to an Elevator.`;
+  const woodCost = 6;
+  const hasMetalEcon = typeof next.economy?.metal === 'number';
+  const metalCost = hasMetalEcon ? 3 : 0;
+  if (next.resources.materials < woodCost || (metalCost > 0 && next.economy.metal < metalCost)) {
+    next.lastNotice =
+      metalCost > 0
+        ? `Need ${woodCost} Wood + ${metalCost} Metal to upgrade central stairs to an Elevator.`
+        : `Need ${woodCost} Wood to upgrade central stairs to an Elevator.`;
     return next;
   }
-  next.resources.materials -= cost;
+  next.resources.materials -= woodCost;
+  if (metalCost > 0) {
+    next.economy.metal -= metalCost;
+  }
   next.hasElevator = true;
-  next.lastNotice = 'Upgraded central stairs to a Permafrost Elevator (0 stair fatigue)!';
+  next.lastNotice =
+    metalCost > 0
+      ? `Upgraded central stairs to a Permafrost Elevator for ${woodCost} Wood + ${metalCost} Metal (0 stair fatigue)!`
+      : `Upgraded central stairs to a Permafrost Elevator for ${woodCost} Wood (0 stair fatigue)!`;
   return syncEconomy(next);
 }
 
@@ -1414,6 +1462,10 @@ export function restSantaInQuarters(state) {
     next.lastNotice = 'Build Santa & Elf Quarters before Santa can rest.';
     return next;
   }
+  if (next.santaRestedThisYear) {
+    next.lastNotice = 'Santa already rested in Quarters this winter (1 rest/year — resets Dec 26).';
+    return next;
+  }
   const currentFatigue = clamp(Math.round(Number(next.santaFatigue) || 0), 0, 100);
   const wasSick = Boolean(next.santaSick);
   if (currentFatigue <= 0 && !wasSick) {
@@ -1425,6 +1477,7 @@ export function restSantaInQuarters(state) {
     (30 + summary.quartersLevel * 10) * (1 + (summary.quartersSizeBonus || 0) * 0.5)
   );
   next.santaFatigue = clamp(currentFatigue - recover, 0, 100);
+  next.santaRestedThisYear = true;
 
   let cureNote = '';
   if (wasSick) {
@@ -1435,7 +1488,7 @@ export function restSantaInQuarters(state) {
       next.santaSick = false;
       cureNote = " Santa's winter cold is cured!";
     } else {
-      cureNote = ' Still fighting a winter cold — rest until fatigue drops below 45%.';
+      cureNote = ' Still fighting a winter cold — rest next winter until fatigue drops below 45%.';
     }
   }
   next.lastNotice = `Santa rested in Quarters (-${currentFatigue - next.santaFatigue} fatigue, now ${next.santaFatigue}%).${cureNote}`;
@@ -1464,8 +1517,34 @@ export function craftPresentRecipe(state, recipeId) {
       return next;
     }
   }
+
+  // Age 3 Metal & Age 4 Plastics spending sinks for high-tier recipes
+  const metalCost =
+    next.era >= 3 && (recipe.economyCost?.metal || 0) > 0 && typeof next.economy?.metal === 'number'
+      ? recipe.economyCost.metal
+      : 0;
+  const plasticsCost =
+    next.era >= 4 && (recipe.economyCost?.plastics || 0) > 0 && typeof next.economy?.plastics === 'number'
+      ? recipe.economyCost.plastics
+      : 0;
+
+  if (metalCost > 0 && next.economy.metal < metalCost) {
+    next.lastNotice = `Need ${metalCost} Metal to craft ${recipe.name}.`;
+    return next;
+  }
+  if (plasticsCost > 0 && next.economy.plastics < plasticsCost) {
+    next.lastNotice = `Need ${plasticsCost} Plastics to craft ${recipe.name}.`;
+    return next;
+  }
+
   for (const [ingredient, qty] of Object.entries(recipe.cost)) {
     next.stock[ingredient] = Math.max(0, (Number(next.stock[ingredient]) || 0) - qty);
+  }
+  if (metalCost > 0) {
+    next.economy.metal = Math.max(0, next.economy.metal - metalCost);
+  }
+  if (plasticsCost > 0) {
+    next.economy.plastics = Math.max(0, next.economy.plastics - plasticsCost);
   }
   next.resources.gifts = Math.max(0, (Number(next.resources.gifts) || 0) + recipe.gifts);
 
@@ -1496,7 +1575,7 @@ export function craftPresentRecipe(state, recipeId) {
   }
   next.craftedRecipesThisYear.push(recipe.id);
   next.lastNotice = `Crafted ${recipe.name} (+${recipe.gifts} Gift${recipe.gifts === 1 ? '' : 's'})!`;
-  return next;
+  return syncEconomy(next);
 }
 
 export function forecastHearthRange(state) {
@@ -1943,7 +2022,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
       }
     }
 
-    const nightmareMallMult = diff.id === 'nightmare' ? 1.15 : 1.0;
+    const nightmareMallMult = diff.id === 'nightmare' ? 1.85 : 1.0;
     let mallSum = 0;
     for (const reg of next.regions) {
       if (next.era >= 4) {
@@ -1975,7 +2054,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
 
     if (next.era >= 4) {
       const claraMult = next.santa.generation >= 4 ? 0.75 : 1.0;
-      mallDrag = round2((next.mallPressure / 100) * 5.2 * claraMult);
+      const nightmareDragMult = diff.id === 'nightmare' ? 4.2 : 1.0;
+      mallDrag = round2((next.mallPressure / 100) * 5.2 * claraMult * nightmareDragMult);
       if (next.mallPressure >= 45) {
         events.push(
           `Commercial malls climbed to ${Math.round(next.mallPressure)}% pressure (-${mallDrag} Belief drag).`
@@ -2114,7 +2194,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
       );
       const staminaMult = Math.max(0.5, 1 - (staminaStat - 5) * 0.07);
       const nightOwlMult = h.trait === 'Night Owl' && h.role === 'craft' ? 0.75 : 1.0;
-      const gain = Math.max(2, Math.round(baseGain * staminaMult * nightOwlMult));
+      const perfectionistMult = h.trait === 'Perfectionist' ? 1.15 : 1.0;
+      const gain = Math.max(2, Math.round(baseGain * staminaMult * nightOwlMult * perfectionistMult));
       h.fatigue = clamp(prevFatigue + gain, 0, 100);
     }
     h.exhausted = h.fatigue >= 75;
@@ -2258,8 +2339,9 @@ export function resolveChristmasEve(state, liveActions = {}) {
       'Year 2 Guide: Sleigh Strategy unlocked! Pick Solo vs. Split and Sleigh Runners, then balance the Hearth Arch.';
   }
 
-  // Reset annual festival cooldown, recipe trackers & generate next year's era-appropriate letters
+  // Reset annual festival cooldown, Santa Quarters rest cap, recipe trackers & generate next year's era-appropriate letters
   next.festivalUsedThisYear = false;
+  next.santaRestedThisYear = false;
   next.craftedRecipesThisYear = [];
   next.recipeWarmthBonus = 0;
   next.letters = next.era >= 2 ? generateLettersForYear(next) : [];
@@ -2422,6 +2504,7 @@ export function deserializeState(json) {
       100
     ),
     santaSick: Boolean(parsed.santaSick),
+    santaRestedThisYear: Boolean(parsed.santaRestedThisYear),
     santaHunger: clamp(
       Number.isFinite(Number(parsed.santaHunger)) ? Number(parsed.santaHunger) : 100,
       0,

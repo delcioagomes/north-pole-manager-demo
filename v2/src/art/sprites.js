@@ -6,6 +6,7 @@
  */
 
 import { getPalette } from './palette.js';
+import { getAsset, drawCoverImage, preloadAllAssets } from './assets.js';
 
 /* ============================================================================
  * LOW-LEVEL 16-BIT PIXEL PRIMITIVES
@@ -181,6 +182,45 @@ export function drawTitleScene(ctx, w, h, palOrKey, time = 0) {
   const pal = getPalette(palOrKey);
   ctx.save();
   ctx.imageSmoothingEnabled = false;
+
+  const titleImg = getAsset('title_cabin');
+  if (titleImg) {
+    drawCoverImage(ctx, titleImg, 0, 0, w, h, 0.5);
+
+    // Subtle animated firelight warmth pulse over the left hearth zone
+    const firePulse = 0.08 + Math.sin(time * 6.5) * 0.04;
+    ctx.globalAlpha = Math.max(0.03, firePulse);
+    px(ctx, 0, i(h * 0.36), i(w * 0.34), i(h * 0.64), pal.ember);
+    ctx.globalAlpha = 1;
+
+    // Animated rising glowing fireplace embers on the left
+    const emberZoneW = Math.max(40, i(w * 0.24));
+    const emberZoneH = Math.max(40, i(h * 0.42));
+    for (let e = 0; e < 16; e++) {
+      const phase = (time * (0.42 + (e % 3) * 0.14) + e * 0.23) % 1;
+      const ex = i(w * 0.05) + ((e * 29) % emberZoneW) + Math.round(Math.sin(time * 3.5 + e * 1.7) * 5);
+      const ey = i(h * 0.90) - i(phase * emberZoneH);
+      const sz = phase < 0.4 ? 3 : 2;
+      const col = phase < 0.35 ? pal.gold : phase < 0.7 ? pal.ember : pal.crimsonBright;
+      px(ctx, ex, ey, sz, sz, col);
+    }
+
+    // Gentle falling pixel snowflakes over the right winter window
+    const winX = i(w * 0.60);
+    const winY = i(h * 0.08);
+    const winW = Math.max(40, i(w * 0.37));
+    const winH = Math.max(40, i(h * 0.62));
+    for (let s = 0; s < 30; s++) {
+      const drift = Math.floor(time * (12 + (s % 3) * 5) + Math.sin(time * 1.4 + s) * 4);
+      const sx = winX + ((((s * 41 + drift) % winW) + winW) % winW);
+      const sy = winY + ((s * 23 + Math.floor(time * (20 + (s % 4) * 6))) % winH);
+      const sz = s % 4 === 0 ? 3 : 2;
+      px(ctx, sx, sy, sz, sz, s % 5 === 0 ? pal.parchment : pal.snow);
+    }
+
+    ctx.restore();
+    return;
+  }
 
   // 1. Cabin wooden plank wall background
   px(ctx, 0, 0, w, h, pal.woodDark);
@@ -793,6 +833,13 @@ export function drawWorkshopArea(ctx, rect, palOrKey, state = {}, time = 0) {
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
+  // Micro screen-shake on manual chimney bullseye impact
+  const shakeX = i(manualState.shakeX || 0);
+  const shakeY = i(manualState.shakeY || 0);
+  if (shakeX !== 0 || shakeY !== 0) {
+    ctx.translate(shakeX, shakeY);
+  }
+
   const rawEra = state.era !== undefined ? Number(state.era) : (state.eraIndex !== undefined ? Number(state.eraIndex) + 1 : 1);
   const era = Math.max(1, Math.min(4, rawEra === 0 ? 1 : rawEra));
   const belief = Number(state.belief ?? 55);
@@ -1212,12 +1259,30 @@ export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = nul
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
+  ctx.beginPath();
+  ctx.rect(rx, ry, rw, rh);
+  ctx.clip();
 
-  // Stamp impact micro-shake
+  // Wax Seal Stamp Slam micro screen-shake (5px damped decay over 180ms)
   let shakeX = 0, shakeY = 0;
-  if (stampAnim && stampAnim.progress > 0 && stampAnim.progress < 0.35) {
-    shakeX = Math.round((Math.sin(stampAnim.progress * 60)) * 3);
-    shakeY = Math.round((Math.cos(stampAnim.progress * 50)) * 3);
+  if (stampAnim) {
+    if (typeof stampAnim.shakeElapsedSec === 'number') {
+      const dur = stampAnim.shakeDuration || 0.18;
+      if (stampAnim.shakeElapsedSec >= 0 && stampAnim.shakeElapsedSec < dur) {
+        const frac = 1 - stampAnim.shakeElapsedSec / dur;
+        const mag = 5 * frac;
+        shakeX = Math.round(Math.sin(stampAnim.shakeElapsedSec * 92) * mag);
+        shakeY = Math.round(Math.cos(stampAnim.shakeElapsedSec * 74) * mag);
+      }
+    } else if (stampAnim.progress > 0 && stampAnim.progress < 0.45) {
+      const frac = 1 - stampAnim.progress / 0.45;
+      const mag = 5 * frac;
+      shakeX = Math.round(Math.sin(stampAnim.progress * 64) * mag);
+      shakeY = Math.round(Math.cos(stampAnim.progress * 52) * mag);
+    }
+  }
+  if (shakeX !== 0 || shakeY !== 0) {
+    ctx.translate(shakeX, shakeY);
   }
 
   // 1. Oak Desk Backdrop
@@ -1228,8 +1293,8 @@ export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = nul
 
   // 2. Parchment Sheet with Drop Shadow & Folded Corner
   const pad = Math.max(10, i(Math.min(rw, rh) * 0.06));
-  const px0 = rx + pad + shakeX;
-  const py0 = ry + pad + shakeY;
+  const px0 = rx + pad;
+  const py0 = ry + pad;
   const pw = rw - pad * 2;
   const ph = rh - pad * 2;
 
@@ -1376,51 +1441,66 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
+  // Micro screen-shake on manual chimney bullseye impact
+  const shakeX = i(manualState.shakeX || 0);
+  const shakeY = i(manualState.shakeY || 0);
+  if (shakeX !== 0 || shakeY !== 0) {
+    ctx.translate(shakeX, shakeY);
+  }
+
   const progress = Math.max(0, Math.min(1, Number(climaxState.progress ?? ((time * 0.12) % 1))));
   const deliveredCount = Number(climaxState.delivered ?? Math.floor(progress * 8));
   const reindeerCount = Math.min(4, Math.max(2, Number(climaxState.reindeer ?? 3)));
   const groundY = ry + i(rh * 0.80);
   const scrollX = time * 18 + progress * 160;
 
-  // 1. Lush Late-SNES Stepped Winter Night Sky (dithered horizon bands)
+  // 1. Lush Late-SNES Stepped Winter Night Sky (or 16-bit rooftop_skyline plate!)
   bevelBox(ctx, rx, ry, rw, rh, pal.skyDeep, pal.coldBlue, pal.outline, pal.outline, 2);
-  px(ctx, rx + 2, ry + i(rh * 0.42), rw - 4, i(rh * 0.22), pal.coldBlue);
-  drawDitherBand(ctx, rx + 2, ry + i(rh * 0.40), rw - 4, 6, pal.coldBlue, 4, 1);
-  px(ctx, rx + 2, ry + i(rh * 0.62), rw - 4, i(rh * 0.18), pal.skyMid);
-  drawDitherBand(ctx, rx + 2, ry + i(rh * 0.60), rw - 4, 6, pal.skyMid, 4, 1);
+  const skylineImg = getAsset('rooftop_skyline');
+  if (skylineImg) {
+    drawCoverImage(ctx, skylineImg, rx + 2, ry + 2, rw - 4, rh - 4, 0.55);
+    // Subtle twilight veil so sleigh, falling gifts, and lit village cottages pop cleanly
+    ctx.fillStyle = 'rgba(14, 16, 34, 0.22)';
+    ctx.fillRect(rx + 2, ry + 2, rw - 4, rh - 4);
+  } else {
+    px(ctx, rx + 2, ry + i(rh * 0.42), rw - 4, i(rh * 0.22), pal.coldBlue);
+    drawDitherBand(ctx, rx + 2, ry + i(rh * 0.40), rw - 4, 6, pal.coldBlue, 4, 1);
+    px(ctx, rx + 2, ry + i(rh * 0.62), rw - 4, i(rh * 0.18), pal.skyMid);
+    drawDitherBand(ctx, rx + 2, ry + i(rh * 0.60), rw - 4, 6, pal.skyMid, 4, 1);
 
-  // Twinkling pixel stars (gentle parallax)
-  for (let st = 0; st < 26; st++) {
-    const sx = rx + 10 + ((((st * 71) - Math.floor(scrollX * 0.06)) % Math.max(16, rw - 20) + Math.max(16, rw - 20)) % Math.max(16, rw - 20));
-    const sy = ry + 10 + ((st * 29) % Math.max(16, i(rh * 0.42)));
-    const tw = Math.floor(time * 3 + st) % 3 === 0;
-    px(ctx, sx, sy, tw ? 3 : 2, tw ? 3 : 2, tw ? pal.gold : pal.snow);
-  }
+    // Twinkling pixel stars (gentle parallax)
+    for (let st = 0; st < 26; st++) {
+      const sx = rx + 10 + ((((st * 71) - Math.floor(scrollX * 0.06)) % Math.max(16, rw - 20) + Math.max(16, rw - 20)) % Math.max(16, rw - 20));
+      const sy = ry + 10 + ((st * 29) % Math.max(16, i(rh * 0.42)));
+      const tw = Math.floor(time * 3 + st) % 3 === 0;
+      px(ctx, sx, sy, tw ? 3 : 2, tw ? 3 : 2, tw ? pal.gold : pal.snow);
+    }
 
-  // Round 16-Bit Shaded Crescent Moon with soft stepped halo
-  const moonX = rx + rw - 54;
-  const moonY = ry + 34;
-  drawCrescentMoon16Bit(ctx, moonX, moonY, 15, pal.gold, pal.parchment, pal.coldGlow, pal.skyDeep);
+    // Round 16-Bit Shaded Crescent Moon with soft stepped halo
+    const moonX = rx + rw - 54;
+    const moonY = ry + 34;
+    drawCrescentMoon16Bit(ctx, moonX, moonY, 15, pal.gold, pal.parchment, pal.coldGlow, pal.skyDeep);
 
-  // Far Parallax: Jagged Multi-Peak Alpine Mountain Silhouettes
-  drawJaggedAlpineRange(ctx, rx + 2, rw - 4, groundY - 2, scrollX * 0.6, pal, 0.92);
+    // Far Parallax: Jagged Multi-Peak Alpine Mountain Silhouettes
+    drawJaggedAlpineRange(ctx, rx + 2, rw - 4, groundY - 2, scrollX * 0.6, pal, 0.92);
 
-  // Mid Parallax: Varied Snow-Dusted Pine Forest Treeline
-  const pineSpan = 40;
-  const pineScroll = scrollX * 0.22;
-  const firstTree = Math.floor(pineScroll / pineSpan) - 1;
-  const treeCount = Math.ceil(rw / pineSpan) + 3;
-  for (let k = 0; k < treeCount; k++) {
-    const idx = firstTree + k;
-    const seed = Math.abs((idx * 2654435761) >>> 0);
-    const jitterX = (seed % 17) - 8;
-    const tx = rx + idx * pineSpan - Math.floor(pineScroll) + jitterX;
-    if (tx < rx - 24 || tx > rx + rw + 24) continue;
-    const treeH = 20 + (seed % 20);
-    const treeHW = 7 + ((seed >> 4) % 6);
-    const style = (seed >> 8) % 3;
-    const baseOff = (seed >> 11) % 4;
-    drawVariedPineTree(ctx, tx, groundY - 1 + baseOff, treeH, treeHW, style, pal);
+    // Mid Parallax: Varied Snow-Dusted Pine Forest Treeline
+    const pineSpan = 40;
+    const pineScroll = scrollX * 0.22;
+    const firstTree = Math.floor(pineScroll / pineSpan) - 1;
+    const treeCount = Math.ceil(rw / pineSpan) + 3;
+    for (let k = 0; k < treeCount; k++) {
+      const idx = firstTree + k;
+      const seed = Math.abs((idx * 2654435761) >>> 0);
+      const jitterX = (seed % 17) - 8;
+      const tx = rx + idx * pineSpan - Math.floor(pineScroll) + jitterX;
+      if (tx < rx - 24 || tx > rx + rw + 24) continue;
+      const treeH = 20 + (seed % 20);
+      const treeHW = 7 + ((seed >> 4) % 6);
+      const style = (seed >> 8) % 3;
+      const baseOff = (seed >> 11) % 4;
+      drawVariedPineTree(ctx, tx, groundY - 1 + baseOff, treeH, treeHW, style, pal);
+    }
   }
 
   // Curved Foreground Snowdrifts
@@ -1510,22 +1590,36 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
   const sleighY = ry + i(rh * 0.28);
   drawSleighTeam(ctx, sleighX, sleighY, pal, time, reindeerCount);
 
-  // 4. Twinkling Gift Arcs Dropping to Chimneys
-  const dropCount = 3;
-  for (let d = 0; d < dropCount; d++) {
-    const dp = (time * 0.95 + d * 0.33) % 1;
-    const gx = sleighX - 10 - i(dp * 34);
-    const gy = sleighY + 6 + i(dp * dp * (rh * 0.48));
-    if (dp < 0.85) {
-      box(ctx, gx - 4, gy - 4, 9, 9, d % 2 === 0 ? pal.crimsonBright : pal.pineLight, pal.outline, 1);
-      px(ctx, gx, gy - 3, 2, 7, pal.gold);
-      px(ctx, gx - 3, gy, 7, 2, pal.gold);
-    } else {
-      // Golden touchdown sparkle burst!
-      px(ctx, gx - 6, gy, 4, 2, pal.gold);
-      px(ctx, gx + 4, gy, 4, 2, pal.gold);
-      px(ctx, gx, gy - 6, 2, 4, pal.parchment);
-      px(ctx, gx, gy + 4, 2, 4, pal.gold);
+  // 4. Twinkling Gift Arcs Dropping to Chimneys (ONLY when sack has gifts; otherwise cozy sleigh-wave sparkle!)
+  const hasGifts = climaxState.giftsLeft === undefined ? true : Number(climaxState.giftsLeft) > 0;
+  if (hasGifts) {
+    const dropCount = 3;
+    for (let d = 0; d < dropCount; d++) {
+      const dp = (time * 0.95 + d * 0.33) % 1;
+      const gx = sleighX - 10 - i(dp * 34);
+      const gy = sleighY + 6 + i(dp * dp * (rh * 0.48));
+      if (dp < 0.85) {
+        box(ctx, gx - 4, gy - 4, 9, 9, d % 2 === 0 ? pal.crimsonBright : pal.pineLight, pal.outline, 1);
+        px(ctx, gx, gy - 3, 2, 7, pal.gold);
+        px(ctx, gx - 3, gy, 7, 2, pal.gold);
+      } else {
+        // Golden touchdown sparkle burst!
+        px(ctx, gx - 6, gy, 4, 2, pal.gold);
+        px(ctx, gx + 4, gy, 4, 2, pal.gold);
+        px(ctx, gx, gy - 6, 2, 4, pal.parchment);
+        px(ctx, gx, gy + 4, 2, 4, pal.gold);
+      }
+    }
+  } else {
+    // Sack empty: cozy sleigh-wave starlight sparkles beside Santa (ZERO phantom falling gifts!)
+    for (let wIdx = 0; wIdx < 4; wIdx++) {
+      const phase = (time * 2.2 + wIdx * 0.25) % 1;
+      const wx = sleighX + 4 + Math.round(Math.cos(time * 4 + wIdx * 1.6) * 10) - i(phase * 10);
+      const wy = sleighY - 18 - i(phase * 14);
+      const col = wIdx % 2 === 0 ? pal.gold : pal.snow;
+      px(ctx, wx - 2, wy, 5, 1, col);
+      px(ctx, wx, wy - 2, 1, 5, col);
+      px(ctx, wx, wy, 1, 1, pal.parchment);
     }
   }
 
@@ -1741,6 +1835,13 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
+  // Micro screen-shake on manual chimney bullseye impact
+  const shakeX = i(manualState.shakeX || 0);
+  const shakeY = i(manualState.shakeY || 0);
+  if (shakeX !== 0 || shakeY !== 0) {
+    ctx.translate(shakeX, shakeY);
+  }
+
   const sleighX = rx + i(manualState.sleighX ?? rw * 0.24);
   const sleighY = ry + i(manualState.sleighY ?? rh * 0.22);
   const scrollX = Number(manualState.scrollX ?? 0);
@@ -1750,43 +1851,51 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   const pushed = Boolean(manualState.pushed);
   const groundY = ry + i(rh * 0.84);
 
-  // 1. Stepped 16-bit Winter Night Sky
+  // 1. Stepped 16-bit Winter Night Sky (or 16-bit rooftop_skyline plate!)
   bevelBox(ctx, rx, ry, rw, rh, pal.skyDeep, pal.coldBlue, pal.outline, pal.outline, 2);
-  px(ctx, rx + 2, ry + i(rh * 0.42), rw - 4, i(rh * 0.22), pal.coldBlue);
-  px(ctx, rx + 2, ry + i(rh * 0.62), rw - 4, i(rh * 0.16), pal.skyMid);
+  const skylineImg = getAsset('rooftop_skyline');
+  if (skylineImg) {
+    drawCoverImage(ctx, skylineImg, rx + 2, ry + 2, rw - 4, rh - 4, 0.52);
+    // Subtle twilight veil so dotted aim arc, scrolling chimneys, gifts, and HUD pop cleanly
+    ctx.fillStyle = 'rgba(14, 16, 32, 0.28)';
+    ctx.fillRect(rx + 2, ry + 2, rw - 4, rh - 4);
+  } else {
+    px(ctx, rx + 2, ry + i(rh * 0.42), rw - 4, i(rh * 0.22), pal.coldBlue);
+    px(ctx, rx + 2, ry + i(rh * 0.62), rw - 4, i(rh * 0.16), pal.skyMid);
 
-  // Twinkling stars (slow parallax)
-  for (let st = 0; st < 28; st++) {
-    const sx = rx + 8 + ((((st * 83) - Math.floor(scrollX * 0.08)) % (rw - 16) + (rw - 16)) % (rw - 16));
-    const sy = ry + 12 + ((st * 37) % Math.max(20, i(rh * 0.42)));
-    const tw = Math.floor(time * 3.2 + st) % 3 === 0;
-    px(ctx, sx, sy, tw ? 3 : 2, tw ? 3 : 2, tw ? pal.gold : pal.snow);
-  }
+    // Twinkling stars (slow parallax)
+    for (let st = 0; st < 28; st++) {
+      const sx = rx + 8 + ((((st * 83) - Math.floor(scrollX * 0.08)) % (rw - 16) + (rw - 16)) % (rw - 16));
+      const sy = ry + 12 + ((st * 37) % Math.max(20, i(rh * 0.42)));
+      const tw = Math.floor(time * 3.2 + st) % 3 === 0;
+      px(ctx, sx, sy, tw ? 3 : 2, tw ? 3 : 2, tw ? pal.gold : pal.snow);
+    }
 
-  // Proper Round 16-Bit Shaded Crescent Moon with soft stepped halo
-  const moonX = rx + rw - 62;
-  const moonY = ry + 40;
-  drawCrescentMoon16Bit(ctx, moonX, moonY, 16, pal.gold, pal.parchment, pal.coldGlow, pal.skyDeep);
+    // Proper Round 16-Bit Shaded Crescent Moon with soft stepped halo
+    const moonX = rx + rw - 62;
+    const moonY = ry + 40;
+    drawCrescentMoon16Bit(ctx, moonX, moonY, 16, pal.gold, pal.parchment, pal.coldGlow, pal.skyDeep);
 
-  // Layer 1 (Far Parallax): Smooth Multi-Peak Jagged Alpine Mountain Silhouettes
-  drawJaggedAlpineRange(ctx, rx + 2, rw - 4, groundY - 2, scrollX, pal, 1.0);
+    // Layer 1 (Far Parallax): Smooth Multi-Peak Jagged Alpine Mountain Silhouettes
+    drawJaggedAlpineRange(ctx, rx + 2, rw - 4, groundY - 2, scrollX, pal, 1.0);
 
-  // Layer 2 (Mid Parallax): Varied Snow-Dusted Pine Forest Treeline (distinct heights & shapes)
-  const pineSpan = 42;
-  const pineScroll = scrollX * 0.36;
-  const firstIdx = Math.floor(pineScroll / pineSpan) - 1;
-  const treeCount = Math.ceil(rw / pineSpan) + 3;
-  for (let k = 0; k < treeCount; k++) {
-    const idx = firstIdx + k;
-    const seed = Math.abs((idx * 2654435761) >>> 0);
-    const jitterX = (seed % 19) - 9;
-    const tx = rx + idx * pineSpan - Math.floor(pineScroll) + jitterX;
-    if (tx < rx - 30 || tx > rx + rw + 30) continue;
-    const treeH = 22 + (seed % 24);
-    const treeHW = 7 + ((seed >> 4) % 7);
-    const style = (seed >> 8) % 3;
-    const baseOff = (seed >> 11) % 5;
-    drawVariedPineTree(ctx, tx, groundY - 1 + baseOff, treeH, treeHW, style, pal);
+    // Layer 2 (Mid Parallax): Varied Snow-Dusted Pine Forest Treeline (distinct heights & shapes)
+    const pineSpan = 42;
+    const pineScroll = scrollX * 0.36;
+    const firstIdx = Math.floor(pineScroll / pineSpan) - 1;
+    const treeCount = Math.ceil(rw / pineSpan) + 3;
+    for (let k = 0; k < treeCount; k++) {
+      const idx = firstIdx + k;
+      const seed = Math.abs((idx * 2654435761) >>> 0);
+      const jitterX = (seed % 19) - 9;
+      const tx = rx + idx * pineSpan - Math.floor(pineScroll) + jitterX;
+      if (tx < rx - 30 || tx > rx + rw + 30) continue;
+      const treeH = 22 + (seed % 24);
+      const treeHW = 7 + ((seed >> 4) % 7);
+      const style = (seed >> 8) % 3;
+      const baseOff = (seed >> 11) % 5;
+      drawVariedPineTree(ctx, tx, groundY - 1 + baseOff, treeH, treeHW, style, pal);
+    }
   }
 
   // Curved Foreground Snowdrifts
@@ -1939,16 +2048,35 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     px(ctx, gx + 1, gy - 11, 3, 3, pal.gold);
   }
 
-  // 6. Burst Particles (Gold Stars on Hit / Snow Puffs on Miss)
+  // 6. Burst Particles (Multi-Color Christmas Starlight Sparks on Hit / Snow Puffs on Miss)
   const particles = Array.isArray(manualState.particles) ? manualState.particles : [];
   for (const p of particles) {
-    const pCol = p.kind === 'gold' ? (p.life > 0.3 ? pal.gold : pal.parchment) : pal.snow;
+    let pCol = pal.snow;
+    if (p.kind === 'christmas') {
+      if (p.colorKey === 'gold') pCol = p.life > 0.25 ? pal.gold : pal.parchment;
+      else if (p.colorKey === 'crimson') pCol = pal.crimsonBright;
+      else if (p.colorKey === 'pine') pCol = pal.pineLight;
+      else pCol = pal.snow;
+    } else if (p.kind === 'gold') {
+      pCol = p.life > 0.3 ? pal.gold : pal.parchment;
+    }
     const sz = Math.max(2, i(p.size || 4));
-    px(ctx, rx + i(p.x) - 1, ry + i(p.y) - 1, sz + 2, sz + 2, pal.outline);
-    px(ctx, rx + i(p.x), ry + i(p.y), sz, sz, pCol);
+    const ppx = rx + i(p.x);
+    const ppy = ry + i(p.y);
+    if (p.star) {
+      // Crisp 4-point 16-bit Christmas starlight spark
+      px(ctx, ppx - sz - 1, ppy - 1, sz * 2 + 2, 4, pal.outline);
+      px(ctx, ppx - 1, ppy - sz - 1, 4, sz * 2 + 2, pal.outline);
+      px(ctx, ppx - sz, ppy, sz * 2, 2, pCol);
+      px(ctx, ppx, ppy - sz, 2, sz * 2, pCol);
+      px(ctx, ppx, ppy, 2, 2, pal.parchment);
+    } else {
+      px(ctx, ppx - 1, ppy - 1, sz + 2, sz + 2, pal.outline);
+      px(ctx, ppx, ppy, sz, sz, pCol);
+    }
   }
 
-  // 7. Floating Hit / Miss Banners
+  // 7. Floating Hit / Miss / +STREAK! Pixel Pop Banners
   const banners = Array.isArray(manualState.banners) ? manualState.banners : [];
   for (const b of banners) {
     ctx.font = 'bold 14px monospace';
@@ -1956,9 +2084,12 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     const tw = Math.ceil(ctx.measureText(text).width) + 16;
     const bx = Math.max(rx + 8, Math.min(rx + rw - tw - 8, rx + i(b.x) - i(tw / 2)));
     const by = ry + i(b.y);
-    const fill = b.kind === 'hit' ? pal.pine : pal.crimson;
-    bevelBox(ctx, bx, by, tw, 24, fill, b.kind === 'hit' ? pal.pineLight : pal.crimsonBright, pal.outline, pal.outline, 2);
-    ctx.fillStyle = b.kind === 'hit' ? pal.gold : pal.parchment;
+    const isStreak = b.kind === 'streak';
+    const isHit = b.kind === 'hit';
+    const fill = isStreak ? pal.crimson : isHit ? pal.pine : pal.crimson;
+    const hi = isStreak ? pal.gold : isHit ? pal.pineLight : pal.crimsonBright;
+    bevelBox(ctx, bx, by, tw, 24, fill, hi, pal.outline, pal.outline, 2);
+    ctx.fillStyle = isStreak || isHit ? pal.gold : pal.parchment;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, bx + i(tw / 2), by + 12);
@@ -2064,42 +2195,62 @@ export function drawChronicleVignette(ctx, rect, palOrKey, debrief = {}, state =
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
+  // Micro screen-shake on manual chimney bullseye impact
+  const shakeX = i(manualState.shakeX || 0);
+  const shakeY = i(manualState.shakeY || 0);
+  if (shakeX !== 0 || shakeY !== 0) {
+    ctx.translate(shakeX, shakeY);
+  }
+
   const G = Number(debrief?.G ?? 1.0);
   const outcome = G < 0.75 ? 'cold' : G > 1.25 ? 'hot' : 'warm';
   const groundY = ry + i(rh * 0.74);
 
-  // 1. Storybook Sky Backdrop (strictly stepped 16-bit bands)
+  // 1. Storybook Sky Backdrop (16-bit rooftop_skyline plate or stepped bands fallback)
   const skyTop = outcome === 'hot' ? pal.hearthBrickDark : pal.skyDeep;
   const skyMid = outcome === 'hot' ? pal.hearthBrick : outcome === 'cold' ? pal.skyDeep : pal.coldBlue;
   const skyLow = outcome === 'hot' ? pal.ember : outcome === 'cold' ? pal.coldBlue : pal.skyMid;
 
   box(ctx, rx, ry, rw, rh, skyTop, pal.outline, 2);
-  px(ctx, rx + 2, ry + i(rh * 0.36), rw - 4, i(rh * 0.24), skyMid);
-  px(ctx, rx + 2, ry + i(rh * 0.58), rw - 4, i(rh * 0.18), skyLow);
+  const skylineImg = getAsset('rooftop_skyline');
+  if (skylineImg) {
+    drawCoverImage(ctx, skylineImg, rx + 2, ry + 2, rw - 4, rh - 4, 0.55);
+    // Subtle outcome-reactive atmospheric veil so Warm / Cold / Overheated read in 1 second
+    ctx.fillStyle =
+      outcome === 'hot'
+        ? 'rgba(186, 56, 32, 0.28)'
+        : outcome === 'cold'
+          ? 'rgba(30, 74, 138, 0.32)'
+          : 'rgba(255, 198, 92, 0.08)';
+    ctx.fillRect(rx + 2, ry + 2, rw - 4, rh - 4);
+  } else {
+    px(ctx, rx + 2, ry + i(rh * 0.36), rw - 4, i(rh * 0.24), skyMid);
+    px(ctx, rx + 2, ry + i(rh * 0.58), rw - 4, i(rh * 0.18), skyLow);
 
-  // Stars & crescent moon
-  for (let st = 0; st < 20; st++) {
-    const sx = rx + 12 + ((st * 53) % Math.max(16, rw - 24));
-    const sy = ry + 10 + ((st * 23) % Math.max(12, i(rh * 0.42)));
-    const tw = Math.floor(time * 2.5 + st) % 3 === 0;
-    px(ctx, sx, sy, tw ? 3 : 2, tw ? 3 : 2, outcome === 'warm' && tw ? pal.gold : pal.snow);
+    // Stars & crescent moon
+    for (let st = 0; st < 20; st++) {
+      const sx = rx + 12 + ((st * 53) % Math.max(16, rw - 24));
+      const sy = ry + 10 + ((st * 23) % Math.max(12, i(rh * 0.42)));
+      const tw = Math.floor(time * 2.5 + st) % 3 === 0;
+      px(ctx, sx, sy, tw ? 3 : 2, tw ? 3 : 2, outcome === 'warm' && tw ? pal.gold : pal.snow);
+    }
+    // Proper Round 16-Bit Shaded Crescent Moon with soft stepped halo
+    const moonX = rx + rw - 38;
+    const moonY = ry + 26;
+    drawCrescentMoon16Bit(
+      ctx,
+      moonX,
+      moonY,
+      12,
+      outcome === 'cold' ? pal.snow : pal.gold,
+      pal.parchment,
+      outcome === 'hot' ? pal.ember : pal.coldGlow,
+      skyTop
+    );
+
+    // Smooth Multi-Peak Jagged Alpine Horizon Silhouette
+    drawJaggedAlpineRange(ctx, rx + 2, rw - 4, groundY - 2, (Number(state?.year) || 1) * 47, pal, 0.52);
   }
-  // Proper Round 16-Bit Shaded Crescent Moon with soft stepped halo
-  const moonX = rx + rw - 38;
-  const moonY = ry + 26;
-  drawCrescentMoon16Bit(
-    ctx,
-    moonX,
-    moonY,
-    12,
-    outcome === 'cold' ? pal.snow : pal.gold,
-    pal.parchment,
-    outcome === 'hot' ? pal.ember : pal.coldGlow,
-    skyTop
-  );
-
-  // Smooth Multi-Peak Jagged Alpine Horizon Silhouette
-  drawJaggedAlpineRange(ctx, rx + 2, rw - 4, groundY - 2, (Number(state?.year) || 1) * 47, pal, 0.52);
 
   // Curved Foreground Snowdrifts
   drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, (Number(state?.year) || 1) * 31, pal);
@@ -2275,6 +2426,13 @@ export function drawWorldMap(ctx, rect, palOrKey, regions = null, selectedId = n
   ctx.beginPath();
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
+
+  // Micro screen-shake on manual chimney bullseye impact
+  const shakeX = i(manualState.shakeX || 0);
+  const shakeY = i(manualState.shakeY || 0);
+  if (shakeX !== 0 || shakeY !== 0) {
+    ctx.translate(shakeX, shakeY);
+  }
 
   // 1. Deep Winter Ocean & Stepped Lat/Lon Gridlines
   bevelBox(ctx, rx, ry, rw, rh, pal.skyDeep, pal.coldBlue, pal.outline, pal.outline, 2);
@@ -3624,12 +3782,15 @@ export function drawXcomHqCutaway(
   cursorCoord = null,
   hoveredCoord = null,
   adjBonuses = null,
-  time = 0
+  time = 0,
+  fx = null
 ) {
   const pal = getPalette(palOrKey);
   const layout = getXcomHqLayout(rect);
   const { x: rx, y: ry, w: rw, h: rh } = layout.rect;
   const { zoom, panX, panY } = clampCamera(camera);
+  const shakeX = i(fx?.shakeX || 0);
+  const shakeY = i(fx?.shakeY || 0);
   const era = Math.max(1, Math.min(4, Number(state?.era) || 1));
   const hasElevator = Boolean(state?.hasElevator) || era >= 3;
 
@@ -3644,8 +3805,8 @@ export function drawXcomHqCutaway(
   // Outer fallback fill
   px(ctx, rx, ry, rw, rh, pal.bg);
 
-  // Apply zoom & pan around viewport center
-  ctx.translate(i(layout.pivotX + panX), i(layout.pivotY + panY));
+  // Apply zoom, pan & micro screen-shake around viewport center
+  ctx.translate(i(layout.pivotX + panX + shakeX), i(layout.pivotY + panY + shakeY));
   ctx.scale(zoom, zoom);
   ctx.translate(-layout.pivotX, -layout.pivotY);
 
@@ -3655,82 +3816,7 @@ export function drawXcomHqCutaway(
   const bgTop = ry - bgPad;
   const surfY = layout.surfaceY;
 
-  // 1. LUSH LAYERED LATE-SNES SURFACE SKY & ALPS (Above surfaceY)
-  const skyH = Math.max(40, surfY - bgTop);
-  px(ctx, bgX, bgTop, bgW, skyH, pal.bg);
-  px(ctx, bgX, surfY - 120, bgW, 120, pal.skyDeep);
-  drawDitherBand(ctx, bgX, surfY - 124, bgW, 8, pal.skyDeep, 4, 1);
-  px(ctx, bgX, surfY - 68, bgW, 68, pal.coldBlue);
-  drawDitherBand(ctx, bgX, surfY - 72, bgW, 8, pal.coldBlue, 4, 1);
-  px(ctx, bgX, surfY - 26, bgW, 26, pal.skyMid);
-  drawDitherBand(ctx, bgX, surfY - 30, bgW, 8, pal.skyMid, 4, 0.75);
-
-  // Glowing Winter Moon with stepped pixel halo (top-right of horizon)
-  const moonX = rx + i(rw * 0.84);
-  const moonY = ry + 16;
-  ctx.globalAlpha = 0.16;
-  px(ctx, moonX - 18, moonY - 18, 36, 36, pal.coldGlow);
-  ctx.globalAlpha = 0.28;
-  px(ctx, moonX - 12, moonY - 12, 24, 24, pal.snow);
-  ctx.globalAlpha = 1;
-  box(ctx, moonX - 8, moonY - 8, 16, 16, pal.parchment, pal.outline, 1);
-  px(ctx, moonX - 5, moonY - 5, 6, 5, pal.gold);
-  px(ctx, moonX + 1, moonY + 1, 4, 4, pal.parchmentShade);
-
-  // Billowing Multi-Layered 16-Bit Aurora Curtains
-  for (let ax = bgX + 12; ax < bgX + bgW - 12; ax += 10) {
-    const wave1 = Math.round(Math.sin(ax * 0.02 + time * 1.1) * 9);
-    const wave2 = Math.round(Math.cos(ax * 0.031 - time * 0.85) * 6);
-    const ribbonY = ry + 6 + wave1;
-    const hCurtain = 16 + ((Math.abs(ax) * 3) % 12);
-    ctx.globalAlpha = 0.26;
-    px(ctx, ax, ribbonY, 8, hCurtain, pal.pineLight);
-    ctx.globalAlpha = 0.22;
-    px(ctx, ax, ribbonY + 6 + wave2 * 0.4, 8, Math.max(8, hCurtain - 4), pal.coldGlow);
-    if ((Math.floor(ax / 10) % 3) === 0) {
-      ctx.globalAlpha = 0.24;
-      px(ctx, ax + 2, ribbonY - 4, 4, 8, pal.gold);
-    }
-  }
-  ctx.globalAlpha = 1;
-
-  // Glowing 4-point SNES Stars & twinkling starfield
-  for (let st = 0; st < 42; st++) {
-    const sx = rx - 80 + ((st * 73) % (rw + 160));
-    const sy = ry - 26 + ((st * 29) % Math.max(28, surfY - ry - 30));
-    const blink = Math.floor(time * 2.6 + st) % 6;
-    if (st % 7 === 0 && blink < 2) {
-      // 4-point SNES sparkle cross
-      px(ctx, sx - 2, sy, 5, 1, pal.gold);
-      px(ctx, sx, sy - 2, 1, 5, pal.gold);
-      px(ctx, sx, sy, 1, 1, pal.parchment);
-    } else {
-      const sz = blink === 0 ? 3 : 2;
-      px(ctx, sx, sy, sz, sz, st % 4 === 0 ? pal.gold : pal.snow);
-    }
-  }
-
-  // Layer 1 (Far): Jagged Dark-Blue Snow-Capped Alpine Peaks
-  for (let mx = bgX - 20; mx < bgX + bgW + 40; mx += 76) {
-    const mh = 42 + ((Math.abs(mx) * 13) % 32);
-    const hw = 46 + ((Math.abs(mx) * 7) % 20);
-    drawAlpinePeak(ctx, mx + 36, surfY - 6, hw, mh, pal.skyDeep, pal.bg, pal.coldGlow, pal.snow);
-  }
-
-  // Layer 2 (Mid): Pine-Covered Mountain Ridge
-  for (let rx0 = bgX; rx0 < bgX + bgW + 30; rx0 += 54) {
-    const mh = 22 + ((Math.abs(rx0) * 11) % 18);
-    drawAlpinePeak(ctx, rx0 + 24, surfY - 4, 34, mh, pal.pine, pal.bg, pal.snow, pal.parchment);
-  }
-
-  // Layer 3 (Foreground): Rolling Stepped Snowdrifts behind surface buildings
-  for (let sx = bgX; sx < bgX + bgW; sx += 18) {
-    const driftH = 7 + Math.round(Math.sin(sx * 0.045) * 3);
-    px(ctx, sx, surfY - driftH, 18, driftH, pal.snow);
-    px(ctx, sx, surfY - driftH, 18, 2, pal.parchment);
-  }
-
-  // 2. LAYERED SUBTERRANEAN ROCK & PERMAFROST STRATA (Below surfaceY)
+  // 1. LUSH LAYERED LATE-SNES SURFACE SKY & ALPS + SUBTERRANEAN STRATA (16-bit hq_cutaway_bg plate or procedural fallback)
   const ugBottom = ry + rh + bgPad;
   const ugH = Math.max(120, ugBottom - surfY);
   const strataBase =
@@ -3738,18 +3824,123 @@ export function drawXcomHqCutaway(
   const strataMid =
     era === 1 ? pal.woodDark : era === 2 ? pal.hearthBrickDark : era === 3 ? pal.hearthBrick : pal.skyDeep;
 
-  px(ctx, bgX, surfY, bgW, ugH, strataBase);
+  const hqBgImg = getAsset('hq_cutaway_bg');
+  if (hqBgImg) {
+    // Fill far-pan fallback margins behind the plate
+    px(ctx, bgX, bgTop, bgW, Math.max(40, surfY - bgTop), pal.skyDeep);
+    px(ctx, bgX, surfY, bgW, ugH, strataBase);
 
-  // Staggered geological rock strata & subtle ice-crystal veins across underground margins
-  for (let sy = surfY + 12; sy < ugBottom; sy += 24) {
-    const bandIdx = Math.floor((sy - surfY) / 24);
-    px(ctx, bgX, sy, bgW, 9, strataMid);
-    drawDitherBand(ctx, bgX, sy + 9, bgW, 4, strataMid, 8, 0.55);
-    // Embedded permafrost ice-vein flecks in deeper layers
-    if (bandIdx >= 3) {
-      for (let ix = bgX + (bandIdx * 37) % 60; ix < bgX + bgW; ix += 84) {
-        px(ctx, ix, sy + 3, 14, 2, pal.coldBlue);
-        px(ctx, ix + 4, sy + 2, 6, 1, pal.coldGlow);
+    // Align hq_cutaway_bg.jpg so its snowy ground line (~38% from top) sits dead-on Row 0's bottom snowline (surfY)!
+    const iw = hqBgImg.naturalWidth;
+    const ih = hqBgImg.naturalHeight;
+    const imgHorizonY = Math.round(ih * 0.38);
+    const needAbove = Math.max(80, surfY - (ry - 48));
+    const needBelow = Math.max(140, (ry + rh + 64) - surfY);
+    const scale = Math.max(
+      (rw + 140) / iw,
+      needAbove / imgHorizonY,
+      needBelow / Math.max(1, ih - imgHorizonY)
+    );
+    const drawW = Math.round(iw * scale);
+    const drawH = Math.round(ih * scale);
+    const drawX = Math.round(layout.pivotX - drawW * 0.5);
+    const drawY = Math.round(surfY - imgHorizonY * scale);
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(hqBgImg, drawX, drawY, drawW, drawH);
+
+    // Subtle darkened overlay on underground strata so built rooms, stairs/elevator, glowing `+` connectors, Santa & elves pop!
+    ctx.fillStyle = 'rgba(14, 10, 18, 0.34)';
+    ctx.fillRect(bgX, surfY, bgW, ugH);
+  } else {
+    const skyH = Math.max(40, surfY - bgTop);
+    px(ctx, bgX, bgTop, bgW, skyH, pal.bg);
+    px(ctx, bgX, surfY - 120, bgW, 120, pal.skyDeep);
+    drawDitherBand(ctx, bgX, surfY - 124, bgW, 8, pal.skyDeep, 4, 1);
+    px(ctx, bgX, surfY - 68, bgW, 68, pal.coldBlue);
+    drawDitherBand(ctx, bgX, surfY - 72, bgW, 8, pal.coldBlue, 4, 1);
+    px(ctx, bgX, surfY - 26, bgW, 26, pal.skyMid);
+    drawDitherBand(ctx, bgX, surfY - 30, bgW, 8, pal.skyMid, 4, 0.75);
+
+    // Glowing Winter Moon with stepped pixel halo (top-right of horizon)
+    const moonX = rx + i(rw * 0.84);
+    const moonY = ry + 16;
+    ctx.globalAlpha = 0.16;
+    px(ctx, moonX - 18, moonY - 18, 36, 36, pal.coldGlow);
+    ctx.globalAlpha = 0.28;
+    px(ctx, moonX - 12, moonY - 12, 24, 24, pal.snow);
+    ctx.globalAlpha = 1;
+    box(ctx, moonX - 8, moonY - 8, 16, 16, pal.parchment, pal.outline, 1);
+    px(ctx, moonX - 5, moonY - 5, 6, 5, pal.gold);
+    px(ctx, moonX + 1, moonY + 1, 4, 4, pal.parchmentShade);
+
+    // Billowing Multi-Layered 16-Bit Aurora Curtains
+    for (let ax = bgX + 12; ax < bgX + bgW - 12; ax += 10) {
+      const wave1 = Math.round(Math.sin(ax * 0.02 + time * 1.1) * 9);
+      const wave2 = Math.round(Math.cos(ax * 0.031 - time * 0.85) * 6);
+      const ribbonY = ry + 6 + wave1;
+      const hCurtain = 16 + ((Math.abs(ax) * 3) % 12);
+      ctx.globalAlpha = 0.26;
+      px(ctx, ax, ribbonY, 8, hCurtain, pal.pineLight);
+      ctx.globalAlpha = 0.22;
+      px(ctx, ax, ribbonY + 6 + wave2 * 0.4, 8, Math.max(8, hCurtain - 4), pal.coldGlow);
+      if ((Math.floor(ax / 10) % 3) === 0) {
+        ctx.globalAlpha = 0.24;
+        px(ctx, ax + 2, ribbonY - 4, 4, 8, pal.gold);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Glowing 4-point SNES Stars & twinkling starfield
+    for (let st = 0; st < 42; st++) {
+      const sx = rx - 80 + ((st * 73) % (rw + 160));
+      const sy = ry - 26 + ((st * 29) % Math.max(28, surfY - ry - 30));
+      const blink = Math.floor(time * 2.6 + st) % 6;
+      if (st % 7 === 0 && blink < 2) {
+        // 4-point SNES sparkle cross
+        px(ctx, sx - 2, sy, 5, 1, pal.gold);
+        px(ctx, sx, sy - 2, 1, 5, pal.gold);
+        px(ctx, sx, sy, 1, 1, pal.parchment);
+      } else {
+        const sz = blink === 0 ? 3 : 2;
+        px(ctx, sx, sy, sz, sz, st % 4 === 0 ? pal.gold : pal.snow);
+      }
+    }
+
+    // Layer 1 (Far): Jagged Dark-Blue Snow-Capped Alpine Peaks
+    for (let mx = bgX - 20; mx < bgX + bgW + 40; mx += 76) {
+      const mh = 42 + ((Math.abs(mx) * 13) % 32);
+      const hw = 46 + ((Math.abs(mx) * 7) % 20);
+      drawAlpinePeak(ctx, mx + 36, surfY - 6, hw, mh, pal.skyDeep, pal.bg, pal.coldGlow, pal.snow);
+    }
+
+    // Layer 2 (Mid): Pine-Covered Mountain Ridge
+    for (let rx0 = bgX; rx0 < bgX + bgW + 30; rx0 += 54) {
+      const mh = 22 + ((Math.abs(rx0) * 11) % 18);
+      drawAlpinePeak(ctx, rx0 + 24, surfY - 4, 34, mh, pal.pine, pal.bg, pal.snow, pal.parchment);
+    }
+
+    // Layer 3 (Foreground): Rolling Stepped Snowdrifts behind surface buildings
+    for (let sx = bgX; sx < bgX + bgW; sx += 18) {
+      const driftH = 7 + Math.round(Math.sin(sx * 0.045) * 3);
+      px(ctx, sx, surfY - driftH, 18, driftH, pal.snow);
+      px(ctx, sx, surfY - driftH, 18, 2, pal.parchment);
+    }
+
+    // 2. LAYERED SUBTERRANEAN ROCK & PERMAFROST STRATA (Below surfaceY)
+    px(ctx, bgX, surfY, bgW, ugH, strataBase);
+
+    // Staggered geological rock strata & subtle ice-crystal veins across underground margins
+    for (let sy = surfY + 12; sy < ugBottom; sy += 24) {
+      const bandIdx = Math.floor((sy - surfY) / 24);
+      px(ctx, bgX, sy, bgW, 9, strataMid);
+      drawDitherBand(ctx, bgX, sy + 9, bgW, 4, strataMid, 8, 0.55);
+      // Embedded permafrost ice-vein flecks in deeper layers
+      if (bandIdx >= 3) {
+        for (let ix = bgX + (bandIdx * 37) % 60; ix < bgX + bgW; ix += 84) {
+          px(ctx, ix, sy + 3, 14, 2, pal.coldBlue);
+          px(ctx, ix + 4, sy + 2, 6, 1, pal.coldGlow);
+        }
       }
     }
   }
@@ -4118,9 +4309,28 @@ export function drawXcomHqCutaway(
     const cell = layout.cells[r][c];
     const floorY = cell.y + cell.h - 28;
     const count = Math.min(4, list.length);
-    for (let k = 0; k < count; k++) {
-      const spread = count === 1 ? 0 : (k - (count - 1) * 0.5) * Math.min(24, (cell.w - 30) / Math.max(1, count - 1));
-      drawMiniHqElf(ctx, cell.cx + spread, floorY, pal, list[k].elf, time, list[k].idx);
+    if (c === 2) {
+      // Central staircase / shaft: spread multiple unassigned elves cleanly across steps (-22, 0, +22px)
+      const shaftXOffsets =
+        count === 1 ? [0] : count === 2 ? [-22, 22] : count === 3 ? [-22, 0, 22] : [-22, 0, 22, -11];
+      const shaftYOffsets =
+        count === 1 ? [0] : count === 2 ? [-10, 6] : count === 3 ? [-14, -2, 10] : [-18, -6, 6, 14];
+      for (let k = 0; k < count; k++) {
+        drawMiniHqElf(
+          ctx,
+          cell.cx + shaftXOffsets[k],
+          floorY + shaftYOffsets[k],
+          pal,
+          list[k].elf,
+          time,
+          list[k].idx
+        );
+      }
+    } else {
+      for (let k = 0; k < count; k++) {
+        const spread = count === 1 ? 0 : (k - (count - 1) * 0.5) * Math.min(24, (cell.w - 30) / Math.max(1, count - 1));
+        drawMiniHqElf(ctx, cell.cx + spread, floorY, pal, list[k].elf, time, list[k].idx);
+      }
     }
   }
 
@@ -4235,6 +4445,27 @@ export function drawXcomHqCutaway(
     px(ctx, fx, fy, fl % 3 === 0 ? 3 : 2, fl % 3 === 0 ? 3 : 2, fl % 4 === 0 ? pal.parchment : pal.snow);
   }
 
+  // 8b. FESTIVE HQ EXCAVATE / BUILD PIXEL PARTICLE BURSTS
+  const hqParticles = Array.isArray(fx?.particles) ? fx.particles : [];
+  for (const p of hqParticles) {
+    const cell = layout.cells[p.row]?.[p.col];
+    if (!cell) continue;
+    const ppx = i(cell.cx + p.ox);
+    const ppy = i(cell.cy + p.oy);
+    const sz = Math.max(2, i(p.size || 4));
+    const col = pal[p.colorKey] || pal.gold;
+    if (p.star) {
+      px(ctx, ppx - sz - 1, ppy - 1, sz * 2 + 2, 4, pal.outline);
+      px(ctx, ppx - 1, ppy - sz - 1, 4, sz * 2 + 2, pal.outline);
+      px(ctx, ppx - sz, ppy, sz * 2, 2, col);
+      px(ctx, ppx, ppy - sz, 2, sz * 2, col);
+      px(ctx, ppx, ppy, 2, 2, pal.parchment);
+    } else {
+      px(ctx, ppx - 1, ppy - 1, sz + 2, sz + 2, pal.outline);
+      px(ctx, ppx, ppy, sz, sz, col);
+    }
+  }
+
   // 9. HOVER HIGHLIGHT & CRISP SNES SELECTION CURSOR
   if (
     hoveredCoord &&
@@ -4275,8 +4506,40 @@ export function drawDifficultyCardArt(ctx, w, h, palOrKey, diffId = 'classic', s
   ctx.clip();
 
   const horizonY = i(ch * 0.66);
+  const diffAssetKey =
+    mode === 'cozy' ? 'diff_cozy' : mode === 'nightmare' ? 'diff_nightmare' : 'diff_challenging';
+  const diffImg = getAsset(diffAssetKey);
 
-  if (mode === 'cozy') {
+  if (diffImg) {
+    drawCoverImage(ctx, diffImg, 0, 0, cw, ch, 0.5);
+
+    // Subtle live weather FX over the 16-bit difficulty plate so every card breathes!
+    if (mode === 'cozy') {
+      for (let fl = 0; fl < 18; fl++) {
+        const fx = (fl * 37 + Math.floor(Math.sin(time + fl) * 6)) % cw;
+        const fy = (fl * 23 + Math.floor(time * 14)) % ch;
+        px(ctx, fx < 0 ? fx + cw : fx, fy, 2, 2, fl % 4 === 0 ? pal.parchment : pal.snow);
+      }
+    } else if (mode === 'classic') {
+      for (let fl = 0; fl < 26; fl++) {
+        const fx = (fl * 29 + Math.floor(time * 38)) % cw;
+        const fy = (fl * 19 + Math.floor(time * 30)) % ch;
+        px(ctx, fx, fy, 3, 2, fl % 5 === 0 ? pal.coldGlow : pal.snow);
+      }
+    } else {
+      const flash = Math.floor(time * 1.6) % 5 === 0 && (time * 8) % 2 < 0.7;
+      if (flash) {
+        ctx.fillStyle = 'rgba(255, 224, 180, 0.10)';
+        ctx.fillRect(0, 0, cw, ch);
+      }
+      for (let fl = 0; fl < 42; fl++) {
+        const fx = (fl * 19 + Math.floor(time * (112 + (fl % 4) * 16))) % cw;
+        const fy = (fl * 13 + Math.floor(time * (56 + (fl % 3) * 12))) % ch;
+        const col = fl % 7 === 0 ? pal.crimsonBright : fl % 3 === 0 ? pal.coldGlow : pal.snow;
+        px(ctx, fx, fy, 5, 2, col);
+      }
+    }
+  } else if (mode === 'cozy') {
     // 1. Peaceful starry winter night sky
     px(ctx, 0, 0, cw, ch, pal.skyDeep);
     px(ctx, 0, i(ch * 0.42), cw, horizonY - i(ch * 0.42), pal.coldBlue);
@@ -4724,7 +4987,74 @@ export function drawCharacterPortrait(ctx, size = 64, palOrKey = null, profile =
   ctx.imageSmoothingEnabled = false;
 
   // Outer SNES beveled portrait frame
-  bevelBox(ctx, 0, 0, s, s, pal.woodDark, pal.gold, pal.outline, pal.outline, Math.max(2, u));
+  const frameBorder = Math.max(2, u);
+  bevelBox(ctx, 0, 0, s, s, pal.woodDark, pal.gold, pal.outline, pal.outline, frameBorder);
+
+  // 16-Bit Pixel-Art Portrait Plates (Santa + 2x2 Elf Portrait Sheet) with procedural fallback
+  const innerPad = frameBorder + 2;
+  const innerSize = Math.max(8, s - innerPad * 2);
+  if (isSanta) {
+    const santaImg = getAsset('portrait_santa');
+    if (santaImg) {
+      drawCoverImage(ctx, santaImg, innerPad, innerPad, innerSize, innerSize, 0.35);
+
+      // Cute Santa Sickness overlay (glowing red nose + pixel thermometer + pale shiver lines)
+      if (isSick) {
+        const cx0 = i(s * 0.5);
+        const cy0 = i(s * 0.52);
+        const pip = Math.max(2, Math.round(s / 24));
+        px(ctx, cx0 - pip, cy0, pip * 2, pip, pal.crimsonBright);
+        px(ctx, cx0 - pip, cy0, pip, Math.max(1, i(pip * 0.5)), pal.parchment);
+        // Classic pixel thermometer
+        px(ctx, cx0 + pip, cy0 + pip * 2, pip * 5, Math.max(3, pip), pal.outline);
+        px(ctx, cx0 + pip + 1, cy0 + pip * 2 + 1, pip * 4, Math.max(1, pip - 2), '#ffffff');
+        px(ctx, cx0 + pip * 4, cy0 + pip * 2 + 1, pip, Math.max(1, pip - 2), pal.crimsonBright);
+        // Shiver arcs
+        const shTick = Math.floor(time * 8) % 2;
+        px(ctx, innerPad + 2 + shTick, cy0 - pip * 2, 2, pip * 3, pal.coldGlow);
+        px(ctx, s - innerPad - 4 - shTick, cy0 - pip * 2, 2, pip * 3, pal.coldGlow);
+      }
+
+      // Subtle era badge pip in bottom-right corner inside the frame
+      const bSz = Math.max(8, Math.round(s * 0.18));
+      const bx = s - innerPad - bSz - 1;
+      const by = s - innerPad - bSz - 1;
+      const badgeFill =
+        era === 1 ? pal.ember : era === 2 ? pal.crimson : era === 3 ? pal.gold : pal.coldGlow;
+      const badgeCore =
+        era === 1 ? pal.gold : era === 2 ? pal.parchment : era === 3 ? pal.parchment : '#ffffff';
+      box(ctx, bx, by, bSz, bSz, badgeFill, pal.outline, 1);
+      px(ctx, bx + Math.max(2, i(bSz * 0.3)), by + Math.max(2, i(bSz * 0.3)), Math.max(2, i(bSz * 0.4)), Math.max(2, i(bSz * 0.4)), badgeCore);
+
+      ctx.restore();
+      return;
+    }
+  } else if (!isMrsClaus) {
+    const elfSheet = getAsset('portrait_elves_sheet');
+    if (elfSheet) {
+      const quad = seed % 4;
+      const qCol = quad % 2;
+      const qRow = Math.floor(quad / 2);
+      const qw = Math.floor(elfSheet.naturalWidth / 2);
+      const qh = Math.floor(elfSheet.naturalHeight / 2);
+      const insetX = Math.max(2, Math.round(qw * 0.02));
+      const insetY = Math.max(2, Math.round(qh * 0.02));
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        elfSheet,
+        qCol * qw + insetX,
+        qRow * qh + insetY,
+        Math.max(1, qw - insetX * 2),
+        Math.max(1, qh - insetY * 2),
+        innerPad,
+        innerPad,
+        innerSize,
+        innerSize
+      );
+      ctx.restore();
+      return;
+    }
+  }
 
   // 1. COZY CABIN MINI-BACKDROP (Warm Fireplace Corner on Left + Snowy Window on Right!)
   // Warm cabin plank interior

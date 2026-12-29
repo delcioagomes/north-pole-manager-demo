@@ -1244,7 +1244,8 @@ canvas {
   gap: 4px;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  padding-bottom: 8px;
 }
 
 .launch-summary {
@@ -1929,7 +1930,8 @@ canvas {
   border-right: 3px double var(--npm-outline);
   padding-right: 16px;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  padding-bottom: 8px;
 }
 
 .chronicle-vignette-frame {
@@ -2817,7 +2819,10 @@ canvas {
  * 10. SPRINT 19B: CRISP SNES GAMEPAD FOCUS RING & ZERO OS SCROLLBARS
  * ========================================================================== */
 
-.snes-focused {
+.snes-focused,
+[data-event-choice]:focus-visible,
+#btn-deliver-return-event:focus-visible,
+#btn-emergency-drive:focus-visible {
   outline: 3px solid var(--npm-gold) !important;
   outline-offset: 2px;
   box-shadow:
@@ -3747,7 +3752,6 @@ canvas {
   border: 2px solid var(--npm-gold);
   border-radius: 4px;
   padding: 5px 8px;
-  margin-bottom: 6px;
   font-size: 14px;
   line-height: 1.25;
   flex-shrink: 0;
@@ -3799,6 +3803,97 @@ canvas {
   font-weight: 700;
 }
 
+/* Wave 3D: Last Winter Echo, Deliver Reminder & Almanac Recap */
+.event-echo-pill {
+  background: var(--npm-uiPanel);
+  color: var(--npm-parchment);
+  border: 2px solid var(--npm-uiBorder);
+  border-radius: 2px;
+  box-shadow:
+    inset 1px 1px 0 var(--npm-woodMid),
+    2px 2px 0 var(--npm-outline);
+  padding: 3px 8px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.2;
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+.event-echo-pill strong {
+  color: var(--npm-gold);
+  font-weight: 700;
+}
+
+.deliver-event-reminder {
+  background: var(--npm-woodDark);
+  color: var(--npm-parchment);
+  border: 2px solid var(--npm-gold);
+  border-radius: 3px;
+  box-shadow:
+    inset 1px 1px 0 var(--npm-woodLight),
+    2px 2px 0 var(--npm-outline);
+  padding: 4px 8px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.25;
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+.deliver-event-reminder strong {
+  color: var(--npm-gold);
+  font-weight: 700;
+}
+.deliver-event-reminder button,
+.deliver-event-reminder .snes-btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  font-size: 14px;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.almanac-event-recap {
+  background: var(--npm-parchmentShade);
+  color: var(--npm-ink);
+  border: 2px solid var(--npm-woodMid);
+  border-left: 4px solid var(--npm-uiBorder);
+  box-shadow:
+    inset 1px 1px 0 var(--npm-parchment),
+    2px 2px 0 var(--npm-woodLight);
+  padding: 6px 9px;
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.3;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+.almanac-event-recap strong {
+  color: var(--npm-woodDark);
+  font-weight: 700;
+}
+.almanac-event-recap > div {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
 /* Guild Walkout Warning Banner */
 .guild-walkout-banner {
   background: linear-gradient(180deg, var(--npm-crimson) 0%, #6b141a 100%);
@@ -3806,7 +3901,6 @@ canvas {
   border: 2px solid var(--npm-gold);
   border-radius: 4px;
   padding: 6px 9px;
-  margin-bottom: 6px;
   font-size: 14px;
   line-height: 1.25;
   flex-shrink: 0;
@@ -3822,7 +3916,6 @@ canvas {
   border: 2px solid var(--npm-gold, #f2c14e);
   border-radius: 6px;
   padding: 8px 10px;
-  margin-bottom: 8px;
   color: #fff6e0;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
@@ -4089,10 +4182,6 @@ canvas {
     height: auto;
   }
 
-  body.portrait-fluid .hq-stage-grid {
-    grid-template-columns: 1fr;
-  }
-
   body.portrait-fluid .top-bar {
     height: auto;
     min-height: 44px;
@@ -4167,6 +4256,27 @@ canvas {
     white-space: normal;
   }
 
+  body.portrait-fluid .event-echo-pill,
+  body.portrait-fluid .almanac-event-recap {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  body.portrait-fluid .deliver-event-reminder {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    white-space: normal;
+  }
+
+  body.portrait-fluid .deliver-event-reminder button,
+  body.portrait-fluid .deliver-event-reminder .snes-btn {
+    width: 100%;
+    min-height: 44px;
+    white-space: normal;
+    touch-action: manipulation;
+  }
+
   body.portrait-fluid .dynasty-card {
     max-height: none;
   }
@@ -4213,6 +4323,35 @@ canvas {
 }
 
 /* ============================================================================
+ * WAVE 4E: TOUCH INPUT CHROME HIDING & COARSE-POINTER TARGET PARITY
+ * ========================================================================== */
+
+body[data-input-device="touch"] .keycap-hint,
+body[data-input-device="touch"] .footer-snes-legend,
+body[data-input-device="touch"] .menu-control-hint {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .deliver-event-reminder .snes-btn {
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+
+  .topbar-help-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .btn-feed-snack {
+    min-height: 40px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    touch-action: manipulation;
+  }
+}
+
+/* ============================================================================
  * CYCLE 15: MOBILE LANDSCAPE TOUCH POLISH
  * ========================================================================== */
 
@@ -4245,12 +4384,20 @@ canvas {
     touch-action: manipulation;
   }
 
-  .top-bar .snes-btn,
-  .top-bar .snes-btn-sm {
-    min-height: 36px;
+  .top-bar {
+    min-height: 44px;
+    height: auto;
   }
 
-  .hq-zoom-btn,
+  .top-bar .snes-btn,
+  .top-bar .snes-btn-sm {
+    min-height: 40px;
+  }
+
+  .topbar-help-btn {
+    min-width: 40px;
+  }
+
   .quick-barter-btn {
     min-height: 40px;
     padding-top: 4px;
@@ -4258,31 +4405,33 @@ canvas {
     touch-action: manipulation;
   }
 
-  .btn-feed-snack,
-  .btn-stat-plus {
-    min-height: 38px;
+  .btn-feed-snack {
+    min-height: 40px;
     padding-top: 3px;
     padding-bottom: 3px;
     touch-action: manipulation;
   }
 
+  .santa-stat-cell {
+    min-width: 0;
+    padding: 1px 4px;
+    gap: 3px;
+  }
+
   .hq-zoom-btn,
-  .btn-stat-plus {
-    min-width: 38px;
+  .btn-stat-plus,
+  .btn-edit-elf,
+  .btn-release-elf,
+  .elf-rename-btn {
+    min-height: 40px;
+    min-width: 40px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    touch-action: manipulation;
   }
 
   .hq-drawer {
     overflow-y: auto;
-  }
-
-  .btn-edit-elf,
-  .btn-release-elf,
-  .elf-rename-btn {
-    min-height: 36px;
-    min-width: 36px;
-    padding-top: 4px;
-    padding-bottom: 4px;
-    touch-action: manipulation;
   }
 
   .hq-canvas-stage canvas,

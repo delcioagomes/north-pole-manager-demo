@@ -59,6 +59,10 @@ export function computeManualSkipOutcome(m) {
   let bonusDrops = Math.max(0, Math.round(Number(m.bonusDrops) || 0));
   let snowBounces = Math.max(0, Math.round(Number(m.snowBounces) || 0));
 
+  const allDeliverableHit = () =>
+    m.houses.length > 0 &&
+    m.houses.every((hh) => hh.verdict === 'unread' || hh.hit || settledHouseIdx.has(hh.index));
+
   // Settle any currently falling gifts deterministically along their ballistic arc
   for (const g of fallingGifts) {
     const gy = Number(g.y) || 0;
@@ -81,16 +85,18 @@ export function computeManualSkipOutcome(m) {
     const hitHouse = m.houses.find((h) => !h.hit && !settledHouseIdx.has(h.index) && landsOnHouse(h));
     if (hitHouse) {
       settledHouseIdx.add(hitHouse.index);
-      if (hitHouse.verdict !== 'coal') playerHits += 1;
+      if (hitHouse.verdict !== 'unread') playerHits += 1;
     } else if (!isCoalGift) {
-      const hitAlready = m.houses.find((h) => h.hit && landsOnHouse(h));
+      const hitAlready = m.houses.find((h) => (h.hit || settledHouseIdx.has(h.index)) && landsOnHouse(h));
       if (hitAlready) {
-        if (!hitAlready.bonusClaimed && !claimedBonusIdx.has(hitAlready.index)) {
+        if (hitAlready.verdict !== 'coal' && !hitAlready.bonusClaimed && !claimedBonusIdx.has(hitAlready.index)) {
           claimedBonusIdx.add(hitAlready.index);
           bonusDrops += 1;
         } else {
           snowBounces += 1;
         }
+      } else if (allDeliverableHit()) {
+        snowBounces += 1;
       } else {
         playerWasted += 1;
       }
@@ -522,7 +528,8 @@ export function createClimaxController({
     if (!m || !st) return;
     const bonusDrops = m.bonusDrops || 0;
     const snowBounces = m.snowBounces || 0;
-    const attempts = Math.max(m.hits, Math.max(0, m.dropsMade - bonusDrops - snowBounces), m.houses.length);
+    const deliverableCount = m.houses.filter((h) => h.verdict !== 'unread').length;
+    const attempts = Math.max(m.hits, Math.max(0, m.dropsMade - bonusDrops - snowBounces), deliverableCount);
     const nextState = resolveChristmasEve(st, {
       mode: 'manual',
       hits: m.hits,
@@ -609,13 +616,13 @@ export function createClimaxController({
     if (m.sickWobble > 0) {
       // Gentle sinusoidal vertical sway & slight wind wobble when Santa is sick (never slowing scroll or damped by sleigh bay!)
       m.sleighY = m.baseSleighY + Math.sin(m.elapsed * 3.1) * 9 * m.sickWobble;
-      m.wind += Math.sin(m.elapsed * 2.2) * 18 * m.sickWobble * dt;
+      m.wind += Math.sin(m.elapsed * 2.2) * 28 * m.sickWobble * dt;
     }
 
     const allDeliverableHit = () =>
       Array.isArray(m.houses) &&
       m.houses.length > 0 &&
-      m.houses.every((hh) => hh.verdict === 'coal' || hh.verdict === 'unread' || hh.hit);
+      m.houses.every((hh) => hh.verdict === 'unread' || hh.hit);
 
     const remainingGifts = [];
     for (const g of m.gifts) {
@@ -700,32 +707,33 @@ export function createClimaxController({
             }
           } else {
             const isCoalGift = Boolean(g.isCoal || g.payloadType === 'coal');
-            if (!isCoalGift && !h.bonusClaimed) {
-              // Spare gift into the chimney mouth of an already-hit house triggers BONUS CHEER once per house
+            if (!isCoalGift && h.verdict !== 'coal' && !h.bonusClaimed) {
+              // Spare gift into the chimney mouth of an already-hit non-coal house triggers BONUS CHEER once per house
               h.bonusClaimed = true;
               m.bonusDrops = (m.bonusDrops || 0) + 1;
               m.banners.push({
                 x: chimCx,
                 y: chimTopY - 26,
-                text: 'BONUS CHEER! +2 MORALE',
+                text: m.bonusDrops <= 3 ? 'BONUS CHEER! +2 MORALE' : 'BONUS CHEER! (MAX MORALE)',
                 kind: 'streak',
                 life: 1.1,
               });
               spawnParticles(m, chimCx, chimTopY, 'gold', 14);
               playDeliveryChime(m.streak);
             } else if (!isCoalGift) {
-              // Repeat spare gift into an already-claimed chimney does not award extra morale or lower accuracy
+              // Repeat spare gift or spare gift into a coal chimney does not award extra morale or lower accuracy
               m.snowBounces = (m.snowBounces || 0) + 1;
               m.banners.push({
                 x: chimCx,
                 y: chimTopY - 26,
-                text: h.coalHit ? 'ALREADY SOOTED!' : 'ALREADY LIT!',
-                kind: h.coalHit ? 'coal' : 'hit',
+                text: h.coalHit || h.verdict === 'coal' ? 'ALREADY SOOTED!' : 'ALREADY LIT!',
+                kind: h.coalHit || h.verdict === 'coal' ? 'coal' : 'hit',
                 life: 0.85,
               });
-              spawnParticles(m, chimCx, chimTopY, h.coalHit ? 'soot' : 'gold', 6);
+              spawnParticles(m, chimCx, chimTopY, h.coalHit || h.verdict === 'coal' ? 'soot' : 'gold', 6);
               playClick();
             } else {
+              m.snowBounces = (m.snowBounces || 0) + 1;
               m.banners.push({
                 x: chimCx,
                 y: chimTopY - 26,
@@ -748,7 +756,7 @@ export function createClimaxController({
         ) {
           resolved = true;
           const isCoalGift = Boolean(g.isCoal || g.payloadType === 'coal');
-          if ((h.hit || allDeliverableHit()) && !isCoalGift) {
+          if (allDeliverableHit() || (h.hit && !isCoalGift)) {
             // Wide roof hit on an already-hit house, or harmless extra miss once all deliverable houses are hit
             m.snowBounces = (m.snowBounces || 0) + 1;
             spawnParticles(m, g.x, g.y, 'snow', 6);
@@ -762,7 +770,7 @@ export function createClimaxController({
             playSnowCrunch();
           } else {
             m.streak = 0;
-            m.wastedGifts += 1;
+            if (!isCoalGift) m.wastedGifts += 1;
             spawnParticles(m, g.x, g.y, 'snow', 10);
             m.banners.push({
               x: g.x,
@@ -779,6 +787,7 @@ export function createClimaxController({
 
       if (!resolved && g.y >= m.groundY - 4) {
         resolved = true;
+        const isCoalGift = Boolean(g.isCoal || g.payloadType === 'coal');
         if (allDeliverableHit()) {
           m.snowBounces = (m.snowBounces || 0) + 1;
           spawnParticles(m, g.x, m.groundY - 4, 'snow', 6);
@@ -792,7 +801,7 @@ export function createClimaxController({
           playSnowCrunch();
         } else {
           m.streak = 0;
-          m.wastedGifts += 1;
+          if (!isCoalGift) m.wastedGifts += 1;
           spawnParticles(m, g.x, m.groundY - 4, 'snow', 10);
           m.banners.push({
             x: g.x,
@@ -1046,12 +1055,18 @@ export function createClimaxController({
       const isSpotted = m.elapsed < (m.spottedFlashUntil ?? -1);
       const nextDropCoal = isNextDropCoal(m);
       const dropKey = formatPrompt('drop');
-      const isGamepad = getActiveInputDevice() === 'gamepad';
+      const inputDevice = getActiveInputDevice();
+      const isGamepad = inputDevice === 'gamepad';
+      const isTouch = inputDevice === 'touch';
       const dropVerb = isGamepad ? `PRESS ${dropKey}` : `PRESS ${dropKey} OR CLICK`;
       const dropPrompt = nextDropCoal
-        ? `${dropVerb} TO DROP COAL!`
+        ? isTouch
+          ? 'TAP TO DROP COAL!'
+          : `${dropVerb} TO DROP COAL!`
         : m.giftsLeft > 0
-          ? `${dropVerb} TO DROP GIFT`
+          ? isTouch
+            ? 'TAP TO DROP GIFT!'
+            : `${dropVerb} TO DROP GIFT`
           : 'SACK EMPTY — GLIDING HOME!';
       drawManualClimaxRun(
         ctx,
@@ -1081,6 +1096,7 @@ export function createClimaxController({
           particles: m.particles,
           banners: m.banners,
           giftsLeft: m.giftsLeft,
+          bonusDrops: m.bonusDrops || 0,
           streak: m.streak,
           reducedMotion,
           finished: m.finished,

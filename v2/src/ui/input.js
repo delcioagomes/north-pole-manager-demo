@@ -1,8 +1,8 @@
 // North Pole Manager v2 — Unified SNES Controller + Keyboard Input Layer (Sprint 17)
 // Polls navigator.getGamepads() via RAF and maps keyboard symmetrically.
-// Tracks active input device ('keyboard' | 'gamepad') for device-aware prompts.
-// Exports createSnesInput(handler), getActiveInputDevice(), formatPrompt(action),
-// onInputDeviceChange(cb), and registerInputInterceptor(fn).
+// Tracks active input device ('keyboard' | 'gamepad' | 'touch') for device-aware prompts.
+// Exports createSnesInput(handler), getActiveInputDevice(), isTouchDevice(),
+// formatPrompt(action), onInputDeviceChange(cb), and registerInputInterceptor(fn).
 
 const DIR_REPEAT_INITIAL_MS = 260;
 const DIR_REPEAT_INTERVAL_MS = 135;
@@ -99,7 +99,16 @@ const PROMPT_LABELS = {
 
 const MODIFIER_ONLY_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 
-let activeDevice = 'keyboard';
+function detectInitialInputDevice() {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const coarse = window.matchMedia('(pointer: coarse)')?.matches;
+    const fine = window.matchMedia('(any-pointer: fine)')?.matches;
+    if (coarse && !fine) return 'touch';
+  }
+  return 'keyboard';
+}
+
+let activeDevice = detectInitialInputDevice();
 const deviceListeners = new Set();
 const inputInterceptors = [];
 
@@ -110,7 +119,8 @@ function syncBodyDatasetDevice() {
 }
 
 function setActiveInputDevice(nextDevice) {
-  const normalized = nextDevice === 'gamepad' ? 'gamepad' : 'keyboard';
+  const normalized =
+    nextDevice === 'gamepad' || nextDevice === 'touch' ? nextDevice : 'keyboard';
   const changed = normalized !== activeDevice;
   activeDevice = normalized;
   syncBodyDatasetDevice();
@@ -129,7 +139,12 @@ export function getActiveInputDevice() {
   return activeDevice;
 }
 
+export function isTouchDevice() {
+  return activeDevice === 'touch';
+}
+
 export function formatPrompt(action) {
+  if (activeDevice === 'touch') return '';
   const key = String(action || '').toLowerCase();
   const table = PROMPT_LABELS[activeDevice] || PROMPT_LABELS.keyboard;
   return table[key] || `[${key.toUpperCase()}]`;
@@ -329,7 +344,17 @@ export function createSnesInput(handler) {
     rafId = requestAnimationFrame(pollGamepads);
   }
 
+  function onPointerDown(e) {
+    if (destroyed) return;
+    if (e?.pointerType === 'touch') {
+      setActiveInputDevice('touch');
+    } else if (e?.pointerType === 'mouse' && activeDevice === 'touch') {
+      setActiveInputDevice('keyboard');
+    }
+  }
+
   window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('pointerdown', onPointerDown, { passive: true });
   rafId = requestAnimationFrame(pollGamepads);
 
   return {
@@ -337,6 +362,7 @@ export function createSnesInput(handler) {
       if (destroyed) return;
       destroyed = true;
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;

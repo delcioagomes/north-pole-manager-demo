@@ -9,7 +9,7 @@ import {
   playClick,
   playForgeStrike,
 } from '../audio/sfx.js';
-import { formatPrompt } from './input.js';
+import { formatPrompt, isTouchDevice } from './input.js';
 
 const TOYBENCH_TOYS = [
   { name: 'TIN TRAIN', type: 'train' },
@@ -163,10 +163,12 @@ export function createToybenchController({
     if (bonusLabelEl) bonusLabelEl.textContent = `+${bonusPct}%`;
     if (btnStampEl) {
       btnStampEl.disabled = locked;
-      const forgePrompt = formatPrompt('forge');
+      const forgePrompt = isTouchDevice() ? '' : formatPrompt('forge');
+      const hasSubEl = Boolean(btnStampEl.querySelector && btnStampEl.querySelector('.btn-sub'));
+      const label = forgePrompt ? `STRIKE FORGE ${forgePrompt}` : 'STRIKE FORGE';
       const titleNode = btnStampEl.firstChild;
       if (titleNode && titleNode.nodeType === 3) {
-        titleNode.nodeValue = `STRIKE FORGE ${forgePrompt} `;
+        titleNode.nodeValue = hasSubEl ? `${label} ` : label;
       }
     }
   }
@@ -341,7 +343,9 @@ export function createToybenchController({
       ctx.textAlign = 'center';
       ctx.fillStyle = pal.snow;
       ctx.fillText(
-        `STRIKE ${formatPrompt('forge')} OR CLICK WHEN THE HAMMER CROSSES GOLD!`,
+        isTouchDevice()
+          ? 'TAP TO STRIKE THE ANVIL!'
+          : `STRIKE ${formatPrompt('forge')} OR CLICK WHEN THE HAMMER CROSSES GOLD!`,
         cx,
         204
       );

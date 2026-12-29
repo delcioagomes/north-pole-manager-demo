@@ -230,13 +230,35 @@ export function renderXrayLedger(container, st, paletteKey) {
     annualEv && st?.annualEventChoiceId && Array.isArray(annualEv.choices)
       ? annualEv.choices.find((c) => c.id === st.annualEventChoiceId) || null
       : null;
-  const annualEventCardHtml = annualEv
-    ? `
+  const activeEcho = st?.activeEventEcho?.title ? st.activeEventEcho : null;
+  const pendingEcho = st?.pendingEventEcho?.title ? st.pendingEventEcho : null;
+  const echoRowsHtml = [
+    activeEcho
+      ? `<div class="event-echo-pill" style="margin-top:6px;"><strong>Last Winter Echo · ${esc(activeEcho.title)}:</strong> ${esc(activeEcho.summary || '')}</div>`
+      : '',
+    pendingEcho
+      ? `<div class="event-echo-pill" style="margin-top:6px;"><strong>Queued for Next Winter · ${esc(pendingEcho.title)}:</strong> ${esc(pendingEcho.summary || '')}</div>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('');
+  const annualEventCardHtml =
+    annualEv || echoRowsHtml
+      ? `
     <div class="xray-card xray-event-card" style="border-color:var(--npm-gold); background:var(--npm-woodDark); color:var(--npm-parchment);">
-      <h3 style="color:var(--npm-gold); border-bottom-color:rgba(255,217,102,0.4);">ACTIVE WINTER EVENT · ${esc(annualEv.name)}${activeEvChoice ? ` · ${esc(activeEvChoice.label)}` : ''}</h3>
-      <div>${esc(activeEvChoice ? activeEvChoice.summary || annualEv.summary || 'Seasonal conditions are active this winter.' : annualEv.summary || 'Seasonal conditions are active this winter.')}</div>
+      <h3 style="color:var(--npm-gold); border-bottom-color:rgba(255,217,102,0.4);">${
+        annualEv
+          ? `ACTIVE WINTER EVENT · ${esc(annualEv.name)}${activeEvChoice ? ` · ${esc(activeEvChoice.label)}` : ''}`
+          : 'SEASONAL EVENT ECHOES'
+      }</h3>
+      ${
+        annualEv
+          ? `<div>${esc(activeEvChoice ? activeEvChoice.summary || annualEv.summary || 'Seasonal conditions are active this winter.' : annualEv.summary || 'Seasonal conditions are active this winter.')}</div>`
+          : ''
+      }
+      ${echoRowsHtml}
     </div>`
-    : '';
+      : '';
   const lastG = st.lastReport ? st.lastReport.G.toFixed(2) : 'N/A';
   const beliefZone = getXrayBeliefZone(st.belief);
   const breakdownItems = Array.isArray(st.lastReport?.beliefBreakdown)

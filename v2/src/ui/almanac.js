@@ -11,6 +11,7 @@ import {
   playClick,
   playHearthPop,
 } from '../audio/sfx.js';
+import { formatPrompt, onInputDeviceChange } from './input.js';
 
 function esc(str) {
   return String(str ?? '')
@@ -200,6 +201,36 @@ export function createAlmanacController({
   let showAllEvents = false;
   let lastRenderedYear = null;
 
+  function refreshPrompts() {
+    if (!containerEl) return;
+    const st = getState();
+    const r = st?.lastReport;
+    if (!st || !r) return;
+    const xrayPrompt = formatPrompt('xray');
+    const confirmPrompt = formatPrompt('confirm');
+    const xrayBtn = containerEl.querySelector('#btn-debrief-xray');
+    if (xrayBtn) {
+      xrayBtn.textContent = xrayPrompt ? `OPEN X-RAY LEDGER ${xrayPrompt}` : 'OPEN X-RAY LEDGER';
+    }
+    const nextBtnSubEl = containerEl.querySelector('#btn-next-christmas .btn-sub');
+    if (nextBtnSubEl) {
+      nextBtnSubEl.textContent =
+        r.year === 12
+          ? confirmPrompt
+            ? `Dynasty legacy sealed · Press ${confirmPrompt}`
+            : 'Dynasty legacy sealed'
+          : confirmPrompt
+            ? `Open next Almanac chapter · ${confirmPrompt}`
+            : 'Open next Almanac chapter';
+    }
+  }
+
+  let unsubscribeDeviceChange = onInputDeviceChange(() => {
+    if (!containerEl || !containerEl.isConnected) return;
+    if (containerEl.closest?.('.hidden')) return;
+    refreshPrompts();
+  });
+
   function draw(time) {
     const st = getState();
     if (!liveChronicleCanvas || !liveChronicleCanvas.isConnected) {
@@ -355,7 +386,7 @@ export function createAlmanacController({
             <span style="display:inline-block; padding:2px 8px; background:var(--npm-gold); color:var(--npm-woodDark); font-weight:700; letter-spacing:0.06em; border:1px solid var(--npm-outline);">ENDLESS WINTER · YEAR ${r.year}</span>
             <span style="color:var(--npm-parchment); font-weight:700;">Keepsake Chronicle · Legacy: ${esc(legacy.title)}</span>
           </div>
-          <span style="color:var(--npm-gold); font-size:14px;">Year 12 Dynasty Seal preserved · Beyond Year 12</span>
+          <span style="color:var(--npm-gold); font-size:14px;">Year 12 Dynasty Seal preserved · The hearth keeps burning</span>
         </div>
       `);
     }
@@ -474,8 +505,37 @@ export function createAlmanacController({
       nextEv && (nextEv.hasChoices || (Array.isArray(nextEv.choices) && nextEv.choices.length >= 2))
     );
     const nextEvTagHtml = nextEvHasChoices
-      ? ` <span style="display:inline-block; padding:0 5px; margin-left:4px; font-size:12px; font-weight:700; color:var(--npm-woodDark); background:var(--npm-gold); border-radius:2px; letter-spacing:0.03em; vertical-align:middle;">[2 OPTIONS]</span>`
+      ? ` <span style="display:inline-block; padding:0 5px; margin-left:4px; font-size:14px; font-weight:700; color:var(--npm-woodDark); background:var(--npm-gold); border-radius:2px; letter-spacing:0.03em; vertical-align:middle;">2 OPTIONS</span>`
       : '';
+    const recapParts = [];
+    if (r.annualEvent?.name) {
+      const evChoice = r.annualEvent.choiceLabel ? ` · ${esc(r.annualEvent.choiceLabel)}` : '';
+      const evSummary = r.annualEvent.summary ? ` — ${esc(r.annualEvent.summary)}` : '';
+      recapParts.push(
+        `<div class="almanac-event-recap-row"><strong>${esc(r.annualEvent.name)}${evChoice}</strong>${evSummary}</div>`
+      );
+    }
+    if (r.eventEcho?.title) {
+      const echoSummary = r.eventEcho.summary ? ` — ${esc(r.eventEcho.summary)}` : '';
+      recapParts.push(
+        `<div class="almanac-event-recap-row"><strong>Last Winter Echo · ${esc(r.eventEcho.title)}</strong>${echoSummary}</div>`
+      );
+    }
+    const eventRecapHtml =
+      recapParts.length > 0
+        ? `<div class="almanac-event-recap" role="region" aria-label="Winter Event and Echo Recap">${recapParts.join('')}</div>`
+        : '';
+    const xrayPrompt = formatPrompt('xray');
+    const confirmPrompt = formatPrompt('confirm');
+    const xrayBtnLabel = xrayPrompt ? `OPEN X-RAY LEDGER ${esc(xrayPrompt)}` : 'OPEN X-RAY LEDGER';
+    const nextBtnSub =
+      r.year === 12
+        ? confirmPrompt
+          ? `Dynasty legacy sealed · Press ${esc(confirmPrompt)}`
+          : 'Dynasty legacy sealed'
+        : confirmPrompt
+          ? `Open next Almanac chapter · ${esc(confirmPrompt)}`
+          : 'Open next Almanac chapter';
     const nextWinterForecastHtml = nextEv
       ? `
         <div class="chronicle-next-forecast" role="status" style="margin-top:8px; padding:6px 10px; background:var(--npm-woodDark); color:var(--npm-parchment); border:2px solid var(--npm-gold); border-radius:4px; font-size:14px; line-height:1.3;">
@@ -508,6 +568,7 @@ export function createAlmanacController({
             <div><strong>Presents Delivered:</strong> ${r.giftsDelivered} of ~${r.demand} wished${r.wastedGifts > 0 ? ` (${r.wastedGifts} lost in snowdrifts)` : ''}</div>
             <div><strong>Larder &amp; Reindeer:</strong> ${r.foodShortfall > 0 ? `Short ${r.foodShortfall} rations` : 'Crew well fed'} · Stamina ${r.reindeerStamina ?? 100}%</div>
           </div>
+          ${eventRecapHtml}
           ${nextWinterForecastHtml}
         </div>
 
@@ -523,7 +584,7 @@ export function createAlmanacController({
 
       <div class="debrief-actions">
         <div class="debrief-actions-left">
-          <button id="btn-debrief-xray" class="snes-btn" type="button">OPEN X-RAY LEDGER [TAB]</button>
+          <button id="btn-debrief-xray" class="snes-btn" type="button">${xrayBtnLabel}</button>
           ${
             showPostcardBtn
               ? `<button id="btn-debrief-postcard" class="snes-btn snes-btn-primary" type="button">SAVE DYNASTY POSTCARD (PNG)</button>`
@@ -531,8 +592,8 @@ export function createAlmanacController({
           }
         </div>
         <button id="btn-next-christmas" class="wax-btn wax-btn-crimson" type="button">
-          ${r.year === 12 ? `KEEP PLAYING ENDLESSLY (YEAR ${st.year}) →` : `NEXT CHRISTMAS (YEAR ${st.year}) →`}
-          <span class="btn-sub">${r.year === 12 ? 'Dynasty legacy sealed · Press [Enter]' : 'Open next Almanac chapter · [Enter]'}</span>
+          ${r.year === 12 ? `CONTINUE THE WINTER LEDGER (YEAR ${st.year}) →` : `NEXT CHRISTMAS (YEAR ${st.year}) →`}
+          <span class="btn-sub">${nextBtnSub}</span>
         </button>
       </div>
     `;
@@ -602,5 +663,12 @@ export function createAlmanacController({
     render,
     draw,
     advanceToNextChristmas,
+    refreshPrompts,
+    destroy() {
+      if (unsubscribeDeviceChange) {
+        unsubscribeDeviceChange();
+        unsubscribeDeviceChange = null;
+      }
+    },
   };
 }

@@ -86,6 +86,9 @@ import {
   playStamp,
   playSleighBell,
   playEraFanfare,
+  playRoomBuild,
+  playRoomUpgrade,
+  playElevatorDing,
   playPageTurn,
   playCoinClink,
   playBarterClink,
@@ -106,7 +109,7 @@ import {
   writeSaveSlot,
   createMenuController,
 } from './menu.js';
-import { createSnesInput, formatPrompt, onInputDeviceChange } from './input.js';
+import { createSnesInput, formatPrompt, isTouchDevice, onInputDeviceChange } from './input.js';
 
 /* ============================================================================
  * FIXED 1280x720 HD CARTRIDGE SCALER
@@ -216,6 +219,7 @@ const app = {
   worldFocusIndex: 0,
   upgradeFocusIndex: 0,
   sleighFocusIndex: 0,
+  deliverFocus: 'launch', // 'launch' | 'return_event'
   hqCursor: { row: 1, col: 1 },
   hqHovered: null,
   hqCamera: { zoom: 1.0, panX: 0, panY: 0 },
@@ -395,8 +399,10 @@ function finalizeRunToDebrief(nextState) {
   app.activeStepId = nextYearFirstStep;
   autosaveActiveSlot();
 
-  if (nextState.lastReport?.eraTransition || nextState.lastReport?.santaHandoff) {
-    playEraFanfare();
+  if (nextState.lastReport?.eraTransition) {
+    playEraFanfare(nextState.lastReport.newEra || nextState.era);
+  } else if (nextState.lastReport?.santaHandoff) {
+    playEraFanfare(nextState.era);
   } else if (nextState.lastReport?.robotUnrest) {
     playGrumble();
   } else {
@@ -506,6 +512,7 @@ const menuCtrl = createMenuController({
     app.worldFocusIndex = 0;
     app.upgradeFocusIndex = 0;
     app.sleighFocusIndex = 0;
+    app.deliverFocus = 'launch';
     app.hqCursor = { row: 1, col: 1 };
     app.hqHovered = null;
     app.hqCamera = { zoom: 1.0, panX: 0, panY: 0 };
@@ -614,11 +621,11 @@ function formatEventEffectShort(effects) {
 }
 
 const WORLD_REGION_PERK_PILLS = {
-  nordic: 'Nordic +2.5 Belief',
-  alpine: 'Alpine +3 Wood',
-  newyork: 'New York -10% Mall',
-  rio: 'Rio +15% Speed',
-  tokyo: 'Tokyo +6% Polish',
+  nordic: '+2.5 Belief',
+  alpine: '+3 Materials',
+  newyork: '-10% Mall',
+  rio: '+15% Speed',
+  tokyo: '+6% Toy Quality',
 };
 
 export function getActiveYearSteps(state) {
@@ -733,6 +740,18 @@ function anyModalOpen() {
 
 function renderHelpControls() {
   if (!helpControlsSummary) return;
+  if (isTouchDevice()) {
+    helpControlsSummary.innerHTML = `
+      <div class="help-controls-head">TOUCH CONTROLS</div>
+      <div class="help-controls-grid">
+        <span><strong>Tap</strong> Select rooms, cards &amp; stamps</span>
+        <span><strong>Drag</strong> Pan the workshop cutaway</span>
+        <span><strong>− / +</strong> Zoom workshop view</span>
+        <span><strong>Buttons</strong> Drop gifts &amp; navigate stages</span>
+      </div>
+    `;
+    return;
+  }
   const nav = formatPrompt('nav');
   const confirm = formatPrompt('confirm');
   const drop = formatPrompt('drop');
@@ -743,6 +762,7 @@ function renderHelpControls() {
   const select = formatPrompt('select');
   const l = formatPrompt('l');
   const r = formatPrompt('r');
+  const help = formatPrompt('help');
   helpControlsSummary.innerHTML = `
     <div class="help-controls-head">CONTROLS</div>
     <div class="help-controls-grid">
@@ -754,7 +774,7 @@ function renderHelpControls() {
       <span><strong>${esc(cancel)}</strong> Back / Close</span>
       <span><strong>${esc(l)} / ${esc(r)}</strong> Stage</span>
       <span><strong>${esc(select)}</strong> X-Ray Ledger</span>
-      <span><strong>[H] / [?]</strong> How to Play</span>
+      <span><strong>${esc(help)}</strong> How to Play</span>
     </div>
     <div class="help-controls-grid" style="margin-top:4px;">
       <span><strong>Touch:</strong> Tap rooms, drag to pan, use − / + to zoom.</span>
@@ -832,7 +852,7 @@ function openMilestoneModal(data) {
   }
 
   modalMilestone.classList.remove('hidden');
-  playEraFanfare();
+  playEraFanfare(app.state?.era);
   drawLiveCanvases(app.elapsedSec);
 }
 
@@ -898,9 +918,13 @@ if (btnWeddingFeast) {
   });
 }
 
+function choiceLabel(text, keyNum) {
+  return isTouchDevice() ? text : `${text} [${keyNum}]`;
+}
+
 function makeHandoffChoices(labels = {}) {
-  const toolsLabel = labels.tools || 'Pass Down Master Tools [1]';
-  const hearthLabel = labels.hearth || 'Pass Down Hearth Lore [2]';
+  const toolsLabel = labels.tools || choiceLabel('Pass Down Master Tools', 1);
+  const hearthLabel = labels.hearth || choiceLabel('Pass Down Hearth Lore', 2);
   const toolsHeirloom = labels.toolsHeirloom || 'Master Tools';
   const hearthHeirloom = labels.hearthHeirloom || 'Hearth Lore';
   return [
@@ -959,7 +983,7 @@ function checkMilestoneModal(st) {
       choices: [
         {
           id: 'vows',
-          label: 'Cozy Hearth Vows [1]',
+          label: choiceLabel('Cozy Hearth Vows', 1),
           sub: '-25 Fatigue · Cure Cold · +10 Elf Morale',
           onPick: () => {
             if (!app.state) return;
@@ -970,7 +994,7 @@ function checkMilestoneModal(st) {
         },
         {
           id: 'feast',
-          label: 'Grand Village Feast [2]',
+          label: choiceLabel('Grand Village Feast', 2),
           sub: feastFoodCost > 0 ? 'Spend 4 Food · +8 Belief' : '0 Food (<4 in Pantry) · +8 Belief',
           onPick: () => {
             if (!app.state) return;
@@ -1001,8 +1025,8 @@ function checkMilestoneModal(st) {
         'Original Santa rubs his stiff knees, grumbling that frosty roof slate is a young person’s problem now. He drapes the heavy coat—still smelling faintly of pine smoke and cinnamon—over Santa Jr.’s shoulders and leaves the old workbench chisel beside it.',
       blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
       choices: makeHandoffChoices({
-        tools: 'Take the Bench Chisel [1]',
-        hearth: 'Wear the Pine-Smoke Coat [2]',
+        tools: choiceLabel('Take the Bench Chisel', 1),
+        hearth: choiceLabel('Wear the Pine-Smoke Coat', 2),
         toolsHeirloom: 'Bench Chisel',
         hearthHeirloom: 'Pine-Smoke Coat',
       }),
@@ -1022,8 +1046,8 @@ function checkMilestoneModal(st) {
         'Santa Jr. slides a grease-stained brass compass and an ink-spotted postage ledger across the table to sharp-eyed Nicholas. “Watch the corners where the ink smudges,” he mutters, “that’s where the steepest chimneys hide.”',
       blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
       choices: makeHandoffChoices({
-        tools: 'Pocket the Brass Compass [1]',
-        hearth: 'Carry the Postage Ledger [2]',
+        tools: choiceLabel('Pocket the Brass Compass', 1),
+        hearth: choiceLabel('Carry the Postage Ledger', 2),
         toolsHeirloom: 'Brass Compass',
         hearthHeirloom: 'Postage Ledger',
       }),
@@ -1043,8 +1067,8 @@ function checkMilestoneModal(st) {
         'As Clara fastens the holly pin at her collar, Nephew Nicholas leans on the sleigh rail with a crooked grin. “Don’t let the mall robots keep the ginger snaps,” he teases, tucking a tin of warm cookies under the seat.',
       blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
       choices: makeHandoffChoices({
-        tools: 'Grab the Old Gauge Kit [1]',
-        hearth: 'Pin the Holly & Snaps [2]',
+        tools: choiceLabel('Grab the Old Gauge Kit', 1),
+        hearth: choiceLabel('Pin the Holly & Snaps', 2),
         toolsHeirloom: 'Old Gauge Kit',
         hearthHeirloom: 'Holly & Snaps',
       }),
@@ -1177,7 +1201,7 @@ function renderTopBar(container, st, showHubButtons) {
     ${
       showHubButtons
         ? `<div class="topbar-group">
-            <button id="btn-help-open" class="snes-btn snes-btn-sm topbar-help-btn" type="button" title="How to Play [H]" aria-label="How to Play">?</button>
+            <button id="btn-help-open" class="snes-btn snes-btn-sm topbar-help-btn" type="button" title="How to Play" aria-label="How to Play">?</button>
             <button id="btn-open-options" class="snes-btn snes-btn-sm" type="button">OPT</button>
             <button id="btn-open-xray" class="snes-btn snes-btn-sm" type="button">X-RAY</button>
             <button id="btn-open-save" class="snes-btn snes-btn-sm" type="button">SAVE</button>
@@ -1249,6 +1273,7 @@ function renderAlmanacBar(st) {
 }
 
 function getHqFooterHintText() {
+  if (isTouchDevice()) return '';
   const nav = formatPrompt('nav');
   const walk = nav === '[↑/↓]' ? '[ARROWS]' : nav;
   const select = formatPrompt('confirm');
@@ -1844,16 +1869,28 @@ function patchHqContextDrawer(rightSlot, st) {
           .join('')}
       </div>`;
     }
-    seasonalBannerHtml = `<div class="seasonal-event-banner" role="status" title="${esc(annualEv.summary || '')}">
-      <div class="seasonal-event-text"><strong>${esc(annualEv.name)}:</strong> ${esc(annualEv.summary || '')}</div>
+    const eventDisplaySummary = chosenObj
+      ? chosenObj.summary || annualEv.summary || ''
+      : annualEv.summary || '';
+    seasonalBannerHtml = `<div class="seasonal-event-banner" role="status" title="${esc(eventDisplaySummary)}">
+      <div class="seasonal-event-text"><strong>${esc(annualEv.name)}:</strong> ${esc(eventDisplaySummary)}</div>
       ${choiceUiHtml}
     </div>`;
   }
+
+  const activeEcho = st?.activeEventEcho?.title ? st.activeEventEcho : null;
+  const eventEchoHtml = activeEcho
+    ? `<div class="event-echo-pill" role="status" title="${esc(activeEcho.summary || '')}">
+        <strong class="event-echo-label">Last Winter Echo — ${esc(activeEcho.title)}:</strong>
+        <span class="event-echo-summary">${esc(activeEcho.summary || '')}</span>
+      </div>`
+    : '';
 
   const walkoutBannerHtml = getGuildWalkoutBannerHtml(st);
 
   rightSlot.innerHTML = `
     ${seasonalBannerHtml}
+    ${eventEchoHtml}
     ${walkoutBannerHtml}
     ${fadingBannerHtml}
     <div class="hq-drawer-tabs" role="tablist" aria-label="HQ Context Tabs">
@@ -2081,12 +2118,21 @@ function patchRoomTab(body, st) {
     body.querySelectorAll('[data-build-room]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const roomType = btn.getAttribute('data-build-room');
-        playCoinClink();
-        commitState(buildHqRoom(app.state, row, col, roomType, selectedSize));
-        triggerHqShake(4, 0.16);
-        spawnHqBurst(row, col, 'build', 14);
+        const prevBuiltCount = app.state.stats?.totalRoomsBuilt || 0;
+        const nextSt = buildHqRoom(app.state, row, col, roomType, selectedSize);
+        const builtOk =
+          nextSt.hq?.grid?.[row]?.[col]?.status === 'built' &&
+          (nextSt.stats?.totalRoomsBuilt || 0) > prevBuiltCount;
+        unlockAudio();
+        if (builtOk) playRoomBuild();
+        else playGrumble();
+        commitState(nextSt);
+        if (builtOk) {
+          triggerHqShake(4, 0.16);
+          spawnHqBurst(row, col, 'build', 14);
+        }
         if (app.state.year <= 2) {
-          setBark('Check [ELVES] or click [NEXT] to fly the sleigh!');
+          setBark('Check Elves or press Next to fly the sleigh!');
         } else {
           setBark(`Workshop: "${app.state.lastNotice || 'Facility constructed!'}"`);
         }
@@ -2268,8 +2314,12 @@ function patchRoomTab(body, st) {
   const elevBtn = body.querySelector('#btn-upgrade-elevator');
   if (elevBtn && !elevBtn.disabled) {
     elevBtn.addEventListener('click', () => {
-      playCoinClink();
-      commitState(upgradeShaftToElevator(app.state));
+      const wasElev = Boolean(app.state.hasElevator);
+      const nextSt = upgradeShaftToElevator(app.state);
+      unlockAudio();
+      if (!wasElev && nextSt.hasElevator) playElevatorDing();
+      else playClick();
+      commitState(nextSt);
       setBark(`Engineering: "${app.state.lastNotice || 'Permafrost Elevator installed!'}"`);
       renderHub();
     });
@@ -2278,8 +2328,13 @@ function patchRoomTab(body, st) {
   const upgBtn = body.querySelector('#btn-upgrade-room');
   if (upgBtn && affordUpg) {
     upgBtn.addEventListener('click', () => {
-      playCoinClink();
-      commitState(upgradeHqRoom(app.state, row, col));
+      const prevLvl = app.state.hq?.grid?.[row]?.[col]?.level || 1;
+      const nextSt = upgradeHqRoom(app.state, row, col);
+      const upgradedOk = (nextSt.hq?.grid?.[row]?.[col]?.level || 1) > prevLvl;
+      unlockAudio();
+      if (upgradedOk) playRoomUpgrade();
+      else playClick();
+      commitState(nextSt);
       setBark(`Workshop: "${app.state.lastNotice || 'Facility upgraded!'}"`);
       renderHub();
     });
@@ -2288,8 +2343,13 @@ function patchRoomTab(body, st) {
   body.querySelectorAll('[data-resize-room]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextSize = btn.getAttribute('data-resize-room');
-      playCoinClink();
-      commitState(resizeHqRoom(app.state, row, col, nextSize));
+      const prevSize = app.state.hq?.grid?.[row]?.[col]?.size || 'small';
+      const nextSt = resizeHqRoom(app.state, row, col, nextSize);
+      const resizedOk = (nextSt.hq?.grid?.[row]?.[col]?.size || 'small') !== prevSize;
+      unlockAudio();
+      if (resizedOk) playCoinClink();
+      else playGrumble();
+      commitState(nextSt);
       setBark(`Workshop: "${app.state.lastNotice || 'Room resized!'}"`);
       renderHub();
     });
@@ -2300,8 +2360,13 @@ function patchRoomTab(body, st) {
   if (convBtn && convSel && !convBtn.disabled) {
     convBtn.addEventListener('click', () => {
       const nextType = convSel.value;
-      playCoinClink();
-      commitState(convertHqRoom(app.state, row, col, nextType));
+      const prevType = app.state.hq?.grid?.[row]?.[col]?.type;
+      const nextSt = convertHqRoom(app.state, row, col, nextType);
+      const convertedOk = nextSt.hq?.grid?.[row]?.[col]?.type !== prevType;
+      unlockAudio();
+      if (convertedOk) playCoinClink();
+      else playGrumble();
+      commitState(nextSt);
       setBark(`Workshop: "${app.state.lastNotice || 'Room converted!'}"`);
       renderHub();
     });
@@ -2515,7 +2580,7 @@ function patchElvesTab(body, st) {
         app.confirmReleaseElfId = hid;
         if (app.confirmReleaseTimer) clearTimeout(app.confirmReleaseTimer);
         const targetElf = app.state.helpers.find((h) => h.id === hid);
-        setBark(`Santa: "Click SURE? within 3s to release ${targetElf?.name || 'this elf'} (-4 morale)."`);
+        setBark(`Santa: "Choose SURE? within 3s to release ${targetElf?.name || 'this elf'} (-4 morale)."`);
         app.confirmReleaseTimer = setTimeout(() => {
           app.confirmReleaseElfId = null;
           app.confirmReleaseTimer = null;
@@ -2871,6 +2936,17 @@ function patchDeliverPanel(rightSlot, st) {
       ? `<span style="color:var(--npm-gold);">${unread} UNSTAMPED LETTER${unread > 1 ? 'S' : ''}</span>`
       : `<span>STAMINA: <strong>${Math.round(st.reindeerStamina ?? 100)}%</strong></span>`;
 
+  const hasPendingWinterEvent =
+    Array.isArray(st.annualEvent?.choices) &&
+    st.annualEvent.choices.length >= 2 &&
+    !st.annualEventChoiceId;
+  const eventReminderHtml = hasPendingWinterEvent
+    ? `<div class="deliver-event-reminder" role="status">
+        <span><strong>${esc(st.annualEvent.name)}:</strong> Winter choice awaiting your decision.</span>
+        <button id="btn-deliver-return-event" type="button" class="snes-btn snes-btn-sm">DECIDE AT HQ →</button>
+      </div>`
+    : '';
+
   rightSlot.innerHTML = `
     <div class="wood-panel deliver-stage-panel">
       <div>
@@ -2880,6 +2956,7 @@ function patchDeliverPanel(rightSlot, st) {
           ${warnText}
         </div>
       </div>
+      ${eventReminderHtml}
       ${inlineSleighHtml}
       <div class="launch-btn-stack">
         <button id="btn-launch-manual" class="wax-btn wax-btn-crimson" type="button">
@@ -2893,6 +2970,24 @@ function patchDeliverPanel(rightSlot, st) {
       </div>
     </div>
   `;
+
+  const returnEventBtn = rightSlot.querySelector('#btn-deliver-return-event');
+  if (returnEventBtn) {
+    returnEventBtn.addEventListener('click', () => {
+      playPageTurn();
+      app.deliverFocus = 'launch';
+      app.hqDrawerTab = 'room';
+      const hqStep = getInteractiveSteps(app.state).some((s) => s.id === 'helpers')
+        ? 'helpers'
+        : 'workshop_helpers';
+      setActiveHubStep(hqStep);
+    });
+    if (app.deliverFocus === 'return_event') {
+      applyDeliverFocus();
+    }
+  } else {
+    app.deliverFocus = 'launch';
+  }
 
   if (preflightUnlocked) {
     rightSlot.querySelectorAll('[data-delivery-mode]').forEach((btn) => {
@@ -2925,12 +3020,12 @@ function patchDeliverPanel(rightSlot, st) {
         warnEl.innerHTML = `<strong style="color:var(--npm-crimson-bright);">${unread} children are still waiting. Launch anyway? (-${unreadPenalty} Belief)</strong>`;
       }
       if (mode === 'manual' && manualBtn) {
-        manualBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">Click again to fly with ${unread} unread</span>`;
+        manualBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">Select again to fly with ${unread} unread</span>`;
       }
       if (mode === 'sim' && simBtn) {
-        simBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">Click again for auto-deliver</span>`;
+        simBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">Select again for auto-deliver</span>`;
       }
-      setBark(`${unread} children are still waiting. Click again to launch anyway (-${unreadPenalty} Belief).`);
+      setBark(`${unread} children are still waiting. Select again to launch anyway (-${unreadPenalty} Belief).`);
       return;
     }
     pendingLaunchMode = null;
@@ -2959,7 +3054,7 @@ function mountOrPatchDeskStage(st) {
     liveDeskCanvas = null;
     hubMain.innerHTML = `
       <div class="parchment-panel" style="padding:18px;">
-        <strong>No letters on Santa's Desk this winter.</strong> Click NEXT to prepare the sleigh.
+        <strong>No letters on Santa's Desk this winter.</strong> Select Next to prepare the sleigh.
       </div>
     `;
     return;
@@ -3084,11 +3179,11 @@ function mountOrPatchDeskStage(st) {
     </div>
     <div class="desk-stamp-actions">
       <button id="btn-stamp-nice" class="wax-btn wax-btn-pine" type="button">
-        <span class="wax-btn-title">STAMP NICE <span class="keycap-hint">[N]</span></span>
+        <span class="wax-btn-title">STAMP NICE${formatStampKeycapHtml('nice')}</span>
         <span class="btn-sub">APPROVE GIFT</span>
       </button>
       <button id="btn-stamp-coal" class="wax-btn wax-btn-crimson" type="button">
-        <span class="wax-btn-title">STAMP COAL <span class="keycap-hint">[C]</span></span>
+        <span class="wax-btn-title">STAMP COAL${formatStampKeycapHtml('coal')}</span>
         <span class="btn-sub">DENY &amp; WARN</span>
       </button>
     </div>
@@ -3096,6 +3191,22 @@ function mountOrPatchDeskStage(st) {
 
   document.getElementById('btn-stamp-nice').addEventListener('click', () => stampActiveLetter('nice'));
   document.getElementById('btn-stamp-coal').addEventListener('click', () => stampActiveLetter('coal'));
+}
+
+function formatStampKeycapHtml(action) {
+  const prompt = formatPrompt(action);
+  return prompt ? ` <span class="keycap-hint">${esc(prompt)}</span>` : '';
+}
+
+function refreshDeskStampPrompts() {
+  const niceTitle = document.querySelector('#btn-stamp-nice .wax-btn-title');
+  if (niceTitle) {
+    niceTitle.innerHTML = `STAMP NICE${formatStampKeycapHtml('nice')}`;
+  }
+  const coalTitle = document.querySelector('#btn-stamp-coal .wax-btn-title');
+  if (coalTitle) {
+    coalTitle.innerHTML = `STAMP COAL${formatStampKeycapHtml('coal')}`;
+  }
 }
 
 function stampActiveLetter(verdict) {
@@ -3222,7 +3333,7 @@ function mountOrPatchWorldMapStage(st) {
     festivalBtn.addEventListener('click', () => {
       unlockAudio();
       commitState(fundWinterFestival(app.state));
-      playEraFanfare();
+      playEraFanfare(app.state?.era);
       setBark(`Festival: "${app.state.lastNotice || 'Winter Festival hosted!'}"`);
       renderHub();
     });
@@ -3367,7 +3478,7 @@ function mountOrPatchUpgradesStage(st) {
     evolveBtn.addEventListener('click', () => {
       unlockAudio();
       commitState(evolveToyLine(app.state));
-      playEraFanfare();
+      playEraFanfare(app.state?.era);
       setBark(`Workshop: "${app.state.lastNotice || 'Toy Line evolved!'}"`);
       renderHub();
     });
@@ -3432,14 +3543,25 @@ function getVisibleEnabledButtons(container) {
   );
 }
 
+function getHqDrawerFocusableButtons(rightSlot) {
+  if (!rightSlot) return [];
+  const drawerRoot = rightSlot.matches?.('.hq-drawer')
+    ? rightSlot
+    : rightSlot.closest?.('.hq-drawer') || rightSlot;
+  return Array.from(
+    drawerRoot.querySelectorAll(
+      '[data-event-choice]:not(:disabled), #btn-emergency-drive:not(:disabled), .hq-drawer-body button:not(:disabled)'
+    )
+  ).filter((btn) => btn.offsetParent !== null);
+}
+
 function applyHqDrawerFocus({ scroll = true } = {}) {
   const rightSlot = document.getElementById('workshop-right-slot');
   if (!rightSlot) return null;
   clearSnesFocus(rightSlot);
   if (app.hqFocusMode !== 'drawer') return null;
 
-  const body = rightSlot.querySelector('.hq-drawer-body');
-  const btns = getVisibleEnabledButtons(body);
+  const btns = getHqDrawerFocusableButtons(rightSlot);
   if (btns.length === 0) {
     // Highlight active tab so player sees they are in drawer mode and can cycle [ROOM]/[ELVES]/[TOYS]
     const activeTabBtn = rightSlot.querySelector(`[data-hq-tab="${app.hqDrawerTab}"]`);
@@ -3454,6 +3576,23 @@ function applyHqDrawerFocus({ scroll = true } = {}) {
     target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   return target;
+}
+
+function applyDeliverFocus() {
+  const returnEventBtn = document.getElementById('btn-deliver-return-event');
+  const manualBtn = document.getElementById('btn-launch-manual');
+  if (returnEventBtn) returnEventBtn.classList.remove('snes-focused');
+  if (manualBtn) manualBtn.classList.remove('snes-focused');
+  if (!returnEventBtn) {
+    app.deliverFocus = 'launch';
+    return manualBtn || null;
+  }
+  if (app.deliverFocus === 'return_event') {
+    returnEventBtn.classList.add('snes-focused');
+    return returnEventBtn;
+  }
+  if (manualBtn) manualBtn.classList.add('snes-focused');
+  return manualBtn || null;
 }
 
 function applyWorldRegionFocus({ scroll = true } = {}) {
@@ -3746,8 +3885,7 @@ function handleSnesAction(action, meta) {
         if (action === 'up' || action === 'down') {
           prevent();
           const rightSlot = document.getElementById('workshop-right-slot');
-          const body = rightSlot?.querySelector('.hq-drawer-body');
-          const btns = getVisibleEnabledButtons(body);
+          const btns = getHqDrawerFocusableButtons(rightSlot);
           if (btns.length > 0) {
             playClick();
             const delta = action === 'down' ? 1 : -1;
@@ -3831,7 +3969,7 @@ function handleSnesAction(action, meta) {
       const letters = app.state.letters || [];
       if ((action === 'up' || action === 'down') && letters.length > 0) {
         prevent();
-        playClick();
+        playParchmentFlip();
         const curIdx = Math.max(
           0,
           letters.findIndex((l) => l.instanceId === app.selectedLetterId)
@@ -3908,7 +4046,7 @@ function handleSnesAction(action, meta) {
         } else if (!app.state.festivalUsedThisYear && app.state.resources.materials >= 10) {
           unlockAudio();
           commitState(fundWinterFestival(app.state));
-          playEraFanfare();
+          playEraFanfare(app.state?.era);
           setBark(`Festival: "${app.state.lastNotice || 'Winter Festival hosted!'}"`);
           renderHub();
         } else {
@@ -3980,10 +4118,34 @@ function handleSnesAction(action, meta) {
       return;
     }
 
-    // 8F. Deliver Stage: A launches FLY & DROP YOURSELF, B steps back
+    // 8F. Deliver Stage: A launches FLY & DROP YOURSELF (or DECIDE AT HQ when focused), B steps back
     if (stepId === 'deliver') {
+      const returnEventBtn = document.getElementById('btn-deliver-return-event');
+      if (returnEventBtn && (action === 'up' || action === 'left')) {
+        prevent();
+        if (app.deliverFocus !== 'return_event') {
+          playClick();
+          app.deliverFocus = 'return_event';
+        }
+        applyDeliverFocus();
+        return;
+      }
+      if (returnEventBtn && (action === 'down' || action === 'right')) {
+        prevent();
+        if (app.deliverFocus !== 'launch') {
+          playClick();
+          app.deliverFocus = 'launch';
+        }
+        applyDeliverFocus();
+        return;
+      }
       if (action === 'confirm' || action === 'start') {
         prevent();
+        if (returnEventBtn && app.deliverFocus === 'return_event') {
+          app.deliverFocus = 'launch';
+          returnEventBtn.click();
+          return;
+        }
         unlockAudio();
         playSleighBell();
         climaxCtrl.startManual();
@@ -3991,6 +4153,7 @@ function handleSnesAction(action, meta) {
       }
       if (action === 'cancel') {
         prevent();
+        app.deliverFocus = 'launch';
         stepHubAlmanacStage(-1);
         return;
       }
@@ -4007,6 +4170,18 @@ onInputDeviceChange(() => {
   }
   if (app.helpOpen) {
     renderHelpControls();
+  }
+  if (app.screen === 'hub' && app.activeStepId === 'letters') {
+    refreshDeskStampPrompts();
+  }
+  if (app.milestoneOpen && Array.isArray(app.milestoneData?.choices) && app.milestoneData.choices.length >= 2) {
+    const [optA, optB] = app.milestoneData.choices;
+    if (btnWeddingCozyLabel && optA?.label) {
+      btnWeddingCozyLabel.textContent = choiceLabel(optA.label.replace(/\s*\[\d+\]$/, ''), 1);
+    }
+    if (btnWeddingFeastLabel && optB?.label) {
+      btnWeddingFeastLabel.textContent = choiceLabel(optB.label.replace(/\s*\[\d+\]$/, ''), 2);
+    }
   }
 });
 

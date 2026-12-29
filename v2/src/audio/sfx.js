@@ -1137,20 +1137,219 @@ export function playForgeStrike(tier = 'silver') {
   playTone(N.G5, 0.24, { type: 'triangle', delay: 0.016, gain: 0.11, detune: 3, filterFreq: 2900 });
 }
 
-/** Celebratory 16-bit SNES era-advancement fanfare. */
-export function playEraFanfare() {
-  const notes = [
-    { f: 523.25, d: 0.12, t: 0.0 },
-    { f: 659.25, d: 0.12, t: 0.11 },
-    { f: 783.99, d: 0.12, t: 0.22 },
-    { f: 1046.5, d: 0.36, t: 0.34 },
-  ];
-  for (const n of notes) {
-    playTone(n.f, n.d, { type: 'square', delay: n.t, gain: 0.14 });
-    playTone(n.f * 0.5, n.d + 0.04, { type: 'triangle', delay: n.t, gain: 0.22 });
+/** Warm wood-mallet thunk + bright wooden chime for building an HQ room. */
+export function playRoomBuild() {
+  // Soft mallet wood thunk
+  playTone(175, 0.095, {
+    type: 'triangle',
+    endFreq: 72,
+    attack: 0.005,
+    gain: 0.3,
+    filterFreq: 680,
+  });
+  playNoise(0.055, {
+    filterType: 'bandpass',
+    freq: 920,
+    endFreq: 420,
+    q: 1.6,
+    attack: 0.004,
+    gain: 0.16,
+  });
+  // Bright hollow wooden chime settle (G4 → D5)
+  playTone(N.G4, 0.16, {
+    type: 'triangle',
+    delay: 0.06,
+    attack: 0.006,
+    gain: 0.2,
+    filterFreq: 2100,
+  });
+  playTone(N.D5, 0.22, {
+    type: 'sine',
+    delay: 0.11,
+    attack: 0.007,
+    gain: 0.18,
+    filterFreq: 2600,
+  });
+  playTone(N.D5 * 2, 0.12, {
+    type: 'sine',
+    delay: 0.118,
+    attack: 0.006,
+    gain: 0.04,
+    filterFreq: 3000,
+  });
+}
+
+/** Ascending crisp two-note chisel/sparkle triad for upgrading an HQ room. */
+export function playRoomUpgrade() {
+  // Crisp chisel tap
+  playNoise(0.04, {
+    filterType: 'bandpass',
+    freq: 2800,
+    q: 1.8,
+    attack: 0.003,
+    gain: 0.13,
+  });
+  playTone(N.A4, 0.12, {
+    type: 'triangle',
+    attack: 0.005,
+    gain: 0.18,
+    filterFreq: 2400,
+  });
+  // Ascending sparkle triad (C#5 → E5 → A5)
+  playTone(N.Cs5, 0.16, {
+    type: 'sine',
+    delay: 0.065,
+    attack: 0.006,
+    gain: 0.19,
+    filterFreq: 2800,
+  });
+  playTone(N.E5, 0.19, {
+    type: 'triangle',
+    delay: 0.125,
+    attack: 0.006,
+    gain: 0.16,
+    filterFreq: 3000,
+  });
+  playTone(N.A5, 0.28, {
+    type: 'sine',
+    delay: 0.185,
+    attack: 0.008,
+    gain: 0.19,
+    filterFreq: 3300,
+  });
+  playTone(N.A5 * 2, 0.16, {
+    type: 'sine',
+    delay: 0.195,
+    attack: 0.006,
+    gain: 0.04,
+    filterFreq: 3500,
+  });
+}
+
+/** Gentle brass bell "ding!" for upgrading the central shaft to a Permafrost Elevator. */
+export function playElevatorDing() {
+  // Soft clapper strike
+  playNoise(0.025, {
+    filterType: 'highpass',
+    freq: 3600,
+    attack: 0.002,
+    gain: 0.08,
+  });
+  // Classic warm brass service bell fundamental + bell partials (E5 + B5 shimmer)
+  playTone(N.E5, 0.52, {
+    type: 'sine',
+    attack: 0.005,
+    gain: 0.2,
+    filterFreq: 3100,
+  });
+  playTone(N.E5, 0.34, {
+    type: 'triangle',
+    attack: 0.004,
+    gain: 0.09,
+    detune: 3,
+    filterFreq: 2600,
+  });
+  playTone(N.E5 * 2, 0.26, {
+    type: 'sine',
+    delay: 0.006,
+    attack: 0.004,
+    gain: 0.055,
+    detune: -4,
+    filterFreq: 3500,
+  });
+  playTone(N.B5, 0.19, {
+    type: 'sine',
+    delay: 0.01,
+    attack: 0.005,
+    gain: 0.035,
+    filterFreq: 3400,
+  });
+}
+
+/** Celebratory 16-bit SNES era-advancement fanfare with distinct Era 1–4 voicings. */
+export function playEraFanfare(era) {
+  const eraNum = Math.max(1, Math.min(4, Math.floor(Number(era) || 2)));
+
+  if (eraNum === 1) {
+    // Era 1 — Dawn Hearth: warm primitive fifths (D3 / A3 / D4 / A4)
+    const notes = [
+      { f: N.D3, d: 0.48, t: 0.0, g: 0.18 },
+      { f: N.A3, d: 0.44, t: 0.08, g: 0.16 },
+      { f: N.D4, d: 0.46, t: 0.18, g: 0.18 },
+      { f: N.A4, d: 0.56, t: 0.3, g: 0.16 },
+    ];
+    for (const n of notes) {
+      playTone(n.f, n.d, { type: 'triangle', delay: n.t, attack: 0.024, gain: n.g, filterFreq: 1800 });
+    }
+    playTone(N.D5, 0.42, { type: 'sine', delay: 0.36, attack: 0.02, gain: 0.11, filterFreq: 2200 });
+    return;
   }
-  // Sparkling bell accent on final note
-  playTone(2093, 0.28, { type: 'triangle', delay: 0.36, gain: 0.12 });
+
+  if (eraNum === 2) {
+    // Era 2 — Age of Letters: festive hearth triad (F major celesta/music-box)
+    const notes = [
+      { f: N.F4, d: 0.18, t: 0.0 },
+      { f: N.A4, d: 0.18, t: 0.095 },
+      { f: N.C5, d: 0.22, t: 0.19 },
+      { f: N.F5, d: 0.48, t: 0.29 },
+    ];
+    for (const n of notes) {
+      playTone(n.f, n.d, { type: 'sine', delay: n.t, attack: 0.01, gain: 0.19, filterFreq: 2800 });
+      playTone(n.f * 0.5, n.d + 0.06, { type: 'triangle', delay: n.t, attack: 0.014, gain: 0.12, filterFreq: 1800 });
+    }
+    // Warm held F triad cushion
+    [N.F4, N.A4, N.C5].forEach((f, idx) => {
+      playTone(f, 0.46, { type: 'triangle', delay: 0.29 + idx * 0.015, attack: 0.02, gain: 0.06, filterFreq: 2200 });
+    });
+    playTone(N.F5 * 2, 0.26, { type: 'sine', delay: 0.31, attack: 0.008, gain: 0.045, filterFreq: 3400 });
+    return;
+  }
+
+  if (eraNum === 3) {
+    // Era 3 — World & Guilds: brass guild chord (G major stately fanfare)
+    const arp = [
+      { f: N.G4, d: 0.14, t: 0.0 },
+      { f: N.B4, d: 0.14, t: 0.09 },
+      { f: N.D5, d: 0.16, t: 0.18 },
+    ];
+    for (const n of arp) {
+      playTone(n.f, n.d, { type: 'sawtooth', delay: n.t, attack: 0.014, gain: 0.09, filterFreq: 1900 });
+      playTone(n.f * 0.5, n.d + 0.04, { type: 'triangle', delay: n.t, attack: 0.012, gain: 0.15, filterFreq: 1400 });
+    }
+    [N.G3, N.B3, N.D4, N.G4, N.B4, N.D5].forEach((f, idx) => {
+      playTone(f, 0.54, {
+        type: idx < 3 ? 'triangle' : 'sawtooth',
+        delay: 0.28 + idx * 0.012,
+        attack: 0.018,
+        gain: idx < 3 ? 0.1 : 0.055,
+        filterFreq: 2100,
+      });
+    });
+    playTone(N.G5, 0.44, { type: 'sine', delay: 0.31, attack: 0.01, gain: 0.11, filterFreq: 3200 });
+    return;
+  }
+
+  // Era 4 — Malls & Future: shimmering bell arpeggio (Eb major starlight shimmer)
+  const shimmer = [N.Eb5, N.G5, N.Bb5, N.D6, N.Eb5 * 2];
+  shimmer.forEach((f, idx) => {
+    const t = idx * 0.075;
+    playTone(f, idx === shimmer.length - 1 ? 0.58 : 0.34, {
+      type: 'sine',
+      delay: t,
+      attack: 0.008,
+      gain: 0.13,
+      detune: idx % 2 === 0 ? -4 : 4,
+      filterFreq: 3600,
+    });
+    playTone(f * 0.5, 0.3, {
+      type: 'triangle',
+      delay: t + 0.01,
+      attack: 0.01,
+      gain: 0.06,
+      filterFreq: 2600,
+    });
+  });
+  playNoise(0.14, { filterType: 'highpass', freq: 4400, delay: 0.26, gain: 0.045 });
 }
 
 /** Brisk sleigh-whoosh + double sleigh-bell gallop burst when pushing reindeer. */

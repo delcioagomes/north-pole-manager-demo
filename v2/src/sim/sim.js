@@ -211,7 +211,7 @@ function generateLettersForYear(state) {
     eraPool = LETTER_POOL.filter((l) => l.minYear <= state.year);
   }
 
-  // Era 2 (Y3-Y5): 4/yr; Era 3 (Y6-Y8): 4/yr; Era 4 (Y9-Y12): 3/yr -> drawn from 120 unique letters (40 per era), 0 repeats across 12-yr campaign!
+  // Era 2 (Y3-Y5): 4/yr; Era 3 (Y6-Y8): 4/yr; Era 4 (Y9-Y12): 3/yr -> drawn from 150 unique letters (50 per era), 0 repeats across 12-yr campaign!
   const targetCount = state.era === 4 ? 3 : 4;
 
   // Strictly prefer unseen letters so a 12-year campaign NEVER repeats a letter
@@ -247,7 +247,7 @@ function generateLettersForYear(state) {
   while (picked.length < targetCount && takeOne(unseen)) {
     // keep drawing distinct unseen letters
   }
-  // Only after exhausting all 40 letters in an era (deep endless play), draw non-consecutive fresh letters
+  // Only after exhausting all 50 letters in an era (deep endless play), draw non-consecutive fresh letters
   while (picked.length < targetCount && takeOne(fresh)) {
     // endless fallback
   }
@@ -282,6 +282,61 @@ function sanitizeWinterEvent(rawEvent) {
   return cloned;
 }
 
+const EVENT_EFFECT_ADDITIVE_KEYS = [
+  'foodDelta',
+  'woodDelta',
+  'beliefDelta',
+  'moraleDelta',
+  'mallDelta',
+  'demandMod',
+];
+const EVENT_EFFECT_ALLOWED_KEYS = [...EVENT_EFFECT_ADDITIVE_KEYS, 'craftMult'];
+
+function sanitizeEventEcho(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+  const summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
+  if (!title || !summary) return null;
+  const rawEffects = raw.effects;
+  if (!rawEffects || typeof rawEffects !== 'object' || Array.isArray(rawEffects)) return null;
+  const cleanEffects = {};
+  for (const key of EVENT_EFFECT_ALLOWED_KEYS) {
+    const val = rawEffects[key];
+    if (typeof val !== 'number' || !Number.isFinite(val)) continue;
+    if (key === 'craftMult' && val <= 0) continue;
+    cleanEffects[key] = val;
+  }
+  if (Object.keys(cleanEffects).length === 0) return null;
+  return {
+    sourceEventId: typeof raw.sourceEventId === 'string' && raw.sourceEventId.trim() ? raw.sourceEventId.trim() : null,
+    sourceChoiceId: typeof raw.sourceChoiceId === 'string' && raw.sourceChoiceId.trim() ? raw.sourceChoiceId.trim() : null,
+    title,
+    summary,
+    effects: cleanEffects,
+  };
+}
+
+export function combineEventEffects(baseFx, echoFx) {
+  const b = baseFx && typeof baseFx === 'object' && !Array.isArray(baseFx) ? baseFx : null;
+  const e = echoFx && typeof echoFx === 'object' && !Array.isArray(echoFx) ? echoFx : null;
+  if (!b && !e) return null;
+  const out = {};
+  for (const key of EVENT_EFFECT_ADDITIVE_KEYS) {
+    const bHas = b && typeof b[key] === 'number' && Number.isFinite(b[key]);
+    const eHas = e && typeof e[key] === 'number' && Number.isFinite(e[key]);
+    if (bHas || eHas) {
+      const sum = (bHas ? b[key] : 0) + (eHas ? e[key] : 0);
+      out[key] = key === 'demandMod' ? Math.round(sum * 10000) / 10000 : sum;
+    }
+  }
+  const bMult = b && typeof b.craftMult === 'number' && Number.isFinite(b.craftMult) && b.craftMult > 0 ? b.craftMult : null;
+  const eMult = e && typeof e.craftMult === 'number' && Number.isFinite(e.craftMult) && e.craftMult > 0 ? e.craftMult : null;
+  if (bMult !== null || eMult !== null) {
+    out.craftMult = Math.round(((bMult ?? 1) * (eMult ?? 1)) * 10000) / 10000;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export function getEffectiveEventEffects(state) {
   const ev = sanitizeWinterEvent(state?.annualEvent);
   if (!ev) return null;
@@ -311,7 +366,9 @@ export function applyWinterEventChoice(state, optionId) {
     return next;
   }
   if (next.annualEventChoiceId) {
-    next.lastNotice = `Already decided "${next.annualEventChoiceId}" for ${canonical.name} this winter.`;
+    const decided = canonical.choices.find((c) => c.id === next.annualEventChoiceId);
+    const decidedLabel = decided ? decided.label : next.annualEventChoiceId;
+    next.lastNotice = `Already decided "${decidedLabel}" for ${canonical.name} this winter.`;
     return next;
   }
   const choice = canonical.choices.find((c) => c.id === optionId);
@@ -325,6 +382,15 @@ export function applyWinterEventChoice(state, optionId) {
     defaultSummary: canonical.summary,
     effects: { ...(choice.effects || {}) },
   };
+  next.pendingEventEcho = choice.echo
+    ? sanitizeEventEcho({
+        sourceEventId: canonical.id,
+        sourceChoiceId: choice.id,
+        title: choice.echo.title,
+        summary: choice.echo.summary,
+        effects: choice.echo.effects,
+      })
+    : null;
   next.lastNotice = `${canonical.name}: chose "${choice.label}" — ${choice.summary}`;
   return next;
 }
@@ -1041,8 +1107,9 @@ function computeWorkshopPreview(state) {
 
   rawCraftPotential += hqSummary.workshopBonusLevels + hqSummary.packagingLevels;
 
-  // Apply active seasonal Winter Event effects to workshop yields (chosen option overrides default)
-  const evFx = getEffectiveEventEffects(state);
+  // Apply active seasonal Winter Event effects combined with any active Last Winter Echo
+  const echoFx = sanitizeEventEcho(state?.activeEventEcho)?.effects || null;
+  const evFx = combineEventEffects(getEffectiveEventEffects(state), echoFx);
   if (evFx && Number.isFinite(evFx.craftMult)) {
     rawCraftPotential = Math.max(0, Math.round(rawCraftPotential * evFx.craftMult));
   }
@@ -1162,7 +1229,8 @@ function computeDemand(state) {
       }
     }
   }
-  const evFx = getEffectiveEventEffects(state);
+  const echoFx = sanitizeEventEcho(state?.activeEventEcho)?.effects || null;
+  const evFx = combineEventEffects(getEffectiveEventEffects(state), echoFx);
   const evDemandMod =
     evFx && Number.isFinite(evFx.demandMod) ? evFx.demandMod : 0;
   return Math.max(1, Math.round((baseDemand + letterDemand) * (1 + evDemandMod)));
@@ -1236,6 +1304,8 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     toyTier: 1,
     annualEvent: null,
     annualEventChoiceId: null,
+    pendingEventEcho: null,
+    activeEventEcho: null,
     stats: {
       totalGiftsDelivered: 0,
       totalLettersJudged: 0,
@@ -2178,18 +2248,46 @@ export function tradeResource(state, tradeId) {
   return syncEconomy(next);
 }
 
+const AUTO_DELIVER_BASE_EFF = 0.74;
+const AUTO_DELIVER_MIN_EFF = 0.68;
+const TWIN_RUNNER_SLEIGH_AUTO_BONUS = 0.03;
+
+function computeAutoDeliverBonus(upgradeIds, hqSummary) {
+  const hasTwinRunner = Array.isArray(upgradeIds) && upgradeIds.includes('twin_runner_sleigh');
+  return round2((hqSummary?.sleighBayDeliveryEff || 0) + (hasTwinRunner ? TWIN_RUNNER_SLEIGH_AUTO_BONUS : 0));
+}
+
+export function computeAutoDeliverWindow(
+  state,
+  hqSummary = getHqRoomSummary(state),
+  santaAthletics = state?.santaStats?.athletics ?? 6
+) {
+  const upgradeIds = state?.upgrades;
+  const hasTwinRunner = Array.isArray(upgradeIds) && upgradeIds.includes('twin_runner_sleigh');
+  const twinRunnerAutoBonus = hasTwinRunner ? TWIN_RUNNER_SLEIGH_AUTO_BONUS : 0;
+  const autoBonus = computeAutoDeliverBonus(upgradeIds, hqSummary);
+  const clampedAthletics = clamp(Number(santaAthletics ?? 6), 1, 10);
+  const athleticsMod = (clampedAthletics - 5) * 0.04;
+  const simFloor = round2(AUTO_DELIVER_MIN_EFF + twinRunnerAutoBonus);
+  const simCap = round2(((hqSummary?.sleighBayDeliveryEff || 0) > 0 ? 0.94 : 0.80) + twinRunnerAutoBonus);
+  const minEff = round2(clamp(AUTO_DELIVER_MIN_EFF + athleticsMod * 0.1 + autoBonus, simFloor, simCap));
+  const baseEff = round2(clamp(AUTO_DELIVER_BASE_EFF + athleticsMod * 0.1 + autoBonus, simFloor, simCap));
+  const maxEff = round2(clamp(AUTO_DELIVER_MIN_EFF + 0.12 + athleticsMod * 0.1 + autoBonus, simFloor, simCap));
+  return { minEff, baseEff, maxEff };
+}
+
 export function forecastHearthRange(state) {
   const diff = resolveDifficulty(state.difficulty);
   const upg = getUpgradeEffects(state.upgrades);
   const hqSummary = getHqRoomSummary(state);
   const sack = getEffectiveSleighSack(state);
   const estimatedDemand = computeDemand(state);
+  const santaAthletics = clamp(Number(state.santaStats?.athletics ?? 6), 1, 10);
 
-  const autoEff = round2(clamp(0.74 + (hqSummary.sleighBayDeliveryEff || 0), 0.74, 0.94));
-  const minAutoEff = round2(clamp(0.68 + (hqSummary.sleighBayDeliveryEff || 0), 0.68, 0.92));
+  const { minEff, baseEff: autoEff, maxEff } = computeAutoDeliverWindow(state, hqSummary, santaAthletics);
   const expectedLanded = round2(sack.totalGifts * autoEff);
   const trueRatio = clamp(expectedLanded / estimatedDemand, 0, 2.5);
-  const conservativeRatio = clamp((sack.totalGifts * minAutoEff) / estimatedDemand, 0, 2.5);
+  const conservativeRatio = clamp(Math.round(sack.totalGifts * minEff) / estimatedDemand, 0, 2.5);
 
   // Deterministic per-year jitter so Ghost Needle cannot be exploited for exact sweet-spot camping
   const localRng = mulberry32((state.seed ^ (state.year * 2654435761)) >>> 0);
@@ -2213,6 +2311,8 @@ export function forecastHearthRange(state) {
     projectedGifts: sack.totalGifts,
     expectedLanded: Math.round(expectedLanded),
     autoEff,
+    minAutoEff: minEff,
+    maxAutoEff: maxEff,
     sleighCapacity: sack.sleighCapacity,
     hasCraftRoom: sack.hasCraftRoom,
     craftMult: sack.craftMult,
@@ -2469,13 +2569,19 @@ export function resolveChristmasEve(state, liveActions = {}) {
     activeEvent && next.annualEventChoiceId && Array.isArray(activeEvent.choices)
       ? activeEvent.choices.find((c) => c.id === next.annualEventChoiceId) || null
       : null;
+  const activeEcho = sanitizeEventEcho(next.activeEventEcho);
   const eventFx = getEffectiveEventEffects(next);
+  const echoFx = activeEcho ? activeEcho.effects : null;
+  const combinedEventFx = combineEventEffects(eventFx, echoFx);
   if (activeEvent) {
     events.push(
       activeEventChoice
         ? `Seasonal Event — ${activeEvent.name} (${activeEventChoice.label}): ${activeEventChoice.summary}`
         : `Seasonal Event — ${activeEvent.name}: ${activeEvent.summary}`
     );
+  }
+  if (activeEcho) {
+    events.push(`Last Winter Echo — ${activeEcho.title}: ${activeEcho.summary}`);
   }
   let effectiveDeliveryModeId = next.preFlight.deliveryMode;
   if (next.santaSick && effectiveDeliveryModeId === 'solo') {
@@ -2616,14 +2722,10 @@ export function resolveChristmasEve(state, liveActions = {}) {
       events.push('Pinpoint chimney drops! Kids woke to spotless footprints on the hearth.');
     }
   } else if (mode === 'simulate') {
-    // Auto-Deliver ballpark: realistic 0.68-0.80 base efficiency + Sleigh Bay Level delivery bonus (+8/+14/+20%)
-    const simCap = (hqSummary.sleighBayDeliveryEff || 0) > 0 ? 0.94 : 0.80;
+    // Auto-Deliver ballpark: single-source window shared with forecastHearthRange
+    const win = computeAutoDeliverWindow(next, hqSummary, santaAthletics);
     simEfficiency = round2(
-      clamp(
-        0.68 + stepRng(next) * 0.12 + athleticsMod * 0.1 + (hqSummary.sleighBayDeliveryEff || 0),
-        0.68,
-        simCap
-      )
+      clamp(win.minEff + stepRng(next) * (win.maxEff - win.minEff), win.minEff, win.maxEff)
     );
     deliveredGifts = clamp(Math.round(sackGifts * simEfficiency), 0, next.resources.gifts);
     actualWasted = 0;
@@ -2913,7 +3015,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
 
     const nightmareMallMult = diff.id === 'nightmare' ? 1.25 : 1.0;
     const eventMallDelta =
-      eventFx && Number.isFinite(eventFx.mallDelta) ? eventFx.mallDelta : 0;
+      combinedEventFx && Number.isFinite(combinedEventFx.mallDelta) ? combinedEventFx.mallDelta : 0;
     let mallSum = 0;
     for (const reg of next.regions) {
       if (next.era >= 4) {
@@ -3000,12 +3102,16 @@ export function resolveChristmasEve(state, liveActions = {}) {
   const eventBeliefContrib = round2(
     eventFx && Number.isFinite(eventFx.beliefDelta) ? eventFx.beliefDelta : 0
   );
+  const echoBeliefContrib = round2(
+    echoFx && Number.isFinite(echoFx.beliefDelta) ? echoFx.beliefDelta : 0
+  );
   const rawJoyDelta = round2(
     deliveryContrib +
       lettersContrib +
       santaElvesContrib +
       worldMallsContrib +
       eventBeliefContrib +
+      echoBeliefContrib +
       decayContrib
   );
   // Fix 2: High-Belief gain damping (>60%) & Low-Belief loss cushion (<30%)
@@ -3041,6 +3147,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
     { label: 'Santa & Elves', value: santaElvesContrib },
     { label: 'World & Malls', value: worldMallsContrib },
     { label: 'Seasonal Event', value: eventBeliefContrib },
+    { label: 'Last Winter Echo', value: echoBeliefContrib },
     { label: 'Decay & Complacency', value: decayContrib },
   ].filter(
     (item) =>
@@ -3126,13 +3233,15 @@ export function resolveChristmasEve(state, liveActions = {}) {
   }
 
   const eventMoraleDelta =
-    eventFx && Number.isFinite(eventFx.moraleDelta) ? Math.round(eventFx.moraleDelta) : 0;
+    combinedEventFx && Number.isFinite(combinedEventFx.moraleDelta) ? Math.round(combinedEventFx.moraleDelta) : 0;
+  const heartyResilience = next.upgrades.includes('hearty_mess_hall') ? 1 : 0;
   for (const h of next.helpers) {
     const cheerStat = clamp(Number(h.stats?.cheer ?? 5), 1, 10);
     const staminaStat = clamp(Number(h.stats?.stamina ?? 5), 1, 10);
 
     let moraleDelta =
       upg.moralePerYear +
+      heartyResilience +
       upg.postRunMoraleDelta +
       upg.robotUnrestMoraleDelta +
       hqAdj.moraleBonus +
@@ -3265,11 +3374,16 @@ export function resolveChristmasEve(state, liveActions = {}) {
   }
 
   if (next.belief <= 18) {
+    const newlyFading = !next.fadingHearth;
     next.fadingHearth = true;
-    next.resources.food += 3;
-    next.resources.materials += 3;
+    const foodAid = newlyFading ? 3 : 1;
+    const matAid = newlyFading ? 3 : 1;
+    next.resources.food += foodAid;
+    next.resources.materials += matAid;
     events.push(
-      'Fading Hearth: embers nearly died, but one child left a warm crust by the fire (+3 Food, +3 Materials).'
+      newlyFading
+        ? 'Fading Hearth: embers nearly died, but one child left a warm crust by the fire (+3 Food, +3 Materials).'
+        : 'Fading Hearth endures: loyal elves scraped together meager embers (+1 Food, +1 Materials).'
     );
   } else if (next.belief >= 30) {
     next.fadingHearth = false;
@@ -3424,11 +3538,33 @@ export function resolveChristmasEve(state, liveActions = {}) {
   next.letters = next.era >= 2 ? generateLettersForYear(next) : [];
   next.annualEvent = next.year >= 2 ? pickAnnualWinterEvent(next, activeEvent?.id || null) : null;
   next.annualEventChoiceId = null;
+  const nextEcho =
+    activeEvent && activeEventChoice && activeEventChoice.echo
+      ? sanitizeEventEcho({
+          sourceEventId: activeEvent.id,
+          sourceChoiceId: activeEventChoice.id,
+          title: activeEventChoice.echo.title,
+          summary: activeEventChoice.echo.summary,
+          effects: activeEventChoice.echo.effects,
+        })
+      : null;
+  const queuedEcho = sanitizeEventEcho(next.pendingEventEcho);
+  next.activeEventEcho = queuedEcho || nextEcho || null;
+  next.pendingEventEcho = null;
 
   const report = {
     year: resolvedYear,
     era: resolvedEra,
     mode,
+    eventEcho: activeEcho
+      ? {
+          title: activeEcho.title,
+          summary: activeEcho.summary,
+          sourceEventId: activeEcho.sourceEventId,
+          sourceChoiceId: activeEcho.sourceChoiceId,
+          effects: { ...activeEcho.effects },
+        }
+      : null,
     annualEvent: activeEvent
       ? {
           id: activeEvent.id,
@@ -3529,22 +3665,26 @@ export function evaluateDynastyLegacy(state) {
   const era = Number.isFinite(Number(safeState.era)) ? Number(safeState.era) : 1;
   const unlocked = year >= 12;
 
-  const avgDeliveryRatio =
-    history.length > 0
-      ? history.reduce((sum, h) => {
-          const r = Number(h.deliveryRatio ?? h.G);
-          return sum + (Number.isFinite(r) ? r : 1);
-        }, 0) / history.length
-      : 1.0;
-
   const hasOutsourced = upgrades.includes('outsourced_toy_crates');
   const hasUncharteredRobots =
     upgrades.includes('toy_robots') && !upgrades.includes('elf_charter');
   const toyTier = clamp(Math.floor(Number(safeState.toyTier) || 1), 1, 3);
   const hasRedemption = toyTier >= 3 && upgrades.includes('elf_charter');
-  const everFadingHearth =
+  const fadingYearsCount =
+    history.filter((h) => Number(h.belief ?? h.beliefAfter ?? 100) <= 18).length +
+    (safeState.fadingHearth &&
+    !(
+      history.length &&
+      Number(history[history.length - 1].belief ?? history[history.length - 1].beliefAfter ?? 100) <= 18
+    )
+      ? 1
+      : 0);
+  const lateFadingHearth =
     Boolean(safeState.fadingHearth) ||
-    history.some((h) => Number(h.belief ?? h.beliefAfter ?? 100) <= 18);
+    history.some(
+      (h, idx) => Number(h.year ?? idx + 1) >= 6 && Number(h.belief ?? h.beliefAfter ?? 100) <= 18
+    );
+  const sustainedFadingCrisis = lateFadingHearth || fadingYearsCount >= 2;
   const peakMallPressure = Math.max(
     Number(safeState.mallPressure) || 0,
     ...history.map((h) => Number(h.mallPressure) || 0)
@@ -3579,39 +3719,65 @@ export function evaluateDynastyLegacy(state) {
 
   const redeemed = Boolean(hasOutsourced && hasRedemption);
 
-  // 2. The Stubborn Miracle — Weathered Fading Hearth winters and recovered to keep Christmas alive
-  if (everFadingHearth) {
+  // 2. The Guild Architect — Paired Toy Robots with Fair Elf Rights Charter at 65%+ Belief
+  if (upgrades.includes('toy_robots') && upgrades.includes('elf_charter') && belief >= 65) {
     return {
-      id: 'stubborn_miracle',
-      title: 'The Stubborn Miracle',
+      id: 'guild_architect',
+      title: 'The Guild Architect',
       epitaph:
-        'When the embers nearly died in the deepest frost, you cupped the last spark and carried Christmas through.',
-      requirement: 'Survived a Fading Hearth crisis — keep 45%+ Belief through Year 12 to seal this legacy.',
+        'Clockwork lathes ran under elf-signed bylaws, and every apprentice still got December 26th off.',
+      requirement: 'Pair Toy Robots with the Fair Elf Rights Charter and hold 65%+ Belief through Year 12.',
       unlocked,
       redeemed,
     };
   }
 
-  // 3. The Mall-Buster — Defeated high Age-4 Mall Pressure with strong global Belief
-  if (era >= 4 && peakMallPressure >= 35 && belief >= 60) {
+  // 3. The Mall-Buster — Defeated Age-4 Mall Pressure with strong global Belief
+  if (era >= 4 && peakMallPressure >= 30 && belief >= 60) {
     return {
       id: 'mall_buster',
       title: 'The Mall-Buster',
       epitaph:
         'Neon shopping plazas rose on every continent, yet your sleigh outshone them all with true winter wonder.',
-      requirement: 'Holding 60%+ Belief against 35%+ Age-4 Mall Pressure.',
+      requirement: 'Holding 60%+ Belief against 30%+ Age-4 Mall Pressure.',
       unlocked,
       redeemed,
     };
   }
 
-  // 4. The Hearthkeeper — High Belief, hand-crafted, fair elves
+  // 4. The Hearthkeeper — High Belief (72%+), no late Fading Hearth crisis, hand-crafted, fair elves
+  if (belief >= 72 && !lateFadingHearth) {
+    return {
+      id: 'hearthkeeper',
+      title: 'The Hearthkeeper',
+      epitaph:
+        'Hand-crafted toys, fair-treated elves, and a golden hearth that warmed four generations of children.',
+      requirement: 'Hold 72%+ Belief with handmade toys & fair elves (no unredeemed outsourcing/robots).',
+      unlocked,
+      redeemed,
+    };
+  }
+
+  // 5. The Stubborn Miracle — Recovered into 45–71% after a sustained Fading Hearth crisis, or survived late crisis
+  if (sustainedFadingCrisis) {
+    return {
+      id: 'stubborn_miracle',
+      title: 'The Stubborn Miracle',
+      epitaph:
+        'When the embers nearly died in the deepest frost, you cupped the last spark and carried Christmas through.',
+      requirement: 'Survived a sustained Fading Hearth crisis — keep 45%+ Belief through Year 12 to seal this legacy.',
+      unlocked,
+      redeemed,
+    };
+  }
+
+  // 6. The Steady Lantern — 45–71% Belief with handmade toys & fair elves
   return {
-    id: 'hearthkeeper',
-    title: 'The Hearthkeeper',
+    id: 'steady_lantern',
+    title: 'The Steady Lantern',
     epitaph:
-      'Hand-crafted toys, fair-treated elves, and a golden hearth that warmed four generations of children.',
-    requirement: 'Hold 45%+ Belief with handmade toys & fair elves (no unredeemed outsourcing/robots).',
+      'No golden blaze, no empty hearth—you carried every quiet winter through on grit and honest promises.',
+    requirement: 'Hold 45–71% Belief with handmade toys & fair elves (reach 72%+ for The Hearthkeeper).',
     unlocked,
     redeemed,
   };
@@ -3719,6 +3885,11 @@ export function deserializeState(json) {
       if (ev && parsed.annualEventChoiceId && Array.isArray(ev.choices)) {
         const chosen = ev.choices.find((c) => c.id === parsed.annualEventChoiceId);
         if (chosen) {
+          ev.defaultSummary =
+            typeof parsed.annualEvent?.defaultSummary === 'string' &&
+            parsed.annualEvent.defaultSummary.trim()
+              ? parsed.annualEvent.defaultSummary
+              : ev.summary;
           ev.effects = { ...(chosen.effects || {}) };
         }
       }
@@ -3732,6 +3903,8 @@ export function deserializeState(json) {
       }
       return null;
     })(),
+    pendingEventEcho: sanitizeEventEcho(parsed.pendingEventEcho),
+    activeEventEcho: sanitizeEventEcho(parsed.activeEventEcho),
     stats: sanitizeStats(parsed.stats),
     festivalUsedThisYear: Boolean(parsed.festivalUsedThisYear),
     emergencyDriveUsedThisYear: Boolean(parsed.emergencyDriveUsedThisYear),

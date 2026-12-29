@@ -38,7 +38,7 @@ import {
 
 import {
   formatPrompt,
-  getActiveInputDevice,
+  isTouchDevice,
   onInputDeviceChange,
   registerInputInterceptor,
 } from './input.js';
@@ -408,47 +408,44 @@ export function createMenuController({
   }
 
   function getCampaignHintText(shouldFocusContinue) {
+    if (isTouchDevice()) return '';
     return shouldFocusContinue
       ? `${formatPrompt('confirm')} CONTINUE SAVE · ${formatPrompt('nav_h')} NEW CAMPAIGN`
       : `${formatPrompt('nav_h')} SELECT · ${formatPrompt('confirm')} START`;
   }
 
   function getCreatorHintText() {
+    if (isTouchDevice()) return '';
     return `${formatPrompt('nav')} STAT · ${formatPrompt('nav_h')} +/- · ${formatPrompt('confirm')} LIGHT HEARTH · ${formatPrompt('cancel')} BACK`;
   }
 
   function getOverwriteHintText() {
+    if (isTouchDevice()) return '';
     return `${formatPrompt('nav_h')} SELECT SLOT · ${formatPrompt('confirm')} OVERWRITE · ${formatPrompt('cancel')} CANCEL`;
   }
 
   function getSavesHintText() {
+    if (isTouchDevice()) return '';
     return `${formatPrompt('nav')} SLOT · ${formatPrompt('nav_h')} LOAD/DEL · ${formatPrompt('confirm')} SELECT · ${formatPrompt('cancel')} BACK`;
   }
 
   function getSaveModalHintText() {
+    if (isTouchDevice()) return '';
     return `${formatPrompt('nav')} SLOT · ${formatPrompt('confirm')} SAVE · ${formatPrompt('cancel')} CLOSE`;
   }
 
   function getMenuOptionsHintText() {
+    if (isTouchDevice()) return '';
     return `${formatPrompt('nav')} ROW · ${formatPrompt('nav_h')} ADJUST · ${formatPrompt('confirm')} TOGGLE · ${formatPrompt('cancel')} BACK`;
   }
 
   function getOptionsModalHintText() {
+    if (isTouchDevice()) return '';
     return `${formatPrompt('nav')} ROW · ${formatPrompt('nav_h')} ADJUST · ${formatPrompt('confirm')} TOGGLE · ${formatPrompt('cancel')} CLOSE`;
   }
 
-  function isCoarseOnlyDevice() {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    return window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches;
-  }
-
-  let lastPromptMode = isCoarseOnlyDevice() ? 'touch' : 'keyboard';
-
-  function isTouchPromptMode() {
-    return getActiveInputDevice() !== 'gamepad' && lastPromptMode === 'touch';
-  }
-
   function formatPromptPair(a, b) {
+    if (isTouchDevice()) return '';
     const left = formatPrompt(a).replace(/^\[|\]$/g, '');
     const right = formatPrompt(b).replace(/^\[|\]$/g, '');
     return `[${left} / ${right}]`;
@@ -468,7 +465,7 @@ export function createMenuController({
   }
 
   function syncModalCloseLabels() {
-    const touchMode = isTouchPromptMode();
+    const touchMode = isTouchDevice();
     const cancelSuffix = touchMode ? '' : formatPrompt('cancel');
     setButtonPromptLabel(btnCloseSaveEl, 'CLOSE', cancelSuffix);
     setButtonPromptLabel(btnCloseOptionsEl, 'CLOSE', cancelSuffix);
@@ -1796,29 +1793,9 @@ export function createMenuController({
 
   syncReducedMotionClass(isReducedMotionEnabled());
   registerInputInterceptor(handleMenuAndModalInput);
-  onInputDeviceChange((device) => {
-    if (device === 'keyboard') lastPromptMode = 'keyboard';
+  onInputDeviceChange(() => {
     syncDevicePrompts();
   });
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch') {
-        if (lastPromptMode !== 'touch') {
-          lastPromptMode = 'touch';
-          syncDevicePrompts();
-        }
-      } else if (e.pointerType === 'mouse' && lastPromptMode !== 'keyboard') {
-        lastPromptMode = 'keyboard';
-        syncDevicePrompts();
-      }
-    }, { passive: true });
-    window.addEventListener('keydown', () => {
-      if (lastPromptMode !== 'keyboard') {
-        lastPromptMode = 'keyboard';
-        syncDevicePrompts();
-      }
-    }, { passive: true });
-  }
   syncDevicePrompts();
 
   // Bind menu & modal buttons once

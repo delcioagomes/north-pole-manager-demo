@@ -3304,7 +3304,8 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     'center'
   );
 
-  // Live SPARE BONUS badge when all unvisited deliverable houses ahead are already hit,
+  // Live BONUS CHEER badge when all unvisited deliverable houses ahead are already hit,
+  // bonus morale cap (< 3 drops -> +6 morale) has not yet been reached,
   // and at least one chimney is still within/ahead of the ballistic drop window (never bait empty snow drops!)
   const hasUnhitAhead = houses.some(
     (h) => !h.hit && h.verdict !== 'unread' && rx + i(h.chimneyX + h.chimneyW) >= sleighX - 40
@@ -3314,7 +3315,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   const initVxSpare = Number(manualState.dropInitVx ?? 0);
   const initVySpare = Number(manualState.dropInitVy ?? 95);
   const hasChimneyInDropWindow = houses.some((h) => {
-    if (h.verdict === 'unread' || h.bonusClaimed) return false;
+    if (h.verdict === 'unread' || h.verdict === 'coal' || h.bonusClaimed) return false;
     const hChimY = groundY - i(h.h) - 22 - i(h.chimneyH) + 10;
     const hDy = Math.max(8, hChimY - dropY0Spare);
     const hDt = (-initVySpare + Math.sqrt(Math.max(0, initVySpare * initVySpare + 2 * gravity * hDy))) / Math.max(1, gravity);
@@ -3323,8 +3324,9 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     const hitHalfW = Math.max(28, i(h.chimneyW) * 0.5 + 10);
     return hChimCxAtImpact + hitHalfW >= hImpactX;
   });
-  if (giftsLeft > 0 && !hasUnhitAhead && hasChimneyInDropWindow && !manualState.finished) {
-    const spareText = `SPARE BONUS (+${giftsLeft})`;
+  const bonusDrops = Math.max(0, Math.floor(Number(manualState.bonusDrops) || 0));
+  if (giftsLeft > 0 && !hasUnhitAhead && hasChimneyInDropWindow && bonusDrops < 3 && !manualState.finished) {
+    const spareText = `BONUS CHEER (+${giftsLeft})`;
     ctx.font = 'bold 14px monospace';
     const stw = Math.ceil(ctx.measureText(spareText).width) + 20;
     const sparePulse = !reducedMotion && Math.floor(time * 5) % 2 === 0;
@@ -5359,6 +5361,11 @@ export function drawXcomHqCutaway(
   const shakeY = i(fx?.shakeY || 0);
   const era = recordKnownEra(state?.era ?? 1);
   const hasElevator = Boolean(state?.hasElevator) || era >= 3;
+  const reducedMotion = isReducedMotionActive(fx?.reducedMotion);
+  const annualEventId = state?.annualEvent?.id || null;
+  const hasCraftingElves = (Array.isArray(state?.helpers) ? state.helpers : []).some(
+    (elf) => String(elf?.role || 'craft').toLowerCase() === 'craft'
+  );
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
@@ -5510,6 +5517,111 @@ export function drawXcomHqCutaway(
         }
       }
     }
+  }
+
+  // Seasonal 16-bit SNES atmosphere overlays (subtle, reduced-motion safe)
+  if (annualEventId === 'aurora_solstice') {
+    const skySpan = Math.max(40, surfY - ry);
+    ctx.save();
+    for (let ax = bgX + 8; ax < bgX + bgW - 8; ax += 12) {
+      const colW = Math.min(10, bgX + bgW - ax);
+      const stepWave1 = reducedMotion ? 0 : Math.round(Math.sin(ax * 0.019 + time * 0.85) * 6);
+      const stepWave2 = reducedMotion ? 0 : Math.round(Math.cos(ax * 0.025 - time * 0.62) * 5);
+      const shimmer = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(ax * 0.036 + time * 1.45);
+      const ribbonY = ry + Math.max(6, i(skySpan * 0.14)) + stepWave1;
+      ctx.globalAlpha = 0.12 + shimmer * 0.11;
+      px(ctx, ax, ribbonY, colW, 12, pal.pineLight);
+      ctx.globalAlpha = 0.1 + shimmer * 0.09;
+      px(ctx, ax, ribbonY + 6 + i(stepWave2 * 0.5), colW, 8, pal.coldGlow);
+      if (!reducedMotion && shimmer > 0.72) {
+        ctx.globalAlpha = 0.16;
+        px(ctx, ax, ribbonY + 2, colW, 2, pal.snow);
+      }
+    }
+    ctx.restore();
+  } else if (annualEventId === 'midnight_lantern_parade') {
+    const lanternCount = 6;
+    const lanternSpan = Math.max(180, rw - 60);
+    ctx.save();
+    for (let l = 0; l < lanternCount; l++) {
+      const baseX = rx + 30 + i((l / (lanternCount - 1)) * lanternSpan);
+      const driftX = reducedMotion ? 0 : Math.round(((time * 9 + l * 37) % 44) - 22);
+      const bobY = reducedMotion ? 0 : Math.round(Math.sin(time * 1.3 + l * 1.7) * 5);
+      const lx = baseX + driftX;
+      const ly = surfY - 28 - (l % 3) * 14 + bobY;
+      ctx.globalAlpha = 0.16;
+      px(ctx, lx - 4, ly - 4, 14, 16, pal.gold);
+      ctx.globalAlpha = 0.92;
+      px(ctx, lx, ly, 6, 8, pal.ember);
+      px(ctx, lx + 1, ly + 1, 4, 5, pal.parchment);
+      px(ctx, lx + 1, ly - 1, 4, 1, pal.woodDark);
+      px(ctx, lx + 2, ly + 8, 2, 2, pal.woodLight);
+    }
+    ctx.restore();
+  } else if (annualEventId === 'hearth_frostbite_gust') {
+    const skySpan = Math.max(40, surfY - ry);
+    const streakCount = 5;
+    const spanW = bgW + 80;
+    ctx.save();
+    for (let sIdx = 0; sIdx < streakCount; sIdx++) {
+      const baseOff = i((sIdx / streakCount) * spanW);
+      const scrollX = reducedMotion
+        ? baseOff
+        : (baseOff + i(time * (52 + (sIdx % 3) * 14))) % spanW;
+      const sx = bgX - 40 + scrollX;
+      const sy = ry + 6 + i(((sIdx * 0.19 + 0.08) % 0.68) * skySpan);
+      const segW = 14 + (sIdx % 2) * 6;
+      ctx.globalAlpha = 0.22 + (sIdx % 2) * 0.06;
+      px(ctx, sx, sy, segW, 2, pal.snow);
+      px(ctx, sx - 8, sy + 2, segW - 2, 2, pal.coldGlow);
+      ctx.globalAlpha = 0.14;
+      px(ctx, sx - 16, sy + 4, segW - 6, 1, pal.snow);
+    }
+    ctx.restore();
+  } else if (annualEventId === 'black_friday_mall_blitz') {
+    const edgeW = Math.min(110, Math.max(48, i(rw * 0.18)));
+    const pulseA = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(time * 2.1);
+    const pulseB = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(time * 2.1 + Math.PI);
+    ctx.save();
+    // Left far-horizon neon rim glint (subtle crimson + gold)
+    ctx.globalAlpha = 0.1 + pulseA * 0.12;
+    px(ctx, rx, surfY - 5, edgeW, 3, pal.crimson);
+    ctx.globalAlpha = 0.14 + pulseA * 0.14;
+    px(ctx, rx, surfY - 3, i(edgeW * 0.65), 2, pal.crimsonBright);
+    ctx.globalAlpha = 0.12 + pulseB * 0.12;
+    px(ctx, rx + 8, surfY - 7, i(edgeW * 0.35), 2, pal.gold);
+    // Right far-horizon neon rim glint (alternating gold + crimson)
+    const rightX = rx + rw - edgeW;
+    ctx.globalAlpha = 0.1 + pulseB * 0.12;
+    px(ctx, rightX, surfY - 5, edgeW, 3, pal.crimson);
+    ctx.globalAlpha = 0.14 + pulseB * 0.14;
+    px(ctx, rx + rw - i(edgeW * 0.65), surfY - 3, i(edgeW * 0.65), 2, pal.crimsonBright);
+    ctx.globalAlpha = 0.12 + pulseA * 0.12;
+    px(ctx, rx + rw - i(edgeW * 0.35) - 8, surfY - 7, i(edgeW * 0.35), 2, pal.gold);
+    ctx.restore();
+  } else if (annualEventId === 'caroler_choir_tour') {
+    const noteCount = 4;
+    const noteSpan = Math.max(160, rw - 84);
+    const riseH = Math.min(44, Math.max(26, i((surfY - ry) * 0.45)));
+    ctx.save();
+    for (let nIdx = 0; nIdx < noteCount; nIdx++) {
+      const frac = reducedMotion
+        ? 0.2 + (nIdx % 3) * 0.26
+        : (time * (0.24 + (nIdx % 2) * 0.08) + nIdx * 0.27) % 1;
+      const swayX = reducedMotion ? 0 : Math.round(Math.sin(time * 1.8 + nIdx * 2.1) * 5);
+      const nx = rx + 42 + i((nIdx / (noteCount - 1)) * noteSpan) + swayX;
+      const ny = surfY - 12 - i(frac * riseH);
+      const noteCol = nIdx % 2 === 0 ? pal.gold : pal.parchment;
+      ctx.globalAlpha = reducedMotion ? 0.72 : Math.max(0.18, 0.86 - frac * 0.62);
+      // Tiny 16-bit pixel eighth note (head + stem + flag)
+      px(ctx, nx, ny + 4, 3, 2, noteCol);
+      px(ctx, nx + 2, ny, 1, 5, noteCol);
+      px(ctx, nx + 3, ny, 2, 1, noteCol);
+      if (nIdx % 2 === 0) {
+        px(ctx, nx + 4, ny + 1, 1, 1, noteCol);
+      }
+    }
+    ctx.restore();
   }
 
   // Era-specific flanking cutaway architecture & caveman wall torches with warm light cones
@@ -5718,6 +5830,38 @@ export function drawXcomHqCutaway(
           }
         }
         drawXcomRoomInterior(ctx, cell, data.type, data.level, era, pal, time, data.size || 'small');
+        // Soft rising golden embers for built Hearth Core room
+        if (data.type === 'hearth_core') {
+          const emberCount = 5;
+          const riseSpan = Math.max(24, cell.h - 30);
+          ctx.save();
+          for (let em = 0; em < emberCount; em++) {
+            const frac = reducedMotion
+              ? 0.2 + em * 0.15
+              : (time * (0.38 + (em % 3) * 0.11) + em * 0.23) % 1;
+            const sway = reducedMotion ? 0 : Math.round(Math.sin(time * 2.8 + em * 1.9) * 5);
+            const ex = cell.cx + ((em - 2) * 5) + sway;
+            const ey = cell.y + cell.h - 32 - i(frac * riseSpan);
+            ctx.globalAlpha = reducedMotion ? 0.58 : Math.max(0.18, 0.88 - frac * 0.68);
+            px(ctx, ex, ey, em % 2 === 0 ? 3 : 2, em % 2 === 0 ? 3 : 2, frac < 0.5 ? '#fde047' : '#f59e0b');
+          }
+          ctx.restore();
+        }
+        // Subtle warm workshop spark puffs above built workshops when elves are crafting
+        if (data.type === 'workshop' && hasCraftingElves) {
+          const sparkCount = 4;
+          ctx.save();
+          for (let sp = 0; sp < sparkCount; sp++) {
+            const frac = reducedMotion
+              ? 0.22 + sp * 0.18
+              : (time * (0.65 + (sp % 2) * 0.25) + sp * 0.29) % 1;
+            const sx = cell.cx - 18 + sp * 12 + (reducedMotion ? 0 : Math.round(Math.sin(time * 3.4 + sp * 2.2) * 4));
+            const sy = cell.y - 4 - i(frac * 18);
+            ctx.globalAlpha = reducedMotion ? 0.5 : Math.max(0.16, 0.84 - frac * 0.64);
+            px(ctx, sx, sy, 2, 2, sp % 2 === 0 ? '#fef08a' : pal.gold);
+          }
+          ctx.restore();
+        }
         continue;
       }
 
@@ -6906,6 +7050,32 @@ export function drawCharacterPortrait(ctx, size = 64, palOrKey = null, profile =
     const mrsImg = getAsset('portrait_mrs_claus');
     if (mrsImg) {
       drawCoverImage(ctx, mrsImg, innerPad, innerPad, innerSize, innerSize, 0.35);
+      // Subtle pixel starry-night indigo corner vignette + crisp golden pixel frame
+      ctx.save();
+      const vLen = Math.max(4, Math.round(innerSize * 0.14));
+      const vStep = Math.max(2, Math.round(vLen * 0.5));
+      ctx.globalAlpha = 0.62;
+      px(ctx, innerPad, innerPad, vLen, vStep, pal.outline);
+      px(ctx, innerPad, innerPad, vStep, vLen, pal.outline);
+      px(ctx, innerPad + innerSize - vLen, innerPad, vLen, vStep, pal.outline);
+      px(ctx, innerPad + innerSize - vStep, innerPad, vStep, vLen, pal.outline);
+      px(ctx, innerPad, innerPad + innerSize - vStep, vLen, vStep, pal.outline);
+      px(ctx, innerPad, innerPad + innerSize - vLen, vStep, vLen, pal.outline);
+      px(ctx, innerPad + innerSize - vLen, innerPad + innerSize - vStep, vLen, vStep, pal.outline);
+      px(ctx, innerPad + innerSize - vStep, innerPad + innerSize - vLen, vStep, vLen, pal.outline);
+      ctx.globalAlpha = 0.92;
+      px(ctx, innerPad, innerPad, innerSize, 2, pal.gold);
+      px(ctx, innerPad, innerPad + innerSize - 2, innerSize, 2, pal.gold);
+      px(ctx, innerPad, innerPad, 2, innerSize, pal.gold);
+      px(ctx, innerPad + innerSize - 2, innerPad, 2, innerSize, pal.gold);
+      const twinkle = isReducedMotionActive() ? 0 : Math.floor(time * 2.5) % 2;
+      const stCol = twinkle === 0 ? pal.parchment : pal.gold;
+      const stColAlt = twinkle === 0 ? pal.gold : pal.parchment;
+      px(ctx, innerPad + 3, innerPad + 3, 2, 2, stCol);
+      px(ctx, innerPad + innerSize - 5, innerPad + 3, 2, 2, stColAlt);
+      px(ctx, innerPad + 4, innerPad + innerSize - 5, 1, 1, pal.parchment);
+      px(ctx, innerPad + innerSize - 5, innerPad + innerSize - 5, 1, 1, pal.coldGlow);
+      ctx.restore();
       ctx.restore();
       return;
     }

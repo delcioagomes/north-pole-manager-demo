@@ -1596,8 +1596,27 @@ canvas {
   text-overflow: ellipsis;
 }
 
+.region-perk-pill {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  background: rgba(34, 79, 58, 0.14);
+  border: 2px solid var(--npm-pine);
+  border-radius: 3px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--npm-pine);
+}
+
 .region-card.is-priority .region-bonus {
   color: var(--npm-outline);
+}
+
+.region-card.is-priority .region-perk-pill {
+  background: var(--npm-woodDark);
+  border-color: var(--npm-outline);
+  color: var(--npm-gold);
 }
 
 .region-footer {
@@ -3022,7 +3041,8 @@ canvas {
 }
 
 .hq-santa-card {
-  height: 164px;
+  min-height: 164px;
+  height: auto;
   flex: 0 0 auto;
   position: relative;
   z-index: 2;
@@ -3731,8 +3751,68 @@ canvas {
   font-size: 14px;
   line-height: 1.25;
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 .seasonal-event-banner strong {
+  color: var(--npm-gold);
+}
+.seasonal-event-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.seasonal-event-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 6px;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.15;
+  background: var(--npm-pine);
+  color: var(--npm-parchment);
+  border-color: var(--npm-gold);
+}
+.seasonal-event-choice-btn .event-choice-label {
+  font-weight: 700;
+  color: var(--npm-gold);
+}
+.seasonal-event-choice-btn .event-choice-eff {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--npm-parchment);
+}
+.seasonal-event-chosen-pill {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 2px 8px;
+  background: var(--npm-pine);
+  border: 2px solid var(--npm-gold);
+  border-radius: 3px;
+  color: var(--npm-gold);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* Guild Walkout Warning Banner */
+.guild-walkout-banner {
+  background: linear-gradient(180deg, var(--npm-crimson) 0%, #6b141a 100%);
+  color: var(--npm-parchment);
+  border: 2px solid var(--npm-gold);
+  border-radius: 4px;
+  padding: 6px 9px;
+  margin-bottom: 6px;
+  font-size: 14px;
+  line-height: 1.25;
+  flex-shrink: 0;
+  box-shadow: 2px 2px 0 var(--npm-outline);
+}
+.guild-walkout-banner strong {
   color: var(--npm-gold);
 }
 
@@ -3987,6 +4067,7 @@ canvas {
   body.portrait-fluid .difficulty-grid,
   body.portrait-fluid .difficulty-visual-grid,
   body.portrait-fluid .santa-creator-grid,
+  body.portrait-fluid .hq-stage-grid,
   body.portrait-fluid .workshop-grid,
   body.portrait-fluid .desk-stage,
   body.portrait-fluid .world-grid,
@@ -3997,6 +4078,19 @@ canvas {
     flex-direction: column;
     gap: 10px;
     height: auto;
+  }
+
+  body.portrait-fluid .hq-stage-grid,
+  body.portrait-fluid .hq-canvas-stage,
+  body.portrait-fluid .hq-drawer {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: auto;
+  }
+
+  body.portrait-fluid .hq-stage-grid {
+    grid-template-columns: 1fr;
   }
 
   body.portrait-fluid .top-bar {
@@ -4097,6 +4191,13 @@ canvas {
     touch-action: manipulation;
   }
 
+  body.portrait-fluid .btn-stat-plus,
+  body.portrait-fluid .hq-zoom-btn {
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
   body.portrait-fluid .modal-backdrop {
     align-items: flex-start;
     overflow-y: auto;
@@ -4149,14 +4250,36 @@ canvas {
     min-height: 36px;
   }
 
-  .quick-barter-btn,
   .hq-zoom-btn,
+  .quick-barter-btn {
+    min-height: 40px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    touch-action: manipulation;
+  }
+
   .btn-feed-snack,
+  .btn-stat-plus {
+    min-height: 38px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+    touch-action: manipulation;
+  }
+
+  .hq-zoom-btn,
+  .btn-stat-plus {
+    min-width: 38px;
+  }
+
+  .hq-drawer {
+    overflow-y: auto;
+  }
+
   .btn-edit-elf,
   .btn-release-elf,
-  .btn-stat-plus,
   .elf-rename-btn {
-    min-height: 30px;
+    min-height: 36px;
+    min-width: 36px;
     padding-top: 4px;
     padding-bottom: 4px;
     touch-action: manipulation;

@@ -40,7 +40,7 @@
             <button id="menu-btn-continue" class="snes-btn snes-btn-sm snes-btn-pine hidden" type="button">CONTINUE SAVE</button>
             <button id="menu-btn-saves" class="snes-btn snes-btn-sm" type="button">SAVED GAMES</button>
             <button id="menu-btn-options" class="snes-btn snes-btn-sm" type="button">OPTIONS</button>
-            <button id="menu-btn-help" class="snes-btn snes-btn-sm" type="button">HOW TO PLAY [?]</button>
+            <button id="menu-btn-help" class="snes-btn snes-btn-sm" type="button" data-prompt="help">HOW TO PLAY [?]</button>
             <button id="menu-btn-title" class="snes-btn snes-btn-sm snes-btn-muted" type="button">TITLE SCREEN</button>
           </nav>
         </div>
@@ -93,11 +93,11 @@
             <span class="stat-pill">STREAK <strong id="manual-streak-label">0</strong></span>
           </div>
           <div class="climax-tactics">
-            <button id="btn-manual-drop" class="wax-btn wax-btn-crimson" type="button">
+            <button id="btn-manual-drop" class="wax-btn wax-btn-crimson" type="button" data-prompt="drop">
               DROP GIFT [SPACE]
               <span class="btn-sub">AIM FOR GOLDEN CHIMNEY</span>
             </button>
-            <button id="btn-manual-push" class="wax-btn wax-btn-gold" type="button">
+            <button id="btn-manual-push" class="wax-btn wax-btn-gold" type="button" data-prompt="push">
               PUSH REINDEER [SHIFT]
               <span class="btn-sub">BURST SPEED · STAMINA RISK</span>
             </button>
@@ -118,7 +118,7 @@
         <div class="modal-box parchment-panel">
           <header class="modal-header">
             <div class="modal-title">X-RAY LEDGER — CAUSAL BREAKDOWN</div>
-            <button id="btn-close-xray" class="snes-btn snes-btn-sm" type="button">CLOSE [TAB / ESC]</button>
+            <button id="btn-close-xray" class="snes-btn snes-btn-sm" type="button" data-prompt="xray-close">CLOSE [TAB / ESC]</button>
           </header>
           <div id="xray-body" class="xray-body"></div>
         </div>
@@ -140,7 +140,7 @@
         <div class="modal-box parchment-panel">
           <header class="modal-header">
             <div class="modal-title">OPTIONS — DIFFICULTY &amp; AUDIO</div>
-            <button id="btn-close-options" class="snes-btn snes-btn-sm" type="button">CLOSE [ESC]</button>
+            <button id="btn-close-options" class="snes-btn snes-btn-sm" type="button" data-prompt="options-close">CLOSE [ESC]</button>
           </header>
           <div id="options-modal-body" class="options-modal-body"></div>
         </div>
@@ -151,7 +151,7 @@
         <div class="modal-box toybench-modal-box parchment-panel">
           <header class="modal-header">
             <div class="modal-title">HAND-FINISH TOYBENCH</div>
-            <button id="btn-close-toybench" class="snes-btn snes-btn-sm" type="button">AUTO-CRAFT [ESC]</button>
+            <button id="btn-close-toybench" class="snes-btn snes-btn-sm" type="button" data-prompt="toybench-close">AUTO-CRAFT [ESC]</button>
           </header>
           <div class="toybench-body">
             <div class="toybench-canvas-wrap wood-frame">
@@ -163,7 +163,7 @@
                 <span class="stat-pill">STARS <strong id="toybench-stars-label">0 / 3</strong></span>
                 <span class="stat-pill">BONUS <strong id="toybench-bonus-label">+0%</strong></span>
               </div>
-              <button id="btn-toybench-stamp" class="wax-btn wax-btn-gold" type="button">
+              <button id="btn-toybench-stamp" class="wax-btn wax-btn-gold" type="button" data-prompt="forge">
                 STRIKE FORGE [SPACE / CLICK]
                 <span class="btn-sub">Strike when the hammer crosses gold</span>
               </button>
@@ -177,7 +177,7 @@
         <div class="modal-box help-modal-box parchment-panel">
           <header class="modal-header">
             <div class="modal-title">HOW TO PLAY</div>
-            <button id="btn-close-help" class="snes-btn snes-btn-sm" type="button">CLOSE [ESC]</button>
+            <button id="btn-close-help" class="snes-btn snes-btn-sm" type="button" data-prompt="help-close">CLOSE [ESC]</button>
           </header>
           <div id="help-modal-body" class="help-modal-body">
             <p class="help-step-copy"><strong>Goal: Keep Belief above 0% for 12 winters — deliver enough gifts without spoiling porches.</strong></p>
@@ -232,7 +232,7 @@
                   <span id="btn-wedding-feast-sub" class="btn-sub">4 Food · +8 Belief Across the Valley</span>
                 </button>
               </div>
-              <button id="btn-close-milestone" class="wax-btn wax-btn-crimson" type="button">
+              <button id="btn-close-milestone" class="wax-btn wax-btn-crimson" type="button" data-prompt="milestone-continue">
                 CELEBRATE &amp; CONTINUE [ENTER]
                 <span class="btn-sub">Return to the North Pole Hearth</span>
               </button>

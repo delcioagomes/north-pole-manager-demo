@@ -180,7 +180,7 @@ function getUpgradeEffects(upgradeIds) {
   return acc;
 }
 
-function isGuildWalkout(state) {
+export function isGuildWalkout(state) {
   const upgrades = Array.isArray(state?.upgrades) ? state.upgrades : [];
   if (!upgrades.includes('toy_robots') || upgrades.includes('elf_charter')) {
     return false;
@@ -191,7 +191,7 @@ function isGuildWalkout(state) {
       ? helpers.reduce((sum, h) => sum + (Number(h.morale) || 0), 0) / helpers.length
       : 100;
   const unrestYears = Number(state?.robotUnrestYears) || 0;
-  return avgMorale < 40 || unrestYears >= 2 || Number(state?.robotUnrest) >= 2;
+  return avgMorale < 40 || unrestYears >= 2;
 }
 
 function generateLettersForYear(state) {
@@ -211,7 +211,7 @@ function generateLettersForYear(state) {
     eraPool = LETTER_POOL.filter((l) => l.minYear <= state.year);
   }
 
-  // Era 2 (Y3-Y5): 4/yr = 12; Era 3 (Y6-Y8): 4/yr = 12; Era 4 (Y9-Y12): 3/yr = 12 -> 36 unique letters, 0 repeats across 12-yr campaign!
+  // Era 2 (Y3-Y5): 4/yr; Era 3 (Y6-Y8): 4/yr; Era 4 (Y9-Y12): 3/yr -> drawn from 120 unique letters (40 per era), 0 repeats across 12-yr campaign!
   const targetCount = state.era === 4 ? 3 : 4;
 
   // Strictly prefer unseen letters so a 12-year campaign NEVER repeats a letter
@@ -247,7 +247,7 @@ function generateLettersForYear(state) {
   while (picked.length < targetCount && takeOne(unseen)) {
     // keep drawing distinct unseen letters
   }
-  // Only after exhausting all 12 letters in an era (post-Year 12 endless play), draw non-consecutive fresh letters
+  // Only after exhausting all 40 letters in an era (deep endless play), draw non-consecutive fresh letters
   while (picked.length < targetCount && takeOne(fresh)) {
     // endless fallback
   }
@@ -275,7 +275,58 @@ function sanitizeWinterEvent(rawEvent) {
   if (!id) return null;
   const def = WINTER_EVENTS.find((ev) => ev.id === id);
   if (!def) return null;
-  return { ...def, effects: { ...(def.effects || {}) } };
+  const cloned = { ...def, effects: { ...(def.effects || {}) } };
+  if (Array.isArray(def.choices)) {
+    cloned.choices = def.choices.map((c) => ({ ...c, effects: { ...(c.effects || {}) } }));
+  }
+  return cloned;
+}
+
+export function getEffectiveEventEffects(state) {
+  const ev = sanitizeWinterEvent(state?.annualEvent);
+  if (!ev) return null;
+  const choiceId = state?.annualEventChoiceId;
+  if (choiceId && Array.isArray(ev.choices)) {
+    const chosen = ev.choices.find((c) => c.id === choiceId);
+    if (chosen && chosen.effects && typeof chosen.effects === 'object') {
+      return { ...chosen.effects };
+    }
+  }
+  if (
+    state?.annualEvent &&
+    typeof state.annualEvent === 'object' &&
+    state.annualEvent.effects &&
+    typeof state.annualEvent.effects === 'object'
+  ) {
+    return { ...state.annualEvent.effects };
+  }
+  return { ...(ev.effects || {}) };
+}
+
+export function applyWinterEventChoice(state, optionId) {
+  const next = cloneState(state);
+  const canonical = sanitizeWinterEvent(next.annualEvent);
+  if (!canonical || !Array.isArray(canonical.choices) || canonical.choices.length === 0) {
+    next.lastNotice = 'No interactive choice available for the active winter event.';
+    return next;
+  }
+  if (next.annualEventChoiceId) {
+    next.lastNotice = `Already decided "${next.annualEventChoiceId}" for ${canonical.name} this winter.`;
+    return next;
+  }
+  const choice = canonical.choices.find((c) => c.id === optionId);
+  if (!choice) {
+    next.lastNotice = `Invalid winter event option: ${optionId}.`;
+    return next;
+  }
+  next.annualEventChoiceId = choice.id;
+  next.annualEvent = {
+    ...canonical,
+    defaultSummary: canonical.summary,
+    effects: { ...(choice.effects || {}) },
+  };
+  next.lastNotice = `${canonical.name}: chose "${choice.label}" — ${choice.summary}`;
+  return next;
 }
 
 function pickAnnualWinterEvent(state, prevEventId = null) {
@@ -288,7 +339,19 @@ function pickAnnualWinterEvent(state, prevEventId = null) {
       : eligible;
   const choices = pool.length > 0 ? pool : eligible;
   const chosen = choices[Math.floor(stepRng(state) * choices.length)];
-  return chosen ? { ...chosen, effects: { ...(chosen.effects || {}) } } : null;
+  return chosen ? sanitizeWinterEvent(chosen) : null;
+}
+
+export function sanitizeStats(rawStats) {
+  const src = rawStats && typeof rawStats === 'object' && !Array.isArray(rawStats) ? rawStats : {};
+  const toCount = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : 0);
+  return {
+    totalGiftsDelivered: toCount(src.totalGiftsDelivered),
+    totalLettersJudged: toCount(src.totalLettersJudged),
+    peakStreak: toCount(src.peakStreak),
+    totalRoomsBuilt: toCount(src.totalRoomsBuilt),
+    walkoutsSurvived: toCount(src.walkoutsSurvived),
+  };
 }
 
 function hydrateHelper(raw) {
@@ -705,6 +768,7 @@ function getHqRoomSummary(state) {
     sleighBayBonusGifts: 0,
     sleighBayDeliveryEff: 0,
     sleighBayFatigueTrim: 0,
+    sleighBayMaxLevel: 0,
     kitchenCount: 0,
     kitchenFoodPerYear: 0,
     kitchenMoraleBonus: 0,
@@ -780,6 +844,7 @@ function getHqRoomSummary(state) {
         summary.sleighBayBonusGifts += fx.bonusGifts;
         summary.sleighBayDeliveryEff = round2(summary.sleighBayDeliveryEff + fx.deliveryEff);
         summary.sleighBayFatigueTrim += fx.flightFatigueTrim;
+        summary.sleighBayMaxLevel = Math.max(summary.sleighBayMaxLevel, lvl);
       }
     }
   }
@@ -976,9 +1041,8 @@ function computeWorkshopPreview(state) {
 
   rawCraftPotential += hqSummary.workshopBonusLevels + hqSummary.packagingLevels;
 
-  // Apply active seasonal Winter Event effects to workshop yields
-  const activeEventDef = sanitizeWinterEvent(state?.annualEvent);
-  const evFx = activeEventDef?.effects || null;
+  // Apply active seasonal Winter Event effects to workshop yields (chosen option overrides default)
+  const evFx = getEffectiveEventEffects(state);
   if (evFx && Number.isFinite(evFx.craftMult)) {
     rawCraftPotential = Math.max(0, Math.round(rawCraftPotential * evFx.craftMult));
   }
@@ -1098,11 +1162,9 @@ function computeDemand(state) {
       }
     }
   }
-  const activeEventDef = sanitizeWinterEvent(state?.annualEvent);
+  const evFx = getEffectiveEventEffects(state);
   const evDemandMod =
-    activeEventDef && Number.isFinite(activeEventDef.effects?.demandMod)
-      ? activeEventDef.effects.demandMod
-      : 0;
+    evFx && Number.isFinite(evFx.demandMod) ? evFx.demandMod : 0;
   return Math.max(1, Math.round((baseDemand + letterDemand) * (1 + evDemandMod)));
 }
 
@@ -1173,6 +1235,14 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     upgrades: [],
     toyTier: 1,
     annualEvent: null,
+    annualEventChoiceId: null,
+    stats: {
+      totalGiftsDelivered: 0,
+      totalLettersJudged: 0,
+      peakStreak: 0,
+      totalRoomsBuilt: 0,
+      walkoutsSurvived: 0,
+    },
     festivalUsedThisYear: false,
     emergencyDriveUsedThisYear: false,
     bartersUsedThisYear: 0,
@@ -1704,6 +1774,8 @@ export function buildHqRoom(state, row, col, roomType, size = 'small') {
   cell.type = roomType;
   cell.level = 1;
   cell.size = sizeDef.id;
+  if (!next.stats) next.stats = sanitizeStats(null);
+  next.stats.totalRoomsBuilt += 1;
 
   // Automatically relocate elves on empty plots, central hearth lift, or mismatched roles into matching newly built rooms
   const relocateRoomTypes = new Set([
@@ -2169,6 +2241,9 @@ export function buildClimaxRun(state) {
   const runRng = mulberry32((state.seed ^ (state.year * 1597334677) ^ 0x9e3779b9) >>> 0);
   const totalDemand = computeDemand(state);
   const isRioFocus = state.era >= 3 && state.focusRegionId === 'rio';
+  const sleighBayLvl = clamp(Math.floor(Number(hqSummary.sleighBayMaxLevel) || 0), 0, 3);
+  const sleighBayWindDamp =
+    sleighBayLvl >= 3 ? 0.5 : sleighBayLvl === 2 ? 0.35 : sleighBayLvl === 1 ? 0.2 : 0;
   const effectiveSleighSpeedMult = round2(
     (diff.sleighSpeedMult || 1.0) *
       (deliveryMode.speedMult || 1.0) *
@@ -2180,7 +2255,8 @@ export function buildClimaxRun(state) {
     (diff.windGustMult || 1.0) *
       (isRioFocus ? 0.7 : 1.0) *
       (santaExhausted ? 1.15 : 1.0) *
-      Math.max(0.5, 1 - athleticsMod)
+      Math.max(0.5, 1 - athleticsMod) *
+      (1 - sleighBayWindDamp)
   );
 
   const eraLetters =
@@ -2273,6 +2349,7 @@ export function buildClimaxRun(state) {
     sleighTune: state.preFlight.sleighTune,
     sleighSpeedMult: effectiveSleighSpeedMult,
     windGustMult: effectiveWindGustMult,
+    sleighBayWindDamp,
     focusRegionId: state.era >= 3 ? state.focusRegionId || null : null,
     reindeerStamina: stamina,
     santaFatigue,
@@ -2337,6 +2414,23 @@ export function applyHandoffChoice(state, choiceId, customLabel = null) {
   return syncEconomy(next);
 }
 
+export function computeTotalFoodUpkeep(state) {
+  const diff = getTunedDifficulty(state?.difficulty);
+  const upg = getUpgradeEffects(state?.upgrades);
+  const hqSummary = getHqRoomSummary(state);
+  const helpers = Array.isArray(state?.helpers) ? state.helpers : [];
+  const santa = 2;
+  const crewRaw = helpers.reduce((sum, h) => sum + (Number(h?.upkeep) || 0), 0);
+  const crew = Math.round(crewRaw * diff.elfUpkeepMod);
+  const upgrades = Number(upg.upkeepFoodDelta) || 0;
+  const messHallSave = Number(hqSummary.messHallFoodSave) || 0;
+  const total = Math.max(
+    santa,
+    Math.round(crewRaw * diff.elfUpkeepMod + upgrades - messHallSave) + santa
+  );
+  return { total, santa, crew, upgrades, messHallSave };
+}
+
 export function resolveChristmasEve(state, liveActions = {}) {
   const next = cloneState(state);
   if (!next.hq) next.hq = createInitialHq(next.era);
@@ -2345,6 +2439,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
   if (!next.letterMemory || typeof next.letterMemory !== 'object' || Array.isArray(next.letterMemory)) {
     next.letterMemory = sanitizeLetterMemory(next.letterMemory);
   }
+  next.stats = sanitizeStats(next.stats);
   if (!Number.isFinite(Number(next.santaHunger))) next.santaHunger = 100;
   if (!Number.isFinite(Number(next.santaStatPoints))) next.santaStatPoints = 0;
   if (!next.economy) {
@@ -2370,9 +2465,17 @@ export function resolveChristmasEve(state, liveActions = {}) {
   const hqSummary = getHqRoomSummary(next);
   const events = [];
   const activeEvent = sanitizeWinterEvent(next.annualEvent);
-  const eventFx = activeEvent?.effects || null;
+  const activeEventChoice =
+    activeEvent && next.annualEventChoiceId && Array.isArray(activeEvent.choices)
+      ? activeEvent.choices.find((c) => c.id === next.annualEventChoiceId) || null
+      : null;
+  const eventFx = getEffectiveEventEffects(next);
   if (activeEvent) {
-    events.push(`Seasonal Event — ${activeEvent.name}: ${activeEvent.summary}`);
+    events.push(
+      activeEventChoice
+        ? `Seasonal Event — ${activeEvent.name} (${activeEventChoice.label}): ${activeEventChoice.summary}`
+        : `Seasonal Event — ${activeEvent.name}: ${activeEvent.summary}`
+    );
   }
   let effectiveDeliveryModeId = next.preFlight.deliveryMode;
   if (next.santaSick && effectiveDeliveryModeId === 'solo') {
@@ -2998,16 +3101,9 @@ export function resolveChristmasEve(state, liveActions = {}) {
     next.robotUnrestYears = 0;
   }
 
-  // Santa eats 2 Food/yr + elf upkeep
-  const santaFoodNeed = 2;
-  const totalFoodNeed = Math.max(
-    santaFoodNeed,
-    Math.round(
-      next.helpers.reduce((sum, h) => sum + h.upkeep, 0) * diff.elfUpkeepMod +
-        upg.upkeepFoodDelta -
-        (hqSummary.messHallFoodSave || 0)
-    ) + santaFoodNeed
-  );
+  // Santa eats 2 Food/yr + elf upkeep (single source: computeTotalFoodUpkeep)
+  const foodUpkeep = computeTotalFoodUpkeep(next);
+  const totalFoodNeed = foodUpkeep.total;
   const foodShortfall = Math.max(0, totalFoodNeed - next.resources.food);
   next.resources.food = Math.max(0, next.resources.food - totalFoodNeed);
 
@@ -3302,6 +3398,20 @@ export function resolveChristmasEve(state, liveActions = {}) {
       'Year 2 Guide: Sleigh Strategy unlocked! Pick Solo vs. Split and Sleigh Runners, then balance the Hearth Arch.';
   }
 
+  // Lifetime campaign stats accumulation (before next year's letters are generated)
+  const lettersJudgedThisYear =
+    resolvedEra >= 2 && Array.isArray(next.letters)
+      ? next.letters.filter((l) => l.verdict === 'nice' || l.verdict === 'coal').length
+      : 0;
+  next.stats.totalGiftsDelivered += deliveredGifts;
+  next.stats.totalLettersJudged += lettersJudgedThisYear;
+  if (manualMaxStreak !== null) {
+    next.stats.peakStreak = Math.max(next.stats.peakStreak, manualMaxStreak);
+  }
+  if (guildWalkout && !next.campaignFailed) {
+    next.stats.walkoutsSurvived += 1;
+  }
+
   // Reset annual festival cooldown, emergency drive, barter cap, Santa Quarters rest cap, recipe trackers & generate next year's era-appropriate letters
   next.festivalUsedThisYear = false;
   next.emergencyDriveUsedThisYear = false;
@@ -3313,16 +3423,32 @@ export function resolveChristmasEve(state, liveActions = {}) {
   next.recipeBeliefThisYear = 0;
   next.letters = next.era >= 2 ? generateLettersForYear(next) : [];
   next.annualEvent = next.year >= 2 ? pickAnnualWinterEvent(next, activeEvent?.id || null) : null;
+  next.annualEventChoiceId = null;
 
   const report = {
     year: resolvedYear,
     era: resolvedEra,
     mode,
     annualEvent: activeEvent
-      ? { id: activeEvent.id, name: activeEvent.name, summary: activeEvent.summary, icon: activeEvent.icon }
+      ? {
+          id: activeEvent.id,
+          name: activeEvent.name,
+          summary: activeEventChoice ? activeEventChoice.summary : activeEvent.summary,
+          icon: activeEvent.icon,
+          choiceId: state.annualEventChoiceId || null,
+          choiceLabel: activeEventChoice ? activeEventChoice.label : null,
+        }
       : null,
     nextAnnualEvent: next.annualEvent
-      ? { id: next.annualEvent.id, name: next.annualEvent.name, summary: next.annualEvent.summary, icon: next.annualEvent.icon }
+      ? {
+          id: next.annualEvent.id,
+          name: next.annualEvent.name,
+          summary: next.annualEvent.summary,
+          icon: next.annualEvent.icon,
+          hasChoices: Boolean(
+            Array.isArray(next.annualEvent.choices) && next.annualEvent.choices.length >= 2
+          ),
+        }
       : null,
     G: round2(G),
     deliveryRatio: round2(deliveryRatio),
@@ -3354,6 +3480,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
     mallPressure: resolvedEra >= 4 ? next.mallPressure : 0,
     mallDrag,
     robotUnrest: next.robotUnrest,
+    guildWalkout: Boolean(guildWalkout),
     simEfficiency,
     manualSkillMult: mode === 'manual' ? manualSkillMult : null,
     craftPolishBonus,
@@ -3587,7 +3714,25 @@ export function deserializeState(json) {
     },
     upgrades: Array.isArray(parsed.upgrades) ? [...parsed.upgrades] : [],
     toyTier: clamp(Math.floor(Number(parsed.toyTier) || 1), 1, 3),
-    annualEvent: sanitizeWinterEvent(parsed.annualEvent),
+    annualEvent: (() => {
+      const ev = sanitizeWinterEvent(parsed.annualEvent);
+      if (ev && parsed.annualEventChoiceId && Array.isArray(ev.choices)) {
+        const chosen = ev.choices.find((c) => c.id === parsed.annualEventChoiceId);
+        if (chosen) {
+          ev.effects = { ...(chosen.effects || {}) };
+        }
+      }
+      return ev;
+    })(),
+    annualEventChoiceId: (() => {
+      const ev = sanitizeWinterEvent(parsed.annualEvent);
+      const cid = typeof parsed.annualEventChoiceId === 'string' ? parsed.annualEventChoiceId : null;
+      if (ev && cid && Array.isArray(ev.choices) && ev.choices.some((c) => c.id === cid)) {
+        return cid;
+      }
+      return null;
+    })(),
+    stats: sanitizeStats(parsed.stats),
     festivalUsedThisYear: Boolean(parsed.festivalUsedThisYear),
     emergencyDriveUsedThisYear: Boolean(parsed.emergencyDriveUsedThisYear),
     bartersUsedThisYear: Math.max(0, Math.floor(Number(parsed.bartersUsedThisYear) || 0)),

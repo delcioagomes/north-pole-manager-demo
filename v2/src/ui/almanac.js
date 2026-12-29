@@ -1,7 +1,7 @@
 // North Pole Manager v2 — Dec 26 Winter Chronicle Debrief & Dynasty Postcard PNG Exporter
 // Extracted from game.js (Sprint 13B).
 
-import { evaluateDynastyLegacy } from '../sim/sim.js';
+import { evaluateDynastyLegacy, sanitizeStats } from '../sim/sim.js';
 import { ERAS, HQ_ROOM_TYPES, LETTER_POOL, SANTA_LINEAGE } from '../sim/data.js';
 import {
   drawChronicleVignette,
@@ -302,6 +302,7 @@ export function createAlmanacController({
               .join('')
           : '<div class="dynasty-crew-line">Solo Hearth Crew</div>';
 
+      const dynastyStats = sanitizeStats(st.stats);
       banners.push(`
         <div class="dynasty-summary-grid" role="region" aria-label="Year 12 Dynasty Seal Summary">
           <div class="dynasty-card">
@@ -334,6 +335,27 @@ export function createAlmanacController({
               <div><strong>Final Belief:</strong> ${beliefAfterRounded}%</div>
             </div>
           </div>
+        </div>
+        <div class="dynasty-card dynasty-stats-card" role="region" aria-label="Year 12 Dynasty Stats" style="max-height:none; padding:6px 10px; flex-shrink:0;">
+          <div class="dynasty-card-head">Dynasty Stats · Lifetime Ledger</div>
+          <div class="dynasty-card-body" style="flex-direction:row; flex-wrap:wrap; gap:4px 16px; overflow:visible;">
+            <span><strong>Gifts Delivered:</strong> ${dynastyStats.totalGiftsDelivered}</span>
+            <span><strong>Letters Judged:</strong> ${dynastyStats.totalLettersJudged}</span>
+            <span><strong>Peak Streak:</strong> x${dynastyStats.peakStreak}</span>
+            <span><strong>Rooms Built:</strong> ${dynastyStats.totalRoomsBuilt}</span>
+            <span><strong>Walkouts Survived:</strong> ${dynastyStats.walkoutsSurvived}</span>
+          </div>
+        </div>
+      `);
+    } else if (r.year >= 13) {
+      const legacy = evaluateDynastyLegacy(st);
+      banners.push(`
+        <div class="debrief-banner debrief-banner-endless" role="region" aria-label="Endless Winter Banner" style="background:linear-gradient(90deg, var(--npm-woodDark), #4a3518, var(--npm-woodDark)); color:var(--npm-gold); border:2px solid var(--npm-gold); box-shadow:inset 2px 2px 0 rgba(255,217,102,0.35), 2px 2px 0 var(--npm-outline); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span style="display:inline-block; padding:2px 8px; background:var(--npm-gold); color:var(--npm-woodDark); font-weight:700; letter-spacing:0.06em; border:1px solid var(--npm-outline);">ENDLESS WINTER · YEAR ${r.year}</span>
+            <span style="color:var(--npm-parchment); font-weight:700;">Keepsake Chronicle · Legacy: ${esc(legacy.title)}</span>
+          </div>
+          <span style="color:var(--npm-gold); font-size:14px;">Year 12 Dynasty Seal preserved · Beyond Year 12</span>
         </div>
       `);
     }
@@ -448,11 +470,17 @@ export function createAlmanacController({
 
     const showPostcardBtn = r.year >= 12;
     const nextEv = r.nextAnnualEvent?.name ? r.nextAnnualEvent : null;
+    const nextEvHasChoices = Boolean(
+      nextEv && (nextEv.hasChoices || (Array.isArray(nextEv.choices) && nextEv.choices.length >= 2))
+    );
+    const nextEvTagHtml = nextEvHasChoices
+      ? ` <span style="display:inline-block; padding:0 5px; margin-left:4px; font-size:12px; font-weight:700; color:var(--npm-woodDark); background:var(--npm-gold); border-radius:2px; letter-spacing:0.03em; vertical-align:middle;">[2 OPTIONS]</span>`
+      : '';
     const nextWinterForecastHtml = nextEv
       ? `
         <div class="chronicle-next-forecast" role="status" style="margin-top:8px; padding:6px 10px; background:var(--npm-woodDark); color:var(--npm-parchment); border:2px solid var(--npm-gold); border-radius:4px; font-size:14px; line-height:1.3;">
           <strong style="color:var(--npm-gold); letter-spacing:0.04em;">NEXT WINTER FORECAST:</strong>
-          <span><strong>${esc(nextEv.name)}</strong>${nextEv.summary ? ` — ${esc(nextEv.summary)}` : ''}</span>
+          <span><strong>${esc(nextEv.name)}</strong>${nextEvTagHtml}${nextEv.summary ? ` — ${esc(nextEv.summary)}` : ''}</span>
         </div>
       `
       : '';

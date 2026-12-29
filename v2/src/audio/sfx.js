@@ -35,7 +35,7 @@ const N = {
   G4: 392.00, Ab4: 415.30, A4: 440.00, Bb4: 466.16, B4: 493.88,
   C5: 523.25, Cs5: 554.37, D5: 587.33, Eb5: 622.25, E5: 659.25, F5: 698.46, Fs5: 739.99,
   G5: 783.99, Ab5: 830.61, A5: 880.00, Bb5: 932.33, B5: 987.77,
-  C6: 1046.50,
+  C6: 1046.50, D6: 1174.66,
 };
 
 function ensureContext() {
@@ -1155,7 +1155,7 @@ export function playEraFanfare() {
 
 /** Brisk sleigh-whoosh + double sleigh-bell gallop burst when pushing reindeer. */
 export function playPushReindeer() {
-  playNoise(0.18, { filterType: 'bandpass', freq: 950, q: 0.9, gain: 0.24 });
+  playNoise(0.18, { filterType: 'bandpass', freq: 950, q: 0.9, gain: 0.16 });
   playTone(240, 0.14, { type: 'triangle', endFreq: 440, gain: 0.2 });
   // Double jingle gallop
   playTone(2349, 0.11, { type: 'triangle', delay: 0.04, gain: 0.12 });
@@ -1225,7 +1225,7 @@ export function playSleighWhoosh() {
     endFreq: 1650,
     q: 0.85,
     attack: 0.09,
-    gain: 0.19,
+    gain: 0.12,
   });
   // Gentle trailing gust taper
   playNoise(0.32, {
@@ -1235,7 +1235,7 @@ export function playSleighWhoosh() {
     q: 0.75,
     delay: 0.11,
     attack: 0.07,
-    gain: 0.13,
+    gain: 0.085,
   });
   // Warm low-mid runner whisper for SNES fullness
   playTone(175, 0.34, {
@@ -1300,5 +1300,117 @@ export function playBarterClink() {
     attack: 0.005,
     gain: 0.035,
     filterFreq: 3200,
+  });
+}
+
+/** Soft airy paper rustle (bandpass sweep 1800 → 950 Hz) when switching letters on Santa's Desk. */
+export function playParchmentFlip() {
+  playNoise(0.08, {
+    filterType: 'bandpass',
+    freq: 1800,
+    endFreq: 950,
+    q: 1.5,
+    attack: 0.012,
+    gain: 0.14,
+  });
+  playNoise(0.045, {
+    filterType: 'bandpass',
+    freq: 2400,
+    endFreq: 1300,
+    q: 1.8,
+    delay: 0.025,
+    attack: 0.008,
+    gain: 0.06,
+  });
+}
+
+/** Crisp warm winter announcement chime (G5 → D6) when locking a Seasonal Event choice. */
+export function playEventChime() {
+  // First gentle bell note (G5)
+  playTone(N.G5, 0.34, {
+    type: 'sine',
+    delay: 0.0,
+    attack: 0.008,
+    gain: 0.17,
+    filterFreq: 2600,
+  });
+  playTone(N.G5, 0.22, {
+    type: 'triangle',
+    delay: 0.0,
+    attack: 0.006,
+    gain: 0.08,
+    filterFreq: 2200,
+  });
+
+  // Answering warm bell note (D6) with soft shimmer harmonic
+  playTone(N.D6, 0.52, {
+    type: 'sine',
+    delay: 0.115,
+    attack: 0.008,
+    gain: 0.18,
+    filterFreq: 2900,
+  });
+  playTone(N.D6, 0.3, {
+    type: 'triangle',
+    delay: 0.115,
+    attack: 0.006,
+    gain: 0.075,
+    detune: 3,
+    filterFreq: 2600,
+  });
+  playTone(N.G5 * 2, 0.26, {
+    type: 'sine',
+    delay: 0.125,
+    attack: 0.01,
+    gain: 0.04,
+    filterFreq: 3100,
+  });
+}
+
+/** Muted low brass two-note union horn (D3 → C3) when an Elf Guild Walkout triggers. */
+export function playWalkoutHorn() {
+  // Note 1: D3 muted low brass (warm lowpass sawtooth + triangle body)
+  playTone(N.D3, 0.3, {
+    type: 'sawtooth',
+    delay: 0.0,
+    attack: 0.032,
+    gain: 0.11,
+    filterFreq: 520,
+    filterQ: 0.85,
+  });
+  playTone(N.D3, 0.32, {
+    type: 'triangle',
+    delay: 0.0,
+    attack: 0.028,
+    gain: 0.18,
+    filterFreq: 480,
+  });
+
+  // Note 2: C3 heavier descending resolution
+  playTone(N.C3, 0.46, {
+    type: 'sawtooth',
+    endFreq: N.C3 * 0.985,
+    delay: 0.26,
+    attack: 0.036,
+    gain: 0.12,
+    filterFreq: 460,
+    filterQ: 0.85,
+  });
+  playTone(N.C3, 0.48, {
+    type: 'triangle',
+    endFreq: N.C3 * 0.985,
+    delay: 0.26,
+    attack: 0.032,
+    gain: 0.2,
+    filterFreq: 420,
+  });
+
+  // Subtle breathy brass onset puff
+  playNoise(0.06, {
+    filterType: 'lowpass',
+    freq: 380,
+    delay: 0.01,
+    attack: 0.015,
+    gain: 0.055,
   });
 }

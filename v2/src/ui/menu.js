@@ -38,6 +38,7 @@ import {
 
 import {
   formatPrompt,
+  getActiveInputDevice,
   onInputDeviceChange,
   registerInputInterceptor,
 } from './input.js';
@@ -321,6 +322,7 @@ export function createMenuController({
   getActiveSaveSlot,
   setActiveSaveSlot,
   isHubScreen,
+  isHelpOpen,
   onStartState,
   onShowTitle,
   onOpenHelp,
@@ -435,10 +437,58 @@ export function createMenuController({
     return `${formatPrompt('nav')} ROW · ${formatPrompt('nav_h')} ADJUST · ${formatPrompt('confirm')} TOGGLE · ${formatPrompt('cancel')} CLOSE`;
   }
 
+  function isCoarseOnlyDevice() {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches;
+  }
+
+  let lastPromptMode = isCoarseOnlyDevice() ? 'touch' : 'keyboard';
+
+  function isTouchPromptMode() {
+    return getActiveInputDevice() !== 'gamepad' && lastPromptMode === 'touch';
+  }
+
+  function formatPromptPair(a, b) {
+    const left = formatPrompt(a).replace(/^\[|\]$/g, '');
+    const right = formatPrompt(b).replace(/^\[|\]$/g, '');
+    return `[${left} / ${right}]`;
+  }
+
+  function setButtonPromptLabel(el, baseLabel, suffix) {
+    if (!el) return;
+    const nextText = suffix ? `${baseLabel} ${suffix}` : baseLabel;
+    const hasSubEl = Boolean(el.querySelector && el.querySelector('.btn-sub'));
+    if (hasSubEl && el.firstChild && el.firstChild.nodeType === 3) {
+      el.firstChild.nodeValue = `${nextText} `;
+    } else if (hasSubEl) {
+      el.insertBefore(document.createTextNode(`${nextText} `), el.firstChild);
+    } else {
+      el.textContent = nextText;
+    }
+  }
+
   function syncModalCloseLabels() {
-    const cancelPrompt = formatPrompt('cancel');
-    if (btnCloseSaveEl) btnCloseSaveEl.textContent = `CLOSE ${cancelPrompt}`;
-    if (btnCloseOptionsEl) btnCloseOptionsEl.textContent = `CLOSE ${cancelPrompt}`;
+    const touchMode = isTouchPromptMode();
+    const cancelSuffix = touchMode ? '' : formatPrompt('cancel');
+    setButtonPromptLabel(btnCloseSaveEl, 'CLOSE', cancelSuffix);
+    setButtonPromptLabel(btnCloseOptionsEl, 'CLOSE', cancelSuffix);
+
+    if (typeof document === 'undefined') return;
+    const staticPrompts = [
+      ['[data-prompt="help"]', 'HOW TO PLAY', () => (touchMode ? '' : formatPrompt('help'))],
+      ['[data-prompt="drop"]', 'DROP GIFT', () => (touchMode ? '' : formatPrompt('drop'))],
+      ['[data-prompt="push"]', 'PUSH REINDEER', () => (touchMode ? '' : formatPrompt('push'))],
+      ['[data-prompt="xray-close"]', 'CLOSE', () => (touchMode ? '' : formatPromptPair('xray', 'cancel'))],
+      ['[data-prompt="options-close"]', 'CLOSE', () => cancelSuffix],
+      ['[data-prompt="toybench-close"]', 'AUTO-CRAFT', () => cancelSuffix],
+      ['[data-prompt="forge"]', 'STRIKE FORGE', () => (touchMode ? '' : formatPrompt('forge'))],
+      ['[data-prompt="help-close"]', 'CLOSE', () => cancelSuffix],
+      ['[data-prompt="milestone-continue"]', 'CELEBRATE & CONTINUE', () => (touchMode ? '' : formatPrompt('confirm'))],
+    ];
+    for (const [selector, baseLabel, getSuffix] of staticPrompts) {
+      const el = document.querySelector(selector);
+      if (el) setButtonPromptLabel(el, baseLabel, getSuffix());
+    }
   }
 
   function syncDevicePrompts() {
@@ -516,7 +566,7 @@ export function createMenuController({
   }
 
   function autoDistributeCreatorStats() {
-    const order = ['smarts', 'charm', 'athletics', 'endurance'];
+    const order = ['smarts', 'athletics', 'charm', 'endurance'];
     let guard = 0;
     while (getCreatorPointsLeft() > 0 && guard < 40) {
       let spent = false;
@@ -995,8 +1045,9 @@ export function createMenuController({
             <input id="input-santa-name" class="snes-input creator-name-input" type="text" maxlength="22" value="${esc(creatorSantaName)}" placeholder="Original Santa" autocomplete="off" spellcheck="false" />
           </label>
           <div class="creator-santa-era">${useFastStart ? 'Age 2 · Age of Letters' : 'Age 1 · Dawn Hearth'}</div>
-          <div class="creator-points-badge">
-            BONUS POINTS: <strong id="creator-points-left">${ptsLeft}</strong> / ${SANTA_CREATOR_BONUS_POOL}
+          <div class="creator-points-badge" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <span>BONUS POINTS: <strong id="creator-points-left">${ptsLeft}</strong> / ${SANTA_CREATOR_BONUS_POOL}</span>
+            <button id="btn-creator-reset" class="snes-btn snes-btn-sm" type="button" title="Reset stats to 6/6/6/6">Reset</button>
           </div>
         </div>
         <div class="santa-creator-right">
@@ -1011,11 +1062,9 @@ export function createMenuController({
       </div>
       ${overwriteChooserHtml}
       <div class="menu-cta-bar">
-        <button id="btn-creator-back" class="snes-btn snes-btn-muted" type="button">← BACK TO CHALLENGE</button>
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
-          <button id="btn-creator-auto" class="snes-btn" type="button">SPEND FOR ME</button>
-          <button id="btn-creator-quick-start" class="snes-btn snes-btn-pine" type="button">QUICK START (BALANCED)</button>
-          <button id="btn-creator-reset" class="snes-btn" type="button">RESET (6/6/6/6)</button>
+        <button id="btn-creator-back" class="snes-btn snes-btn-muted" type="button">← BACK</button>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:flex-end;">
+          <button id="btn-creator-quick-start" class="snes-btn snes-btn-pine" type="button">QUICK START (8/8/7/7)</button>
           <button id="btn-light-hearth" class="wax-btn wax-btn-crimson menu-begin-btn ${creatorCursorIndex === SANTA_STAT_KEYS.length ? 'snes-focused' : ''}" type="button">
             LIGHT THE HEARTH →
           </button>
@@ -1056,20 +1105,15 @@ export function createMenuController({
       renderMenu();
     });
 
-    menuContentEl.querySelector('#btn-creator-auto').addEventListener('click', () => {
-      playClick();
-      autoDistributeCreatorStats();
-      syncSantaCreatorUI();
-    });
-
     menuContentEl.querySelector('#btn-creator-quick-start')?.addEventListener('click', () => {
       playClick();
+      resetCreatorStats();
       autoDistributeCreatorStats();
       syncSantaCreatorUI();
       launchSelectedCampaign();
     });
 
-    menuContentEl.querySelector('#btn-creator-reset').addEventListener('click', () => {
+    menuContentEl.querySelector('#btn-creator-reset')?.addEventListener('click', () => {
       playClick();
       resetCreatorStats();
       syncSantaCreatorUI();
@@ -1494,6 +1538,11 @@ export function createMenuController({
   }
 
   function handleMenuAndModalInput(action) {
+    // 0. Help Modal Esc/Cancel guard: let game.js close #modal-help FIRST
+    if (typeof isHelpOpen === 'function' && isHelpOpen()) {
+      return false;
+    }
+
     // 1. In-game Save Ledger modal
     if (saveModalOpen) {
       if (action === 'up' || action === 'down') {
@@ -1747,8 +1796,30 @@ export function createMenuController({
 
   syncReducedMotionClass(isReducedMotionEnabled());
   registerInputInterceptor(handleMenuAndModalInput);
-  onInputDeviceChange(syncDevicePrompts);
-  syncModalCloseLabels();
+  onInputDeviceChange((device) => {
+    if (device === 'keyboard') lastPromptMode = 'keyboard';
+    syncDevicePrompts();
+  });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') {
+        if (lastPromptMode !== 'touch') {
+          lastPromptMode = 'touch';
+          syncDevicePrompts();
+        }
+      } else if (e.pointerType === 'mouse' && lastPromptMode !== 'keyboard') {
+        lastPromptMode = 'keyboard';
+        syncDevicePrompts();
+      }
+    }, { passive: true });
+    window.addEventListener('keydown', () => {
+      if (lastPromptMode !== 'keyboard') {
+        lastPromptMode = 'keyboard';
+        syncDevicePrompts();
+      }
+    }, { passive: true });
+  }
+  syncDevicePrompts();
 
   // Bind menu & modal buttons once
   menuBtnCampaignEl.addEventListener('click', () => {

@@ -24,6 +24,8 @@ import {
   playSpottedAlarm,
 } from '../audio/sfx.js';
 
+import { formatPrompt, getActiveInputDevice } from './input.js';
+
 function isReducedMotion() {
   if (typeof document !== 'undefined' && document.body?.classList?.contains('reduced-motion')) {
     return true;
@@ -50,10 +52,12 @@ export function computeManualSkipOutcome(m) {
   const scrollSpeed = Number(m.baseScrollSpeed) || 165;
   const wind = Number(m.wind) || 0;
   const settledHouseIdx = new Set();
+  const claimedBonusIdx = new Set();
 
   let playerHits = Math.max(0, Math.round(Number(m.hits) || 0));
   let playerWasted = Math.max(0, Math.round(Number(m.wastedGifts) || 0));
   let bonusDrops = Math.max(0, Math.round(Number(m.bonusDrops) || 0));
+  let snowBounces = Math.max(0, Math.round(Number(m.snowBounces) || 0));
 
   // Settle any currently falling gifts deterministically along their ballistic arc
   for (const g of fallingGifts) {
@@ -78,10 +82,18 @@ export function computeManualSkipOutcome(m) {
     if (hitHouse) {
       settledHouseIdx.add(hitHouse.index);
       if (hitHouse.verdict !== 'coal') playerHits += 1;
-    } else if (!isCoalGift && m.houses.some((h) => h.hit && landsOnHouse(h))) {
-      bonusDrops += 1;
     } else if (!isCoalGift) {
-      playerWasted += 1;
+      const hitAlready = m.houses.find((h) => h.hit && landsOnHouse(h));
+      if (hitAlready) {
+        if (!hitAlready.bonusClaimed && !claimedBonusIdx.has(hitAlready.index)) {
+          claimedBonusIdx.add(hitAlready.index);
+          bonusDrops += 1;
+        } else {
+          snowBounces += 1;
+        }
+      } else {
+        playerWasted += 1;
+      }
     }
   }
 
@@ -94,7 +106,7 @@ export function computeManualSkipOutcome(m) {
       h.chimneyX + h.chimneyW >= sleighX - 40
   );
   const passedCount = Math.max(0, m.houses.length - remaining.length);
-  const playerAttempts = Math.max(playerHits, Math.max(0, baseDrops - bonusDrops), passedCount);
+  const playerAttempts = Math.max(playerHits, Math.max(0, baseDrops - bonusDrops - snowBounces), passedCount);
 
   // Auto-deliver ONLY remaining unvisited houses at deterministic 74% accuracy
   let remGifts = Math.max(0, Math.round(Number(m.giftsLeft) || 0));
@@ -335,9 +347,11 @@ export function createClimaxController({
         weatherGust: stop.weatherGust,
         hit: false,
         coalHit: false,
+        bonusClaimed: false,
       };
     });
 
+    const windDamp = Math.max(0, Math.min(0.6, Number(run.sleighBayWindDamp) || 0));
     const windScale = era === 1 ? 140 : era === 2 ? 220 : 240;
     const initialWind = Math.round((houses[0]?.weatherGust || 0) * windScale);
 
@@ -346,6 +360,7 @@ export function createClimaxController({
     manual = {
       run,
       era,
+      windDamp,
       elapsed: 0,
       hitStopUntil: 0,
       shakeTimer: 0,
@@ -379,6 +394,7 @@ export function createClimaxController({
       maxStreak: 0,
       wastedGifts: 0,
       bonusDrops: 0,
+      snowBounces: 0,
       pushCount: 0,
       pushActiveUntil: 0,
       pushCooldownUntil: 0,
@@ -505,7 +521,8 @@ export function createClimaxController({
     const st = getState();
     if (!m || !st) return;
     const bonusDrops = m.bonusDrops || 0;
-    const attempts = Math.max(m.hits, Math.max(0, m.dropsMade - bonusDrops), m.houses.length);
+    const snowBounces = m.snowBounces || 0;
+    const attempts = Math.max(m.hits, Math.max(0, m.dropsMade - bonusDrops - snowBounces), m.houses.length);
     const nextState = resolveChristmasEve(st, {
       mode: 'manual',
       hits: m.hits,
@@ -549,6 +566,7 @@ export function createClimaxController({
       h.chimneyX = h.x + h.chimneyOffset;
     }
 
+    const windDamp = Math.max(0, Math.min(0.6, Number(m.run?.sleighBayWindDamp ?? m.windDamp) || 0));
     const upcoming = m.houses.find((h) => h.x + h.w > m.sleighX - 20) || m.houses[m.houses.length - 1];
     const windScale = m.era === 1 ? 140 : m.era === 2 ? 220 : 260;
     let baseTargetWind = upcoming ? Math.round((upcoming.weatherGust || 0) * windScale) : 0;
@@ -563,7 +581,7 @@ export function createClimaxController({
       m.smokeGustActive = gustActive;
       m.smokeGustDir = gustDir;
       if (gustActive) {
-        baseTargetWind += gustDir * 32;
+        baseTargetWind += Math.round(gustDir * 32 * (1 - windDamp));
         if (gustIdx !== m.smokeGustIdx) {
           m.smokeGustIdx = gustIdx;
           const puffSource = upcoming || m.houses[0];
@@ -573,7 +591,7 @@ export function createClimaxController({
             m.particles.push({
               x: px0 + (k - 5) * 6,
               y: py0 - (k % 3) * 10,
-              vx: gustDir * (95 + (k % 4) * 26),
+              vx: gustDir * (95 + (k % 4) * 26) * (1 - windDamp),
               vy: -14 - (k % 3) * 8,
               size: 7 + (k % 3) * 2,
               kind: 'smoke',
@@ -589,10 +607,15 @@ export function createClimaxController({
     m.targetWind = baseTargetWind;
     m.wind += (m.targetWind - m.wind) * Math.min(1, dt * 2.4);
     if (m.sickWobble > 0) {
-      // Gentle sinusoidal vertical sway & slight wind wobble when Santa is sick (never slowing scroll!)
+      // Gentle sinusoidal vertical sway & slight wind wobble when Santa is sick (never slowing scroll or damped by sleigh bay!)
       m.sleighY = m.baseSleighY + Math.sin(m.elapsed * 3.1) * 9 * m.sickWobble;
       m.wind += Math.sin(m.elapsed * 2.2) * 18 * m.sickWobble * dt;
     }
+
+    const allDeliverableHit = () =>
+      Array.isArray(m.houses) &&
+      m.houses.length > 0 &&
+      m.houses.every((hh) => hh.verdict === 'coal' || hh.verdict === 'unread' || hh.hit);
 
     const remainingGifts = [];
     for (const g of m.gifts) {
@@ -677,8 +700,9 @@ export function createClimaxController({
             }
           } else {
             const isCoalGift = Boolean(g.isCoal || g.payloadType === 'coal');
-            if (!isCoalGift) {
-              // Spare gift into the chimney mouth of an already-hit house triggers BONUS CHEER (never wastes/penalizes accuracy)
+            if (!isCoalGift && !h.bonusClaimed) {
+              // Spare gift into the chimney mouth of an already-hit house triggers BONUS CHEER once per house
+              h.bonusClaimed = true;
               m.bonusDrops = (m.bonusDrops || 0) + 1;
               m.banners.push({
                 x: chimCx,
@@ -689,6 +713,18 @@ export function createClimaxController({
               });
               spawnParticles(m, chimCx, chimTopY, 'gold', 14);
               playDeliveryChime(m.streak);
+            } else if (!isCoalGift) {
+              // Repeat spare gift into an already-claimed chimney does not award extra morale or lower accuracy
+              m.snowBounces = (m.snowBounces || 0) + 1;
+              m.banners.push({
+                x: chimCx,
+                y: chimTopY - 26,
+                text: h.coalHit ? 'ALREADY SOOTED!' : 'ALREADY LIT!',
+                kind: h.coalHit ? 'coal' : 'hit',
+                life: 0.85,
+              });
+              spawnParticles(m, chimCx, chimTopY, h.coalHit ? 'soot' : 'gold', 6);
+              playClick();
             } else {
               m.banners.push({
                 x: chimCx,
@@ -712,8 +748,9 @@ export function createClimaxController({
         ) {
           resolved = true;
           const isCoalGift = Boolean(g.isCoal || g.payloadType === 'coal');
-          if (h.hit && !isCoalGift) {
-            // Wide roof hit on an already-hit house: harmless snow bounce (chimney-only for BONUS CHEER!)
+          if ((h.hit || allDeliverableHit()) && !isCoalGift) {
+            // Wide roof hit on an already-hit house, or harmless extra miss once all deliverable houses are hit
+            m.snowBounces = (m.snowBounces || 0) + 1;
             spawnParticles(m, g.x, g.y, 'snow', 6);
             m.banners.push({
               x: g.x,
@@ -742,18 +779,31 @@ export function createClimaxController({
 
       if (!resolved && g.y >= m.groundY - 4) {
         resolved = true;
-        m.streak = 0;
-        m.wastedGifts += 1;
-        spawnParticles(m, g.x, m.groundY - 4, 'snow', 10);
-        m.banners.push({
-          x: g.x,
-          y: m.groundY - 28,
-          text: 'MISSED!',
-          kind: 'miss',
-          life: 0.9,
-        });
-        playSnowCrunch();
-        playDeliveryChime(false);
+        if (allDeliverableHit()) {
+          m.snowBounces = (m.snowBounces || 0) + 1;
+          spawnParticles(m, g.x, m.groundY - 4, 'snow', 6);
+          m.banners.push({
+            x: g.x,
+            y: m.groundY - 28,
+            text: 'SNOW BOUNCE',
+            kind: 'hit',
+            life: 0.75,
+          });
+          playSnowCrunch();
+        } else {
+          m.streak = 0;
+          m.wastedGifts += 1;
+          spawnParticles(m, g.x, m.groundY - 4, 'snow', 10);
+          m.banners.push({
+            x: g.x,
+            y: m.groundY - 28,
+            text: 'MISSED!',
+            kind: 'miss',
+            life: 0.9,
+          });
+          playSnowCrunch();
+          playDeliveryChime(false);
+        }
       }
 
       if (!resolved) {
@@ -994,6 +1044,15 @@ export function createClimaxController({
         shakeY = Math.round(Math.cos(m.elapsed * 78) * mag);
       }
       const isSpotted = m.elapsed < (m.spottedFlashUntil ?? -1);
+      const nextDropCoal = isNextDropCoal(m);
+      const dropKey = formatPrompt('drop');
+      const isGamepad = getActiveInputDevice() === 'gamepad';
+      const dropVerb = isGamepad ? `PRESS ${dropKey}` : `PRESS ${dropKey} OR CLICK`;
+      const dropPrompt = nextDropCoal
+        ? `${dropVerb} TO DROP COAL!`
+        : m.giftsLeft > 0
+          ? `${dropVerb} TO DROP GIFT`
+          : 'SACK EMPTY — GLIDING HOME!';
       drawManualClimaxRun(
         ctx,
         { x: 0, y: 0, w: canvasEl.width, h: canvasEl.height },
@@ -1008,7 +1067,8 @@ export function createClimaxController({
           gravity: m.gravity,
           dropInitVx: Number(m.dropInitVx) || 0,
           dropInitVy: m.dropInitVy || 95,
-          nextDropCoal: isNextDropCoal(m),
+          nextDropCoal,
+          dropPrompt,
           reindeer: st?.upgrades.includes('twin_runner_sleigh') ? 4 : 3,
           pushed,
           smokeGustActive: Boolean(m.smokeGustActive),

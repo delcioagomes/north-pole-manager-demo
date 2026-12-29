@@ -1678,13 +1678,30 @@ function drawMiniKidPortrait(ctx, x, y, size, pal, seedStr, senderStr = '') {
   }
 }
 
-function drawWaxSeal(ctx, cx, cy, pal, isNice, progress = 1) {
-  const p = Math.max(0, Math.min(1, progress));
-  // Heavy physical slam overshoot
-  const scale = p < 0.35 ? 1.55 - (p / 0.35) * 0.65 : 0.9 + Math.sin(Math.min(1, (p - 0.35) / 0.65) * Math.PI * 0.5) * 0.1;
+function drawWaxSeal(ctx, cx, cy, pal, isNice, progress = 1, reducedMotion = false) {
+  const p = reducedMotion ? 1 : Math.max(0, Math.min(1, progress));
+  // Heavy physical slam overshoot (crisp settled seal under reduced motion)
+  const scale = reducedMotion
+    ? 1
+    : p < 0.35
+      ? 1.55 - (p / 0.35) * 0.65
+      : 0.9 + Math.sin(Math.min(1, (p - 0.35) / 0.65) * Math.PI * 0.5) * 0.1;
   const r = i(26 * scale);
   const sealFill = isNice ? pal.pine : pal.crimson;
   const sealHi = isNice ? pal.gold : pal.crimsonBright;
+
+  // Brief impact ring on fresh slam (skipped under reduced motion)
+  if (!reducedMotion && p < 0.45) {
+    const ringAlpha = (1 - p / 0.45) * 0.45;
+    const ringR = r + 6 + i(p * 20);
+    ctx.save();
+    ctx.globalAlpha = ringAlpha;
+    px(ctx, cx - ringR, cy - ringR, ringR * 2, 2, sealHi);
+    px(ctx, cx - ringR, cy + ringR - 2, ringR * 2, 2, sealHi);
+    px(ctx, cx - ringR, cy - ringR, 2, ringR * 2, sealHi);
+    px(ctx, cx + ringR - 2, cy - ringR, 2, ringR * 2, sealHi);
+    ctx.restore();
+  }
 
   // Pixel ink / wax splatters around seal
   const splats = [
@@ -1726,16 +1743,54 @@ function wrapLines(ctx, text, maxW, maxLines = 4) {
   return lines;
 }
 
+function resolveDeskFamilyMemory(letter, stampAnim, opts) {
+  const candidate =
+    opts?.letterMemory ??
+    letter?.letterMemory ??
+    stampAnim?.letterMemory ??
+    letter?.familyMemory ??
+    null;
+  if (!candidate || typeof candidate !== 'object') return null;
+
+  // Direct entry shape: { niceCount, coalCount }
+  if (
+    Object.prototype.hasOwnProperty.call(candidate, 'niceCount') ||
+    Object.prototype.hasOwnProperty.call(candidate, 'coalCount')
+  ) {
+    return candidate;
+  }
+
+  // Map shape: { [familyName]: { niceCount, coalCount } }
+  const familyKey =
+    letter?.family ||
+    (typeof letter?.region === 'string'
+      ? letter.region.replace(/\s+House$/i, '').trim()
+      : '');
+  if (!familyKey) return null;
+  if (candidate[familyKey] && typeof candidate[familyKey] === 'object') {
+    return candidate[familyKey];
+  }
+  const lower = String(familyKey).toLowerCase();
+  for (const [k, v] of Object.entries(candidate)) {
+    if (String(k).toLowerCase() === lower && v && typeof v === 'object') return v;
+  }
+  return null;
+}
+
 /**
  * Draws a Papers, Please-style oak desk parchment letter with a tiny pixel-art
- * child portrait, wish & deed details, and animated physical WAX SEAL STAMP.
+ * child portrait, wish & deed details, optional family-memory stamp badge,
+ * and animated physical WAX SEAL STAMP.
+ * Optional `opts` supports `{ letterMemory, reducedMotion }` while remaining
+ * 100% backwards-compatible with 5-arg callers.
  */
-export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = null) {
+export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = null, opts = null) {
   const pal = getPalette(palOrKey);
   const rx = i(rect?.x ?? 0);
   const ry = i(rect?.y ?? 0);
   const rw = i(rect?.w ?? ctx.canvas.width);
   const rh = i(rect?.h ?? ctx.canvas.height);
+  const reducedMotion = isReducedMotionActive(opts?.reducedMotion ?? stampAnim?.reducedMotion);
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
@@ -1743,9 +1798,9 @@ export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = nul
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
-  // Wax Seal Stamp Slam micro screen-shake (5px damped decay over 180ms)
+  // Wax Seal Stamp Slam micro screen-shake (5px damped decay over 180ms; suppressed under reduced motion)
   let shakeX = 0, shakeY = 0;
-  if (stampAnim) {
+  if (stampAnim && !reducedMotion) {
     if (typeof stampAnim.shakeElapsedSec === 'number') {
       const dur = stampAnim.shakeDuration || 0.18;
       if (stampAnim.shakeElapsedSec >= 0 && stampAnim.shakeElapsedSec < dur) {
@@ -1848,12 +1903,46 @@ export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = nul
     }
   }
 
+  // Optional diegetic family-history stamp badge inside header/margin (never overlaps body or Elf Note)
+  let fullRowBadgeBottom = 0;
+  const famMem = resolveDeskFamilyMemory(letter, stampAnim, opts);
+  const memNice = famMem ? Math.max(0, Math.floor(Number(famMem.niceCount) || 0)) : 0;
+  const memCoal = famMem ? Math.max(0, Math.floor(Number(famMem.coalCount) || 0)) : 0;
+  if (memNice + memCoal >= 1) {
+    const memLabel = `Family: ${memNice} Nice · ${memCoal} Coal`;
+    ctx.font = 'bold 14px monospace';
+    const badgePadX = 8;
+    const badgeW = Math.min(pw - (bigDesk ? 44 : 26), Math.ceil(ctx.measureText(memLabel).width) + badgePadX * 2);
+    const badgeH = 22;
+    const fitsHeader = badgeW <= headerMaxW;
+    const badgeX = fitsHeader ? textX : px0 + (bigDesk ? 22 : 14);
+    const badgeY = fitsHeader
+      ? headerY + (bigDesk ? 4 : 2)
+      : Math.max(py0 + portSize + (bigDesk ? 12 : 8), headerY + (bigDesk ? 4 : 2));
+
+    // Tactile muted parchment stamp tag with dark ink
+    px(ctx, badgeX + 1, badgeY + 1, badgeW, badgeH, pal.woodDark);
+    box(ctx, badgeX, badgeY, badgeW, badgeH, pal.parchmentShade, pal.woodDark, 2);
+    px(ctx, badgeX + 2, badgeY + 2, badgeW - 4, 1, pal.parchment);
+    ctx.fillStyle = pal.ink;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(memLabel, badgeX + badgePadX, badgeY + i(badgeH * 0.5) + 1);
+    ctx.textBaseline = 'top';
+
+    if (fitsHeader) {
+      headerY = badgeY + badgeH + (bigDesk ? 4 : 2);
+    } else {
+      fullRowBadgeBottom = badgeY + badgeH + (bigDesk ? 8 : 6);
+    }
+  }
+
   // Letter body text (full wrap, zero truncation)
   ctx.font = bigDesk ? '19px monospace' : '14px monospace';
   ctx.fillStyle = pal.ink;
   const body = letter.text || letter.body || 'Dear Santa, I shared my scarf with my sister and fed the stray dog.';
   const lineStep = bigDesk ? 26 : 18;
-  const bodyStartY = Math.max(py0 + portSize + (bigDesk ? 28 : 18), headerY + (bigDesk ? 10 : 6));
+  const bodyStartY = Math.max(py0 + portSize + (bigDesk ? 28 : 18), headerY + (bigDesk ? 10 : 6), fullRowBadgeBottom);
   const lines = wrapLines(ctx, body, pw - (bigDesk ? 44 : 26), 6);
   lines.forEach((line, idx) => {
     ctx.fillText(line, px0 + (bigDesk ? 22 : 14), bodyStartY + idx * lineStep);
@@ -1880,8 +1969,8 @@ export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = nul
   const decision = stampAnim?.decision || letter.decision;
   if (decision) {
     const isNice = String(decision).toLowerCase() !== 'coal' && String(decision).toLowerCase() !== 'naughty';
-    const progress = stampAnim ? (stampAnim.progress ?? 1) : 1;
-    drawWaxSeal(ctx, px0 + pw - (bigDesk ? 68 : 42), py0 + ph - (bigDesk ? 64 : 38), pal, isNice, progress);
+    const progress = reducedMotion ? 1 : (stampAnim ? (stampAnim.progress ?? 1) : 1);
+    drawWaxSeal(ctx, px0 + pw - (bigDesk ? 68 : 42), py0 + ph - (bigDesk ? 64 : 38), pal, isNice, progress, reducedMotion);
   }
 
   ctx.restore();
@@ -3197,11 +3286,13 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   }
 
   // Subtle drop prompt in top-center
-  const promptText = nextDropCoal
-    ? 'PRESS [SPACE] OR CLICK TO DROP COAL!'
-    : giftsLeft > 0
-      ? 'PRESS [SPACE] OR CLICK TO DROP GIFT'
-      : 'SACK EMPTY — GLIDING HOME!';
+  const promptText =
+    manualState.dropPrompt ||
+    (nextDropCoal
+      ? 'PRESS [SPACE] OR CLICK TO DROP COAL!'
+      : giftsLeft > 0
+        ? 'PRESS [SPACE] OR CLICK TO DROP GIFT'
+        : 'SACK EMPTY — GLIDING HOME!');
   ctx.font = 'bold 14px monospace';
   const ptw = Math.ceil(ctx.measureText(promptText).width) + 20;
   bevelBox(ctx, rx + i(rw / 2) - i(ptw / 2), ry + 12, ptw, 28, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
@@ -3213,11 +3304,26 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     'center'
   );
 
-  // Live SPARE BONUS badge when all unvisited deliverable houses ahead are already hit (or none remain) and giftsLeft > 0
+  // Live SPARE BONUS badge when all unvisited deliverable houses ahead are already hit,
+  // and at least one chimney is still within/ahead of the ballistic drop window (never bait empty snow drops!)
   const hasUnhitAhead = houses.some(
     (h) => !h.hit && h.verdict !== 'unread' && rx + i(h.chimneyX + h.chimneyW) >= sleighX - 40
   );
-  if (giftsLeft > 0 && !hasUnhitAhead && !manualState.finished) {
+  const dropX0Spare = sleighX - 4;
+  const dropY0Spare = sleighY + 12;
+  const initVxSpare = Number(manualState.dropInitVx ?? 0);
+  const initVySpare = Number(manualState.dropInitVy ?? 95);
+  const hasChimneyInDropWindow = houses.some((h) => {
+    if (h.verdict === 'unread' || h.bonusClaimed) return false;
+    const hChimY = groundY - i(h.h) - 22 - i(h.chimneyH) + 10;
+    const hDy = Math.max(8, hChimY - dropY0Spare);
+    const hDt = (-initVySpare + Math.sqrt(Math.max(0, initVySpare * initVySpare + 2 * gravity * hDy))) / Math.max(1, gravity);
+    const hImpactX = dropX0Spare + (initVxSpare + wind * 0.35) * hDt;
+    const hChimCxAtImpact = rx + i(h.chimneyX) + i(h.chimneyW) * 0.5 - scrollSpeed * hDt;
+    const hitHalfW = Math.max(28, i(h.chimneyW) * 0.5 + 10);
+    return hChimCxAtImpact + hitHalfW >= hImpactX;
+  });
+  if (giftsLeft > 0 && !hasUnhitAhead && hasChimneyInDropWindow && !manualState.finished) {
     const spareText = `SPARE BONUS (+${giftsLeft})`;
     ctx.font = 'bold 14px monospace';
     const stw = Math.ceil(ctx.measureText(spareText).width) + 20;
@@ -3518,14 +3624,20 @@ const DEFAULT_WORLD_REGIONS = [
  * Draws a crisp 16-bit Carmen Sandiego pixel world map:
  * - Deep winter ocean with stepped lat/lon gridlines & compass rose
  * - Stylized pixel continents & Arctic ice cap with glowing North Pole hub
- * - Animated dotted sleigh flight arcs & pulsing country pins colored by Belief/Mall pressure
+ * - Animated dashed golden sleigh-route arc & sparkles to focused region
+ * - Era 4 pulsing Mall Pressure heat rings (>= 40) & warm gold focus halo
  */
-export function drawWorldMap(ctx, rect, palOrKey, regions = null, selectedId = null, time = 0) {
+export function drawWorldMap(ctx, rect, palOrKey, regions = null, selectedId = null, time = 0, opts = null) {
   const pal = getPalette(palOrKey);
   const rx = i(rect?.x ?? 0);
   const ry = i(rect?.y ?? 0);
   const rw = i(rect?.w ?? ctx.canvas.width);
   const rh = i(rect?.h ?? ctx.canvas.height);
+  const focusRegionId = selectedId != null ? selectedId : (opts?.focusRegionId ?? null);
+  const reducedMotion = isReducedMotionActive(opts?.reducedMotion);
+  const era = opts?.era != null
+    ? Math.max(1, Math.min(4, Math.round(Number(opts.era) || 1)))
+    : lastKnownEra;
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
@@ -3595,7 +3707,7 @@ export function drawWorldMap(ctx, rect, palOrKey, regions = null, selectedId = n
   const hubX = rx + i(rw * 0.5);
   const hubY = ry + i(rh * 0.11);
 
-  // 4. Dotted Sleigh Flight Arcs & Pulsing Country Pins
+  // 4. Sleigh Flight Arcs, Mall Pressure Heat Rings & Pulsing Country Pins
   const list = Array.isArray(regions) && regions.length > 0 ? regions : DEFAULT_WORLD_REGIONS;
   const resolvedPins = list.map((reg, idx) => {
     const pxPos = reg.x <= 1 ? rx + i(rw * reg.x) : rx + i(reg.x);
@@ -3603,25 +3715,101 @@ export function drawWorldMap(ctx, rect, palOrKey, regions = null, selectedId = n
     return { ...reg, px: pxPos, py: pyPos, idx };
   });
 
-  // Draw animated dotted flight arcs from North Pole Hub to each region
+  // Helper: evaluate quadratic Bezier curve from North Pole Hub to a pin
+  const getArcPoint = (ctrlX, ctrlY, endX, endY, t) => {
+    const u = 1 - t;
+    return {
+      x: u * u * hubX + 2 * u * t * ctrlX + t * t * endX,
+      y: u * u * hubY + 2 * u * t * ctrlY + t * t * endY,
+    };
+  };
+
+  // Draw subtle dotted arcs for non-focused regions first
+  let selectedPin = null;
   for (const pin of resolvedPins) {
-    const isSel = selectedId != null && pin.id === selectedId;
+    const isSel = focusRegionId != null && pin.id === focusRegionId;
+    if (isSel) {
+      selectedPin = pin;
+      continue;
+    }
     const steps = 14;
-    const march = Math.floor(time * 6) % 3;
+    const march = reducedMotion ? 0 : Math.floor(time * 6) % 3;
     for (let s = 1; s < steps; s++) {
-      if (!isSel && (s + march) % 2 !== 0) continue;
+      if ((s + march) % 2 !== 0) continue;
       const t = s / steps;
       const ax = hubX + (pin.px - hubX) * t;
       const arcLift = Math.sin(t * Math.PI) * Math.min(34, rh * 0.12);
       const ay = hubY + (pin.py - hubY) * t - arcLift;
-      const dotSz = isSel ? 3 : 2;
-      px(ctx, ax - 1, ay - 1, dotSz + 2, dotSz + 2, pal.outline);
-      px(ctx, ax, ay, dotSz, dotSz, isSel ? pal.gold : pal.parchment);
+      px(ctx, ax - 1, ay - 1, 4, 4, pal.outline);
+      px(ctx, ax, ay, 2, 2, pal.parchment);
+    }
+  }
+
+  // Draw crisp animated dashed golden sleigh-route arc to the focused region pin
+  if (selectedPin) {
+    const dx = selectedPin.px - hubX;
+    const ctrlX = (hubX + selectedPin.px) * 0.5 + (Math.abs(dx) < rw * 0.12 ? (dx >= 0 ? rw * 0.08 : -rw * 0.08) : dx * 0.10);
+    const ctrlY = Math.max(ry + 6, Math.min(hubY, selectedPin.py) - Math.min(48, Math.max(20, rh * 0.13)));
+    const dashOffset = reducedMotion ? 0 : -(time * 28);
+
+    if (typeof ctx.quadraticCurveTo === 'function' && typeof ctx.stroke === 'function') {
+      ctx.save();
+      ctx.lineCap = 'butt';
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([8, 6]);
+      if ('lineDashOffset' in ctx) ctx.lineDashOffset = dashOffset;
+
+      // Dark espresso backing for crisp contrast over snow & ocean
+      ctx.beginPath();
+      ctx.moveTo(hubX, hubY);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, selectedPin.px, selectedPin.py);
+      ctx.strokeStyle = pal.outline;
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      // Golden dashed sleigh-route arc
+      ctx.beginPath();
+      ctx.moveTo(hubX, hubY);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, selectedPin.px, selectedPin.py);
+      ctx.strokeStyle = pal.gold;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+      ctx.restore();
+    } else {
+      // Minimal canvas mock fallback using crisp integer dashes
+      const steps = 22;
+      const march = reducedMotion ? 0 : Math.floor(time * 8) % 3;
+      for (let s = 1; s < steps; s++) {
+        if ((s + march) % 3 === 0) continue;
+        const pt = getArcPoint(ctrlX, ctrlY, selectedPin.px, selectedPin.py, s / steps);
+        px(ctx, pt.x - 2, pt.y - 2, 5, 5, pal.outline);
+        px(ctx, pt.x - 1, pt.y - 1, 3, 3, pal.gold);
+      }
+    }
+
+    // Subtle moving sparkle dots gliding along the focused sleigh-route arc
+    if (!reducedMotion) {
+      const sparkleCount = 3;
+      for (let k = 0; k < sparkleCount; k++) {
+        const spT = 0.08 + ((time * 0.36 + k / sparkleCount) % 1) * 0.84;
+        const pt = getArcPoint(ctrlX, ctrlY, selectedPin.px, selectedPin.py, spT);
+        const sx = i(pt.x);
+        const sy = i(pt.y);
+        const glint = Math.sin(time * 10 + k * 2.1) > 0;
+        px(ctx, sx - 2, sy - 2, 5, 5, pal.outline);
+        px(ctx, sx - 1, sy - 1, 3, 3, glint ? pal.parchment : pal.gold);
+        if (glint) {
+          px(ctx, sx, sy - 4, 1, 9, pal.gold);
+          px(ctx, sx - 4, sy, 9, 1, pal.gold);
+          px(ctx, sx, sy, 1, 1, pal.parchment);
+        }
+      }
     }
   }
 
   // North Pole Beacon Star
-  const hubPulse = Math.floor(time * 4) % 2 === 0;
+  const hubPulse = reducedMotion ? true : Math.floor(time * 4) % 2 === 0;
   box(ctx, hubX - 7, hubY - 7, 14, 14, pal.crimson, pal.outline, 2);
   px(ctx, hubX - 3, hubY - 3, 6, 6, hubPulse ? pal.gold : pal.parchment);
   px(ctx, hubX - 1, hubY - 11, 2, 4, pal.gold);
@@ -3629,20 +3817,90 @@ export function drawWorldMap(ctx, rect, palOrKey, regions = null, selectedId = n
   px(ctx, hubX - 11, hubY - 1, 4, 2, pal.gold);
   px(ctx, hubX + 7, hubY - 1, 4, 2, pal.gold);
 
+  // Subtle pulsing Mall Pressure heat rings (Era 4 only, mallPressure >= 40)
+  if (era >= 4) {
+    for (const pin of resolvedPins) {
+      const mall = Number(pin.mallPressure ?? 0);
+      if (mall < 40) continue;
+      const pressureRatio = Math.max(0, Math.min(1, (mall - 40) / 60));
+      const ringCount = 2;
+      for (let rIdx = 0; rIdx < ringCount; rIdx++) {
+        const phase = reducedMotion ? (rIdx === 0 ? 0.35 : 0.72) : (time * (0.75 + pressureRatio * 0.45) + rIdx * 0.5 + pin.idx * 0.23) % 1;
+        const radius = i(11 + phase * (13 + pressureRatio * 10));
+        const alpha = reducedMotion
+          ? (rIdx === 0 ? 0.42 : 0.24)
+          : Math.max(0.08, (1 - phase) * (0.42 + pressureRatio * 0.24));
+        const ringCol = mall >= 70 ? pal.crimsonBright : (rIdx === 0 ? pal.crimsonBright : pal.ember);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        if (typeof ctx.arc === 'function' && typeof ctx.stroke === 'function') {
+          ctx.beginPath();
+          ctx.arc(pin.px, pin.py, radius, 0, Math.PI * 2);
+          ctx.strokeStyle = ringCol;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        } else {
+          px(ctx, pin.px - radius, pin.py - radius, radius * 2, 2, ringCol);
+          px(ctx, pin.px - radius, pin.py + radius - 2, radius * 2, 2, ringCol);
+          px(ctx, pin.px - radius, pin.py - radius, 2, radius * 2, ringCol);
+          px(ctx, pin.px + radius - 2, pin.py - radius, 2, radius * 2, ringCol);
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  // Warm gold halo around the active focused region pin
+  if (selectedPin) {
+    const haloPulse = reducedMotion ? 0 : Math.sin(time * 3.8) * 2;
+    const outerR = i(16 + haloPulse);
+    const innerR = 12;
+    ctx.save();
+    if (typeof ctx.arc === 'function' && typeof ctx.stroke === 'function') {
+      ctx.globalAlpha = 0.28;
+      ctx.beginPath();
+      ctx.arc(selectedPin.px, selectedPin.py, outerR + 3, 0, Math.PI * 2);
+      ctx.fillStyle = pal.gold;
+      ctx.fill();
+
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.arc(selectedPin.px, selectedPin.py, outerR, 0, Math.PI * 2);
+      ctx.strokeStyle = pal.gold;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.arc(selectedPin.px, selectedPin.py, innerR, 0, Math.PI * 2);
+      ctx.strokeStyle = pal.parchment;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      ctx.globalAlpha = 0.28;
+      px(ctx, selectedPin.px - outerR, selectedPin.py - outerR, outerR * 2, outerR * 2, pal.gold);
+      ctx.globalAlpha = 0.85;
+      px(ctx, selectedPin.px - outerR, selectedPin.py - outerR, outerR * 2, 2, pal.gold);
+      px(ctx, selectedPin.px - outerR, selectedPin.py + outerR - 2, outerR * 2, 2, pal.gold);
+      px(ctx, selectedPin.px - outerR, selectedPin.py - outerR, 2, outerR * 2, pal.gold);
+      px(ctx, selectedPin.px + outerR - 2, selectedPin.py - outerR, 2, outerR * 2, pal.gold);
+    }
+    ctx.restore();
+  }
+
   // Country Pins colored by Belief / Mall Pressure
-  let selectedPin = null;
   for (const pin of resolvedPins) {
     const belief = Number(pin.belief ?? 55);
     const mall = Number(pin.mallPressure ?? 0);
-    const isSel = selectedId != null && pin.id === selectedId;
-    if (isSel) selectedPin = pin;
+    const isSel = selectedPin != null && pin.id === selectedPin.id;
 
     let pinCol = pal.gold;
     if (mall >= 60 || belief > 75) pinCol = pal.crimsonBright;
     else if (belief < 35) pinCol = pal.skyMid;
     else if (belief >= 45 && belief <= 70) pinCol = pal.gold;
 
-    const pulse = (Math.floor(time * 4 + pin.idx) % 2 === 0);
+    const pulse = reducedMotion ? false : (Math.floor(time * 4 + pin.idx) % 2 === 0);
     if (isSel || pulse) {
       const r = isSel ? 11 : 8;
       px(ctx, pin.px - r, pin.py - r, r * 2, 2, isSel ? pal.gold : pinCol);

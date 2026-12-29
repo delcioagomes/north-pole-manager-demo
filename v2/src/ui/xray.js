@@ -4,6 +4,8 @@
 import {
   forecastHearthRange,
   evaluateDynastyLegacy,
+  computeTotalFoodUpkeep,
+  sanitizeStats,
 } from '../sim/sim.js';
 
 import {
@@ -11,7 +13,6 @@ import {
   DELIVERY_MODES,
   UPGRADES,
   TOY_TIERS,
-  HQ_ROOM_SIZES,
 } from '../sim/data.js';
 
 import { getPalette } from '../art/palette.js';
@@ -202,40 +203,38 @@ export function renderXrayLedger(container, st, paletteKey) {
   const diff = resolveDifficulty(st.difficulty);
   const forecast = forecastHearthRange(st);
   const mode = DELIVERY_MODES[st.preFlight.deliveryMode] || DELIVERY_MODES.solo;
-  const santaFoodNeed = 2;
-  const crewRawUpkeep = st.helpers.reduce((s, h) => s + h.upkeep, 0) * diff.elfUpkeepMod;
-  const upgradeFoodDelta = UPGRADES.reduce(
-    (s, u) =>
-      st.upgrades.includes(u.id) && u.effects?.upkeepFoodDelta ? s + u.effects.upkeepFoodDelta : s,
-    0
-  );
-  let messHallFoodSave = 0;
-  const hqGrid = st.hq?.grid;
-  if (Array.isArray(hqGrid)) {
-    for (const rowArr of hqGrid) {
-      if (!Array.isArray(rowArr)) continue;
-      for (const cell of rowArr) {
-        if (!cell || cell.status !== 'built' || cell.type !== 'mess_hall') continue;
-        const lvl = Math.max(1, Math.min(3, Math.floor(Number(cell.level) || 1)));
-        const sz = HQ_ROOM_SIZES[cell.size] ? cell.size : 'small';
-        const sizeTier = sz === 'large' ? 3 : sz === 'medium' ? 2 : 1;
-        messHallFoodSave += Math.min(3, Math.ceil((sizeTier + lvl - 1) / 2));
-      }
-    }
-  }
-  const totalUpkeep = Math.max(
-    santaFoodNeed,
-    Math.round(crewRawUpkeep + upgradeFoodDelta - messHallFoodSave) + santaFoodNeed
-  );
-  const upkeepDetailParts = [`Santa ${santaFoodNeed}`, `Crew ${Math.round(crewRawUpkeep * 10) / 10}`];
+  const {
+    total: totalUpkeep,
+    santa: santaFoodNeed,
+    crew: crewUpkeep,
+    upgrades: upgradeFoodDelta,
+    messHallSave,
+  } = computeTotalFoodUpkeep(st);
+  const upkeepDetailParts = [`Santa ${santaFoodNeed}`, `Crew ${crewUpkeep}`];
   if (upgradeFoodDelta !== 0) upkeepDetailParts.push(`Upgrades ${formatSignedDelta(upgradeFoodDelta)}`);
-  if (messHallFoodSave > 0) upkeepDetailParts.push(`Mess Hall -${messHallFoodSave}`);
+  if (messHallSave > 0) upkeepDetailParts.push(`Mess Hall -${messHallSave}`);
+  const dynastyStats = sanitizeStats(st.stats);
+  const dynastyStatsHtml = `
+    <div class="xray-card xray-dynasty-stats-card" role="region" aria-label="Dynasty Stats">
+      <h3>DYNASTY STATS (LIFETIME LEDGER)</h3>
+      <div style="display:flex; flex-wrap:wrap; gap:6px 16px; font-size:14px;">
+        <span>Gifts Delivered: <strong>${dynastyStats.totalGiftsDelivered}</strong></span>
+        <span>Letters Judged: <strong>${dynastyStats.totalLettersJudged}</strong></span>
+        <span>Peak Streak: <strong>x${dynastyStats.peakStreak}</strong></span>
+        <span>Rooms Built: <strong>${dynastyStats.totalRoomsBuilt}</strong></span>
+        <span>Walkouts Survived: <strong>${dynastyStats.walkoutsSurvived}</strong></span>
+      </div>
+    </div>`;
   const annualEv = st?.annualEvent?.name ? st.annualEvent : null;
+  const activeEvChoice =
+    annualEv && st?.annualEventChoiceId && Array.isArray(annualEv.choices)
+      ? annualEv.choices.find((c) => c.id === st.annualEventChoiceId) || null
+      : null;
   const annualEventCardHtml = annualEv
     ? `
     <div class="xray-card xray-event-card" style="border-color:var(--npm-gold); background:var(--npm-woodDark); color:var(--npm-parchment);">
-      <h3 style="color:var(--npm-gold); border-bottom-color:rgba(255,217,102,0.4);">ACTIVE WINTER EVENT · ${esc(annualEv.name)}</h3>
-      <div>${esc(annualEv.summary || 'Seasonal conditions are active this winter.')}</div>
+      <h3 style="color:var(--npm-gold); border-bottom-color:rgba(255,217,102,0.4);">ACTIVE WINTER EVENT · ${esc(annualEv.name)}${activeEvChoice ? ` · ${esc(activeEvChoice.label)}` : ''}</h3>
+      <div>${esc(activeEvChoice ? activeEvChoice.summary || annualEv.summary || 'Seasonal conditions are active this winter.' : annualEv.summary || 'Seasonal conditions are active this winter.')}</div>
     </div>`
     : '';
   const lastG = st.lastReport ? st.lastReport.G.toFixed(2) : 'N/A';
@@ -348,6 +347,8 @@ export function renderXrayLedger(container, st, paletteKey) {
     </div>
 
     ${legacyBannerHtml}
+
+    ${dynastyStatsHtml}
 
     <div class="xray-chart-wrap">
       <div class="panel-heading">HISTORICAL BELIEF LEDGER (${st.history.length} WINTER${st.history.length === 1 ? '' : 'S'})</div>

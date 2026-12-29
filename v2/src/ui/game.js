@@ -40,6 +40,8 @@ import {
   tradeResource,
   applyWeddingChoice,
   applyHandoffChoice,
+  applyWinterEventChoice,
+  isGuildWalkout,
   mulberry32,
 } from '../sim/sim.js';
 
@@ -89,6 +91,9 @@ import {
   playBarterClink,
   playGrumble,
   playWeddingBells,
+  playEventChime,
+  playParchmentFlip,
+  playWalkoutHorn,
 } from '../audio/sfx.js';
 
 import { createToybenchController } from './toybench.js';
@@ -202,6 +207,7 @@ const app = {
   milestoneOpenedAt: 0,
   milestoneChoiceApplied: false,
   milestoneData: null,
+  wasGuildWalkout: false,
   hqDrawerTab: 'room', // 'room' | 'elves' | 'toys'
   selectedBuildSize: 'small', // 'small' | 'medium' | 'large'
   editingElfId: null,
@@ -475,6 +481,7 @@ const menuCtrl = createMenuController({
     }
   },
   isHubScreen: () => app.screen === 'hub',
+  isHelpOpen: () => !modalHelp?.classList.contains('hidden'),
   onStartState: (nextState, bark, slotIndex) => {
     if (Number.isInteger(slotIndex) && slotIndex >= 0 && slotIndex < 3) {
       app.activeSaveSlot = slotIndex;
@@ -503,6 +510,7 @@ const menuCtrl = createMenuController({
     app.hqHovered = null;
     app.hqCamera = { zoom: 1.0, panX: 0, panY: 0 };
     app.santaActor = { row: 1, col: 1, targetRow: 1, targetCol: 1, walking: false };
+    app.wasGuildWalkout = isGuildWalkout(nextState);
     app.bark = bark;
     showScreen('hub');
   },
@@ -560,6 +568,58 @@ function bindQuickBarterButtons(container) {
     });
   });
 }
+
+function getGuildWalkoutBannerHtml(st) {
+  if (!isGuildWalkout(st)) return '';
+  return `<div class="guild-walkout-banner" role="alert"><strong>ELF WALKOUT ACTIVE (-6 gifts, -3 Belief)</strong> — Enact Fair Elf Charter!</div>`;
+}
+
+function checkWalkoutTransition(st) {
+  const active = isGuildWalkout(st);
+  if (active && !app.wasGuildWalkout) {
+    unlockAudio();
+    playWalkoutHorn();
+  }
+  app.wasGuildWalkout = active;
+  return active;
+}
+
+function formatEventEffectShort(effects) {
+  if (!effects || typeof effects !== 'object') return '';
+  const parts = [];
+  if (typeof effects.woodDelta === 'number' && effects.woodDelta !== 0) {
+    parts.push(`${effects.woodDelta > 0 ? '+' : ''}${effects.woodDelta} Wood`);
+  }
+  if (typeof effects.foodDelta === 'number' && effects.foodDelta !== 0) {
+    parts.push(`${effects.foodDelta > 0 ? '+' : ''}${effects.foodDelta} Food`);
+  }
+  if (typeof effects.beliefDelta === 'number' && effects.beliefDelta !== 0) {
+    parts.push(`${effects.beliefDelta > 0 ? '+' : ''}${effects.beliefDelta} Belief`);
+  }
+  if (typeof effects.moraleDelta === 'number' && effects.moraleDelta !== 0) {
+    parts.push(`${effects.moraleDelta > 0 ? '+' : ''}${effects.moraleDelta} Morale`);
+  }
+  if (typeof effects.mallDelta === 'number' && effects.mallDelta !== 0) {
+    parts.push(`${effects.mallDelta > 0 ? '+' : ''}${effects.mallDelta}% Mall`);
+  }
+  if (typeof effects.craftMult === 'number' && effects.craftMult !== 1) {
+    const pct = Math.round((effects.craftMult - 1) * 100);
+    if (pct !== 0) parts.push(`${pct > 0 ? '+' : ''}${pct}% Craft`);
+  }
+  if (typeof effects.demandMod === 'number' && effects.demandMod !== 0) {
+    const pct = Math.round(effects.demandMod * 100);
+    if (pct !== 0) parts.push(`${pct > 0 ? '+' : ''}${pct}% Demand`);
+  }
+  return parts.join(', ');
+}
+
+const WORLD_REGION_PERK_PILLS = {
+  nordic: 'Nordic +2.5 Belief',
+  alpine: 'Alpine +3 Wood',
+  newyork: 'New York -10% Mall',
+  rio: 'Rio +15% Speed',
+  tokyo: 'Tokyo +6% Polish',
+};
 
 export function getActiveYearSteps(state) {
   if (!state || state.year <= 1) {
@@ -1050,6 +1110,7 @@ function renderHub() {
   if (!st) return;
 
   if (st.era >= 2) markDawnCleared();
+  checkWalkoutTransition(st);
   syncPaletteForScreen();
   ensureValidActiveStep(st);
 
@@ -1761,12 +1822,39 @@ function patchHqContextDrawer(rightSlot, st) {
     : '';
 
   const annualEv = st?.year >= 2 && st?.annualEvent?.name ? st.annualEvent : null;
-  const seasonalBannerHtml = annualEv
-    ? `<div class="seasonal-event-banner" role="status" title="${esc(annualEv.summary || '')}"><strong>${esc(annualEv.name)}:</strong> ${esc(annualEv.summary || '')}</div>`
-    : '';
+  let seasonalBannerHtml = '';
+  if (annualEv) {
+    const choices = Array.isArray(annualEv.choices) ? annualEv.choices : [];
+    const chosenId = st?.annualEventChoiceId || null;
+    const chosenObj = chosenId ? choices.find((c) => c.id === chosenId) : null;
+    let choiceUiHtml = '';
+    if (chosenObj) {
+      choiceUiHtml = `<div class="seasonal-event-chosen-pill" role="status">Chosen: ${esc(chosenObj.label)}</div>`;
+    } else if (choices.length >= 2) {
+      choiceUiHtml = `<div class="seasonal-event-choices">
+        ${choices
+          .slice(0, 2)
+          .map((c) => {
+            const eff = formatEventEffectShort(c.effects);
+            return `<button type="button" class="snes-btn snes-btn-sm seasonal-event-choice-btn" data-event-choice="${esc(c.id)}" title="${esc(c.summary || '')}">
+              <span class="event-choice-label">${esc(c.label)}</span>
+              ${eff ? `<span class="event-choice-eff">${esc(eff)}</span>` : ''}
+            </button>`;
+          })
+          .join('')}
+      </div>`;
+    }
+    seasonalBannerHtml = `<div class="seasonal-event-banner" role="status" title="${esc(annualEv.summary || '')}">
+      <div class="seasonal-event-text"><strong>${esc(annualEv.name)}:</strong> ${esc(annualEv.summary || '')}</div>
+      ${choiceUiHtml}
+    </div>`;
+  }
+
+  const walkoutBannerHtml = getGuildWalkoutBannerHtml(st);
 
   rightSlot.innerHTML = `
     ${seasonalBannerHtml}
+    ${walkoutBannerHtml}
     ${fadingBannerHtml}
     <div class="hq-drawer-tabs" role="tablist" aria-label="HQ Context Tabs">
       <button type="button" class="snes-btn snes-btn-sm ${tab === 'room' ? 'is-active' : ''}" data-hq-tab="room">ROOM</button>
@@ -1775,6 +1863,21 @@ function patchHqContextDrawer(rightSlot, st) {
     </div>
     <div id="hq-drawer-body" class="hq-drawer-body"></div>
   `;
+
+  rightSlot.querySelectorAll('[data-event-choice]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-event-choice');
+      const prevChoice = app.state.annualEventChoiceId;
+      const updated = applyWinterEventChoice(app.state, id);
+      unlockAudio();
+      commitState(updated);
+      if (updated.annualEventChoiceId !== prevChoice && updated.annualEventChoiceId === id) {
+        playEventChime();
+      }
+      setBark(`Winter Event: "${app.state.lastNotice || 'Choice locked!'}"`);
+      renderHub();
+    });
+  });
 
   const driveBtn = rightSlot.querySelector('#btn-emergency-drive');
   if (driveBtn && canDrive) {
@@ -2033,10 +2136,14 @@ function patchRoomTab(body, st) {
     if (st.hasElevator) {
       liftUpgradeHtml = `<div class="adj-active-pill">Permafrost Elevator active ✓ (0 stair fatigue)</div>`;
     } else if (st.era >= 3) {
-      const canElev = st.resources.materials >= 8;
+      const woodCost = 6;
+      const metalCost = typeof st.economy?.metal === 'number' ? 3 : 0;
+      const canElev =
+        st.resources.materials >= woodCost && (metalCost === 0 || st.economy.metal >= metalCost);
+      const elevCostLabel = metalCost > 0 ? `${woodCost} WOOD + ${metalCost} METAL` : `${woodCost} WOOD`;
       liftUpgradeHtml = `
         <button id="btn-upgrade-elevator" type="button" class="wax-btn wax-btn-gold drawer-full-btn" ${canElev ? '' : 'disabled'}>
-          UPGRADE TO ELEVATOR (8 WOOD)
+          UPGRADE TO ELEVATOR (${elevCostLabel})
         </button>
         <div class="drawer-note">Removes stair fatigue permanently when walking between floors.</div>
       `;
@@ -2921,12 +3028,17 @@ function mountOrPatchDeskStage(st) {
 
   queueSlot.querySelectorAll('[data-letter-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      playClick();
+      const nextId = btn.getAttribute('data-letter-id');
+      if (nextId !== app.selectedLetterId) {
+        playParchmentFlip();
+      } else {
+        playClick();
+      }
       if (app.stampAdvanceTimer) {
         clearTimeout(app.stampAdvanceTimer);
         app.stampAdvanceTimer = null;
       }
-      app.selectedLetterId = btn.getAttribute('data-letter-id');
+      app.selectedLetterId = nextId;
       app.stampAnim = null;
       renderHub();
     });
@@ -3128,7 +3240,11 @@ function mountOrPatchWorldMapStage(st) {
             <span class="region-tradition">${esc(r.tradition)}</span>
           </div>
           <div class="region-flavor">${esc(r.flavor)}</div>
-          ${r.focusBonusLabel ? `<div class="region-bonus">★ ${esc(r.focusBonusLabel)}</div>` : ''}
+          ${
+            WORLD_REGION_PERK_PILLS[r.id] || r.focusBonusLabel
+              ? `<div class="region-bonus region-perk-pill" title="${esc(r.focusBonusLabel || '')}">★ ${esc(WORLD_REGION_PERK_PILLS[r.id] || r.focusBonusLabel)}</div>`
+              : ''
+          }
           <div class="region-footer">
             <div class="region-metrics">
               <span>BELIEF ${Math.round(r.belief)}%</span>
@@ -3237,8 +3353,10 @@ function mountOrPatchUpgradesStage(st) {
     `;
   }
 
+  const walkoutBannerHtml = getGuildWalkoutBannerHtml(st);
   hubMain.innerHTML = `
     <div class="upgrades-stage-wrap">
+      ${walkoutBannerHtml}
       ${toyLineBannerHtml}
       <div class="upgrades-grid ${isEra4Grid ? 'is-era4' : ''}">${cards}</div>
     </div>
@@ -4072,7 +4190,8 @@ function drawLiveCanvases(time) {
         pal,
         st.regions,
         st.focusRegionId,
-        time
+        time,
+        { era: st.era, reducedMotion: isReducedMotion() }
       );
     } else if (app.mountedHubLayout === 'desk_stage' && liveDeskCanvas) {
       const ctx = liveDeskCanvas.getContext('2d');
@@ -4103,7 +4222,8 @@ function drawLiveCanvases(time) {
             deed: letter.clue,
             decision: letter.verdict,
           },
-          anim
+          anim,
+          { letterMemory: st.letterMemory, reducedMotion: isReducedMotion() }
         );
       }
     }

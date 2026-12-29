@@ -19,6 +19,7 @@ import {
   playClick,
   playDeliveryChime,
   playPushReindeer,
+  playSpottedAlarm,
 } from '../audio/sfx.js';
 
 function isReducedMotion() {
@@ -50,6 +51,7 @@ export function computeManualSkipOutcome(m) {
 
   let playerHits = Math.max(0, Math.round(Number(m.hits) || 0));
   let playerWasted = Math.max(0, Math.round(Number(m.wastedGifts) || 0));
+  let bonusDrops = Math.max(0, Math.round(Number(m.bonusDrops) || 0));
 
   // Settle any currently falling gifts deterministically along their ballistic arc
   for (const g of fallingGifts) {
@@ -57,8 +59,8 @@ export function computeManualSkipOutcome(m) {
     const gvy = Number(g.vy) || 0;
     const gvx = Number(g.vx) || 0;
     const gx = Number(g.x) || 0;
-    const hitHouse = m.houses.find((h) => {
-      if (h.hit || settledHouseIdx.has(h.index)) return false;
+    const isCoalGift = Boolean(g.isCoal || g.payloadType === 'coal');
+    const landsOnHouse = (h) => {
       const targetY =
         Number.isFinite(Number(h.h)) && Number.isFinite(Number(h.chimneyH))
           ? groundY - Number(h.h) - 22 - Number(h.chimneyH) + 10
@@ -69,11 +71,14 @@ export function computeManualSkipOutcome(m) {
       const landX = gx + (gvx + wind * 0.35) * dt;
       const hxAtLand = (Number(h.chimneyX) || 0) - scrollSpeed * dt;
       return landX >= hxAtLand - 6 && landX <= hxAtLand + (Number(h.chimneyW) || 36) + 6;
-    });
+    };
+    const hitHouse = m.houses.find((h) => !h.hit && !settledHouseIdx.has(h.index) && landsOnHouse(h));
     if (hitHouse) {
       settledHouseIdx.add(hitHouse.index);
       if (hitHouse.verdict !== 'coal') playerHits += 1;
-    } else if (!g.isCoal) {
+    } else if (!isCoalGift && m.houses.some((h) => h.hit && landsOnHouse(h))) {
+      bonusDrops += 1;
+    } else if (!isCoalGift) {
       playerWasted += 1;
     }
   }
@@ -87,7 +92,7 @@ export function computeManualSkipOutcome(m) {
       h.chimneyX + h.chimneyW >= sleighX - 40
   );
   const passedCount = Math.max(0, m.houses.length - remaining.length);
-  const playerAttempts = Math.max(playerHits, baseDrops, passedCount);
+  const playerAttempts = Math.max(playerHits, Math.max(0, baseDrops - bonusDrops), passedCount);
 
   // Auto-deliver ONLY remaining unvisited houses at deterministic 74% accuracy
   let remGifts = Math.max(0, Math.round(Number(m.giftsLeft) || 0));
@@ -120,6 +125,7 @@ export function computeManualSkipOutcome(m) {
     attempts: Math.max(playerAttempts + crewAttempts, m.houses.length),
     maxStreak: Math.max(0, Math.round(Number(m.maxStreak) || 0)),
     wastedGifts: playerWasted + crewMisses,
+    bonusDrops,
     pushCount: Math.max(0, Math.round(Number(m.pushCount) || 0)),
   };
 }
@@ -370,6 +376,7 @@ export function createClimaxController({
       streak: 0,
       maxStreak: 0,
       wastedGifts: 0,
+      bonusDrops: 0,
       pushCount: 0,
       pushActiveUntil: 0,
       pushCooldownUntil: 0,
@@ -447,6 +454,7 @@ export function createClimaxController({
           life: 0.95,
         });
         spawnParticles(manual, dropX0, dropY0, 'gold', 8);
+        playSpottedAlarm();
       }
     }
 
@@ -493,13 +501,15 @@ export function createClimaxController({
     const m = manual;
     const st = getState();
     if (!m || !st) return;
-    const attempts = Math.max(m.dropsMade, m.houses.length);
+    const bonusDrops = m.bonusDrops || 0;
+    const attempts = Math.max(m.hits, Math.max(0, m.dropsMade - bonusDrops), m.houses.length);
     const nextState = resolveChristmasEve(st, {
       mode: 'manual',
       hits: m.hits,
       attempts,
       maxStreak: m.maxStreak,
       wastedGifts: m.wastedGifts,
+      bonusDrops,
       pushCount: m.pushCount,
       craftPolishBonus: typeof getCraftBonus === 'function' ? getCraftBonus() : 0,
     });
@@ -642,7 +652,7 @@ export function createClimaxController({
                 life: 1.05,
               });
               spawnParticles(m, chimCx, chimTopY, 'soot', 18);
-              playDeliveryChime(true);
+              playDeliveryChime(m.streak);
             } else {
               const niceText = h.consequenceLine || `Delivered to ${h.name}!`;
               m.banners.push({
@@ -660,19 +670,33 @@ export function createClimaxController({
                 life: 1.05,
               });
               spawnParticles(m, chimCx, chimTopY, 'christmas', 18);
-              playDeliveryChime(true);
+              playDeliveryChime(m.streak);
             }
           } else {
-            // Prevent double-dipping already-lit chimneys from inflating m.hits
-            m.banners.push({
-              x: chimCx,
-              y: chimTopY - 26,
-              text: h.coalHit ? 'ALREADY SOOTED!' : 'ALREADY LIT!',
-              kind: h.coalHit ? 'coal' : 'hit',
-              life: 0.85,
-            });
-            spawnParticles(m, chimCx, chimTopY, h.coalHit ? 'soot' : 'gold', 6);
-            playClick();
+            const isCoalGift = Boolean(g.isCoal || g.payloadType === 'coal');
+            if (!isCoalGift) {
+              // Spare gift into the chimney mouth of an already-hit house triggers BONUS CHEER (never wastes/penalizes accuracy)
+              m.bonusDrops = (m.bonusDrops || 0) + 1;
+              m.banners.push({
+                x: chimCx,
+                y: chimTopY - 26,
+                text: 'BONUS CHEER! +2 MORALE',
+                kind: 'streak',
+                life: 1.1,
+              });
+              spawnParticles(m, chimCx, chimTopY, 'gold', 14);
+              playDeliveryChime(m.streak);
+            } else {
+              m.banners.push({
+                x: chimCx,
+                y: chimTopY - 26,
+                text: h.coalHit ? 'ALREADY SOOTED!' : 'ALREADY LIT!',
+                kind: h.coalHit ? 'coal' : 'hit',
+                life: 0.85,
+              });
+              spawnParticles(m, chimCx, chimTopY, h.coalHit ? 'soot' : 'gold', 6);
+              playClick();
+            }
           }
           break;
         }
@@ -684,17 +708,31 @@ export function createClimaxController({
           g.y <= m.groundY
         ) {
           resolved = true;
-          m.streak = 0;
-          m.wastedGifts += 1;
-          spawnParticles(m, g.x, g.y, 'snow', 10);
-          m.banners.push({
-            x: g.x,
-            y: g.y - 22,
-            text: 'MISSED!',
-            kind: 'miss',
-            life: 0.9,
-          });
-          playDeliveryChime(false);
+          const isCoalGift = Boolean(g.isCoal || g.payloadType === 'coal');
+          if (h.hit && !isCoalGift) {
+            // Wide roof hit on an already-hit house: harmless snow bounce (chimney-only for BONUS CHEER!)
+            spawnParticles(m, g.x, g.y, 'snow', 6);
+            m.banners.push({
+              x: g.x,
+              y: g.y - 22,
+              text: 'SNOW BOUNCE',
+              kind: 'hit',
+              life: 0.75,
+            });
+            playClick();
+          } else {
+            m.streak = 0;
+            m.wastedGifts += 1;
+            spawnParticles(m, g.x, g.y, 'snow', 10);
+            m.banners.push({
+              x: g.x,
+              y: g.y - 22,
+              text: 'MISSED!',
+              kind: 'miss',
+              life: 0.9,
+            });
+            playDeliveryChime(false);
+          }
           break;
         }
       }
@@ -1045,6 +1083,7 @@ export function createClimaxController({
             attempts: outcome.attempts,
             maxStreak: outcome.maxStreak,
             wastedGifts: outcome.wastedGifts,
+            bonusDrops: outcome.bonusDrops || 0,
             pushCount: outcome.pushCount,
             craftPolishBonus,
           });

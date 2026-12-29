@@ -38,6 +38,8 @@ import {
   restSantaInQuarters,
   craftPresentRecipe,
   tradeResource,
+  applyWeddingChoice,
+  applyHandoffChoice,
   mulberry32,
 } from '../sim/sim.js';
 
@@ -85,6 +87,8 @@ import {
   playPageTurn,
   playCoinClink,
   playGrumble,
+  playWeddingBells,
+  playForgeStrike,
 } from '../audio/sfx.js';
 
 import { createToybenchController } from './toybench.js';
@@ -187,8 +191,10 @@ const app = {
   confirmReleaseElfId: null,
   confirmReleaseTimer: null,
   xrayOpen: false,
+  helpOpen: false,
   milestoneOpen: false,
   milestoneOpenedAt: 0,
+  milestoneChoiceApplied: false,
   milestoneData: null,
   hqDrawerTab: 'room', // 'room' | 'elves' | 'toys'
   selectedBuildSize: 'small', // 'small' | 'medium' | 'large'
@@ -279,6 +285,10 @@ const modalXray = document.getElementById('modal-xray');
 const xrayBody = document.getElementById('xray-body');
 const btnCloseXray = document.getElementById('btn-close-xray');
 
+const modalHelp = document.getElementById('modal-help');
+const btnCloseHelp = document.getElementById('btn-close-help');
+const helpControlsSummary = document.getElementById('help-controls-summary');
+
 const modalSave = document.getElementById('modal-save');
 const saveModalBody = document.getElementById('save-modal-body');
 const btnCloseSave = document.getElementById('btn-close-save');
@@ -307,8 +317,10 @@ const milestoneStoryEl = document.getElementById('milestone-story');
 const milestoneBlessingEl = document.getElementById('milestone-blessing');
 const milestoneWeddingChoicesEl = document.getElementById('milestone-wedding-choices');
 const btnWeddingCozy = document.getElementById('btn-wedding-cozy');
+const btnWeddingCozyLabel = document.getElementById('btn-wedding-cozy-label');
 const btnWeddingCozySub = document.getElementById('btn-wedding-cozy-sub');
 const btnWeddingFeast = document.getElementById('btn-wedding-feast');
+const btnWeddingFeastLabel = document.getElementById('btn-wedding-feast-label');
 const btnWeddingFeastSub = document.getElementById('btn-wedding-feast-sub');
 const btnCloseMilestone = document.getElementById('btn-close-milestone');
 
@@ -323,14 +335,17 @@ const toybenchCtrl = createToybenchController({
   getState: () => app.state,
   getPaletteKey: () => app.activePaletteKey,
   getElapsedSec: () => app.elapsedSec,
-  onCommit: ({ bonus, stars, total, year }) => {
+  onCommit: ({ bonus, tier, stars, total, year }) => {
+    if (typeof playForgeStrike === 'function') {
+      playForgeStrike(tier || 'silver');
+    }
     app.craftPolishBonus = bonus;
     app.craftCompletedYear = year;
     const pct = Math.round(bonus * 100);
     setBark(
       pct > 0
-        ? `Bram: "Stamped ${stars}/${total} heirloom stars — +${pct}% Hand-Crafted Magic warmth locked in!"`
-        : 'Bram: "Finished the bench shift — toys packed and ready for the sleigh."'
+        ? `Bram: "Clean strike! That one’ll hold up past New Year’s (+${pct}% warmth)."`
+        : 'Bram: "Bit wide on that swing, no harm done—still sturdy enough for the sack."'
     );
     if (app.screen === 'hub') renderHub();
   },
@@ -643,10 +658,76 @@ function anyModalOpen() {
   return (
     app.milestoneOpen ||
     app.xrayOpen ||
+    app.helpOpen ||
     menuCtrl.isSaveModalOpen() ||
     menuCtrl.isOptionsModalOpen() ||
     toybenchCtrl.isOpen()
   );
+}
+
+function renderHelpControls() {
+  if (!helpControlsSummary) return;
+  const nav = formatPrompt('nav');
+  const confirm = formatPrompt('confirm');
+  const cancel = formatPrompt('cancel');
+  const select = formatPrompt('select');
+  const l = formatPrompt('l');
+  const r = formatPrompt('r');
+  helpControlsSummary.innerHTML = `
+    <div class="help-controls-head">CONTROLS</div>
+    <div class="help-controls-grid">
+      <span><strong>${esc(nav)}</strong> Move / Walk</span>
+      <span><strong>${esc(confirm)}</strong> Select</span>
+      <span><strong>[SPACE]</strong> Drop</span>
+      <span><strong>[SHIFT]</strong> Push</span>
+      <span><strong>[N]/[C]</strong> Stamp Nice/Coal</span>
+      <span><strong>${esc(cancel)}</strong> Back / Close</span>
+      <span><strong>${esc(l)} / ${esc(r)}</strong> Stage</span>
+      <span><strong>${esc(select)}</strong> X-Ray Ledger</span>
+      <span><strong>[H] / [?]</strong> How to Play</span>
+    </div>
+    <div class="help-controls-grid" style="margin-top:4px;">
+      <span><strong>Touch:</strong> Tap rooms, drag to pan, use − / + to zoom.</span>
+    </div>
+  `;
+}
+
+function openHelpModal() {
+  if (!modalHelp) return;
+  app.helpOpen = true;
+  renderHelpControls();
+  modalHelp.classList.remove('hidden');
+}
+
+function closeHelpModal() {
+  app.helpOpen = false;
+  if (modalHelp) modalHelp.classList.add('hidden');
+}
+
+function toggleHelpModal() {
+  if (app.helpOpen) {
+    playClick();
+    closeHelpModal();
+  } else if (!anyModalOpen()) {
+    playClick();
+    openHelpModal();
+  }
+}
+
+if (btnCloseHelp) {
+  btnCloseHelp.addEventListener('click', () => {
+    playClick();
+    closeHelpModal();
+  });
+}
+
+if (modalHelp) {
+  modalHelp.addEventListener('click', (e) => {
+    if (e.target === modalHelp) {
+      playClick();
+      closeHelpModal();
+    }
+  });
 }
 
 function openMilestoneModal(data) {
@@ -654,6 +735,7 @@ function openMilestoneModal(data) {
   app.milestoneData = data;
   app.milestoneOpen = true;
   app.milestoneOpenedAt = performance.now();
+  app.milestoneChoiceApplied = false;
   if (milestoneTitleEl) milestoneTitleEl.textContent = data.title;
   if (milestoneYearBadgeEl) milestoneYearBadgeEl.textContent = data.yearBadge;
   if (milestoneLeftNameEl) milestoneLeftNameEl.textContent = data.leftName;
@@ -671,7 +753,9 @@ function openMilestoneModal(data) {
   }
   if (hasChoices) {
     const [optA, optB] = data.choices;
+    if (btnWeddingCozyLabel && optA?.label) btnWeddingCozyLabel.textContent = optA.label;
     if (btnWeddingCozySub && optA?.sub) btnWeddingCozySub.textContent = optA.sub;
+    if (btnWeddingFeastLabel && optB?.label) btnWeddingFeastLabel.textContent = optB.label;
     if (btnWeddingFeastSub && optB?.sub) btnWeddingFeastSub.textContent = optB.sub;
     btnWeddingCozy?.classList.add('snes-focused');
     btnWeddingFeast?.classList.remove('snes-focused');
@@ -684,6 +768,7 @@ function openMilestoneModal(data) {
 
 function chooseMilestoneOption(choiceId, { force = false } = {}) {
   if (!app.milestoneOpen || !app.milestoneData) return;
+  if (app.milestoneChoiceApplied) return;
   if (!force && performance.now() - app.milestoneOpenedAt < 350) return;
   const choices = app.milestoneData.choices;
   if (!Array.isArray(choices) || choices.length === 0) {
@@ -691,13 +776,13 @@ function chooseMilestoneOption(choiceId, { force = false } = {}) {
     return;
   }
   const picked = choices.find((c) => c.id === choiceId) || choices[0];
+  app.milestoneChoiceApplied = true;
   if (picked && typeof picked.onPick === 'function') {
     picked.onPick();
   }
   app.milestoneOpen = false;
   app.milestoneData = null;
   if (modalMilestone) modalMilestone.classList.add('hidden');
-  playSleighBell();
   if (app.screen === 'hub' && app.state) {
     renderHub();
     checkMilestoneModal(app.state);
@@ -731,20 +816,51 @@ if (btnCloseMilestone) {
 
 if (btnWeddingCozy) {
   btnWeddingCozy.addEventListener('click', () => {
-    chooseMilestoneOption('cozy_vows');
+    const firstId = app.milestoneData?.choices?.[0]?.id || 'vows';
+    chooseMilestoneOption(firstId);
   });
 }
 
 if (btnWeddingFeast) {
   btnWeddingFeast.addEventListener('click', () => {
-    chooseMilestoneOption('village_feast');
+    const secondId = app.milestoneData?.choices?.[1]?.id || 'feast';
+    chooseMilestoneOption(secondId);
   });
+}
+
+function makeHandoffChoices(labels = {}) {
+  const toolsLabel = labels.tools || 'Pass Down Master Tools [1]';
+  const hearthLabel = labels.hearth || 'Pass Down Hearth Lore [2]';
+  return [
+    {
+      id: 'tools',
+      label: toolsLabel,
+      sub: '+1 Smarts · +5 Wood',
+      onPick: () => {
+        if (!app.state) return;
+        commitState(applyHandoffChoice(app.state, 'tools'));
+        playWeddingBells();
+        setBark(app.state.lastNotice || 'Passed down Master Tools (+1 Smarts, +5 Wood)!');
+      },
+    },
+    {
+      id: 'hearth',
+      label: hearthLabel,
+      sub: '+1 Charm · +6 Belief',
+      onPick: () => {
+        if (!app.state) return;
+        commitState(applyHandoffChoice(app.state, 'hearth'));
+        playWeddingBells();
+        setBark(app.state.lastNotice || 'Passed down Hearth Lore (+1 Charm, +6 Belief)!');
+      },
+    },
+  ];
 }
 
 function checkMilestoneModal(st) {
   if (!st || app.milestoneOpen) return;
 
-  // Year 3: Santa marries Mrs. Claus! (Cycle 14: 2-choice emotional moment)
+  // Year 3: Santa marries Mrs. Claus! (Cycle 26: pure applyWeddingChoice + wedding bells)
   if (st.mrsClaus && !st.milestoneShownY3) {
     st.milestoneShownY3 = true;
     autosaveActiveSlot();
@@ -770,48 +886,25 @@ function checkMilestoneModal(st) {
       blessing: '+3 Food/yr Hearth Cooking · -30% Fatigue · Instant Soup Cure',
       choices: [
         {
-          id: 'cozy_vows',
+          id: 'vows',
+          label: 'Cozy Hearth Vows [1]',
           sub: '-25 Fatigue · Cure Cold · +10 Elf Morale',
           onPick: () => {
             if (!app.state) return;
-            const next = {
-              ...app.state,
-              santaFatigue: Math.max(0, Math.round((Number(app.state.santaFatigue) || 0) - 25)),
-              santaSick: false,
-              helpers: (app.state.helpers || []).map((h) => ({
-                ...h,
-                morale: Math.min(100, Math.max(10, Math.round((Number(h.morale) || 0) + 10))),
-              })),
-              lastNotice: 'Warm vows by the hearth! Santa rested and the crew rejoiced.',
-            };
-            commitState(next);
-            setBark('Warm vows by the hearth! Santa rested and the crew rejoiced.');
+            commitState(applyWeddingChoice(app.state, 'vows'));
+            playWeddingBells();
+            setBark(app.state.lastNotice || 'Warm vows by the hearth! Santa rested and the crew rejoiced.');
           },
         },
         {
-          id: 'village_feast',
+          id: 'feast',
+          label: 'Grand Village Feast [2]',
           sub: feastFoodCost > 0 ? 'Spend 4 Food · +8 Belief' : '0 Food (<4 in Pantry) · +8 Belief',
           onPick: () => {
             if (!app.state) return;
-            const foodNow = Math.max(0, Number(app.state.resources?.food) || 0);
-            const spend = foodNow >= 4 ? 4 : 0;
-            const nextFood = Math.max(0, foodNow - spend);
-            const next = {
-              ...app.state,
-              food: nextFood,
-              resources: {
-                ...(app.state.resources || {}),
-                food: nextFood,
-              },
-              economy: {
-                ...(app.state.economy || {}),
-                food: nextFood,
-              },
-              belief: Math.min(100, Math.round((Number(app.state.belief) || 0) + 8)),
-              lastNotice: 'The whole valley toasted Mrs. Claus (+8 Belief)!',
-            };
-            commitState(next);
-            setBark('The whole valley toasted Mrs. Claus (+8 Belief)!');
+            commitState(applyWeddingChoice(app.state, 'feast'));
+            playWeddingBells();
+            setBark(app.state.lastNotice || 'The whole valley toasted Mrs. Claus (+8 Belief)!');
           },
         },
       ],
@@ -819,13 +912,13 @@ function checkMilestoneModal(st) {
     return;
   }
 
-  // Year 5 / 8 / 11 Generational Santa Handoffs
+  // Year 5 / 8 / 11 Generational Santa Handoffs (Cycle 26: 2-choice Heirloom Legacy decisions)
   const gen = Number(st.santa?.generation || 1);
   if (gen === 2 && !st.milestoneShownGen2) {
     st.milestoneShownGen2 = true;
     autosaveActiveSlot();
     openMilestoneModal({
-      title: 'PASSING THE RED COAT!',
+      title: 'KNEES AGAINST SLATE',
       yearBadge: `YEAR ${st.year} · GEN 2`,
       leftName: 'ORIGINAL SANTA',
       rightName: st.santa.name || 'SANTA JR.',
@@ -833,14 +926,18 @@ function checkMilestoneModal(st) {
       leftPortrait: { isSanta: true, profile: { era: 1, generation: 1, santaSick: false } },
       rightPortrait: { isSanta: true, profile: { era: st.era, generation: 2, santaSick: false } },
       story:
-        'Original Santa hangs the heavy crimson coat by the hearth and presses the Snowflake Wax Stamp into Santa Jr.’s waiting hand. A new generation steps to the desk, ready to answer every child’s letter with heart.',
+        'Original Santa rubs his stiff knees, grumbling that frosty roof slate is a young person’s problem now. He drapes the heavy coat—still smelling faintly of pine smoke and cinnamon—over Santa Jr.’s shoulders and leaves the old workbench chisel beside it.',
       blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
+      choices: makeHandoffChoices({
+        tools: 'Take the Bench Chisel [1]',
+        hearth: 'Wear the Pine-Smoke Coat [2]',
+      }),
     });
   } else if (gen === 3 && !st.milestoneShownGen3) {
     st.milestoneShownGen3 = true;
     autosaveActiveSlot();
     openMilestoneModal({
-      title: 'PASSING THE RED COAT!',
+      title: 'THE COMPASS & THE LEDGER',
       yearBadge: `YEAR ${st.year} · GEN 3`,
       leftName: 'SANTA JR.',
       rightName: st.santa.name || 'NEPHEW NICHOLAS',
@@ -848,14 +945,18 @@ function checkMilestoneModal(st) {
       leftPortrait: { isSanta: true, profile: { era: 2, generation: 2, santaSick: false } },
       rightPortrait: { isSanta: true, profile: { era: st.era, generation: 3, santaSick: false } },
       story:
-        'Santa Jr. passes the Snowflake Wax Stamp and brass compass to Nephew Nicholas, Guildmaster of the Five Routes. Across winter seas and alpine ridges, the North Pole’s promise now spans the whole world.',
+        'Santa Jr. slides a grease-stained brass compass and an ink-spotted postage ledger across the table to sharp-eyed Nicholas. “Watch the corners where the ink smudges,” he mutters, “that’s where the steepest chimneys hide.”',
       blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
+      choices: makeHandoffChoices({
+        tools: 'Pocket the Brass Compass [1]',
+        hearth: 'Carry the Postage Ledger [2]',
+      }),
     });
   } else if (gen === 4 && !st.milestoneShownGen4) {
     st.milestoneShownGen4 = true;
     autosaveActiveSlot();
     openMilestoneModal({
-      title: 'PASSING THE RED COAT!',
+      title: 'CLARA TAKES THE REINS',
       yearBadge: `YEAR ${st.year} · GEN 4`,
       leftName: 'NEPHEW NICHOLAS',
       rightName: st.santa.name || 'CLARA CLAUS',
@@ -863,8 +964,12 @@ function checkMilestoneModal(st) {
       leftPortrait: { isSanta: true, profile: { era: 3, generation: 3, santaSick: false } },
       rightPortrait: { isSanta: true, profile: { era: st.era, generation: 4, santaSick: false } },
       story:
-        'Nephew Nicholas hands the Snowflake Wax Stamp and starlight coat to Clara Claus, Guardian of the Modern Hearth. Even beneath bright mall lights, she vows that handmade wonder will never go dark.',
+        'As Clara fastens the holly pin at her collar, Nephew Nicholas leans on the sleigh rail with a crooked grin. “Don’t let the mall robots keep the ginger snaps,” he teases, tucking a tin of warm cookies under the seat.',
       blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
+      choices: makeHandoffChoices({
+        tools: 'Grab the Old Gauge Kit [1]',
+        hearth: 'Pin the Holly & Snaps [2]',
+      }),
     });
   }
 }
@@ -993,6 +1098,7 @@ function renderTopBar(container, st, showHubButtons) {
     ${
       showHubButtons
         ? `<div class="topbar-group">
+            <button id="btn-help-open" class="snes-btn snes-btn-sm topbar-help-btn" type="button" title="How to Play [H]" aria-label="How to Play">?</button>
             <button id="btn-open-options" class="snes-btn snes-btn-sm" type="button">OPT</button>
             <button id="btn-open-xray" class="snes-btn snes-btn-sm" type="button">X-RAY</button>
             <button id="btn-open-save" class="snes-btn snes-btn-sm" type="button">SAVE</button>
@@ -1003,6 +1109,9 @@ function renderTopBar(container, st, showHubButtons) {
   `;
 
   if (showHubButtons) {
+    document.getElementById('btn-help-open').addEventListener('click', () => {
+      toggleHelpModal();
+    });
     document.getElementById('btn-open-options').addEventListener('click', () => {
       playClick();
       menuCtrl.openOptionsModal();
@@ -1568,7 +1677,7 @@ function patchSantaCard(st) {
         <div class="fatigue-track santa-bar-track">
           <div class="fatigue-fill ${fed < 35 ? 'is-hot' : ''}" style="width:${fed}%;"></div>
         </div>
-        <button id="btn-feed-santa" type="button" class="snes-btn btn-feed-snack" ${canFeed ? '' : 'disabled'}>FEED 2F</button>
+        <button id="btn-feed-santa" type="button" class="snes-btn btn-feed-snack" ${canFeed ? '' : 'disabled'}>Snack (2 Food)</button>
       </div>
       <div class="santa-bar-row">
         <span class="santa-bar-lbl">Fatigue</span>
@@ -1700,7 +1809,7 @@ function patchRoomTab(body, st) {
       <div class="parchment-panel drawer-card">
         <div class="panel-heading">DEEP PERMAFROST · ${floorLabel}</div>
         <div class="drawer-card-body">
-          <p class="drawer-note"><strong>FROZEN SOLID — UNLOCKS IN AGE ${reqEra}.</strong></p>
+          <p class="drawer-note"><strong>Frozen solid — unlocks in Age ${reqEra}.</strong></p>
           <p class="drawer-note">Advance through Christmas chronicles to thaw deeper caverns for new facilities.</p>
         </div>
       </div>
@@ -1792,7 +1901,7 @@ function patchRoomTab(body, st) {
             ? `<div class="adj-preview-pill">+ ${esc(adjPreview[0])}</div>`
             : '';
         const isFirstCraftRoom = !sackNow.hasCraftRoom && (r.id === 'workshop' || r.id === 'packaging');
-        const beforeFx = isFirstCraftRoom ? '40% Camp' : 'None';
+        const beforeFx = isFirstCraftRoom ? '40% Camp Craft' : 'None';
         const afterFx = humanizePlainEnglish(getRoomEffectSummary(r.id, 1, selectedSize));
         const fxPreview = afterFx
           ? `<div class="drawer-note">${esc(beforeFx)} → <strong>${esc(afterFx)}</strong></div>`
@@ -1898,7 +2007,7 @@ function patchRoomTab(body, st) {
   let liftUpgradeHtml = '';
   if (isLift) {
     if (st.hasElevator) {
-      liftUpgradeHtml = `<div class="adj-active-pill">PERMAFROST ELEVATOR ACTIVE ✓ (0 STAIR FATIGUE)</div>`;
+      liftUpgradeHtml = `<div class="adj-active-pill">Permafrost Elevator active ✓ (0 stair fatigue)</div>`;
     } else if (st.era >= 3) {
       const canElev = st.resources.materials >= 8;
       liftUpgradeHtml = `
@@ -2182,7 +2291,7 @@ function patchElvesTab(body, st) {
             `;
           })
           .join('')
-      : `<div class="wood-panel hire-empty-note">ALL HIRING CAMP ELVES RECRUITED ✓</div>`;
+      : `<div class="wood-panel hire-empty-note">All hiring camp elves recruited ✓</div>`;
 
   body.innerHTML = `
     <div class="wood-panel dorm-cap-bar">
@@ -2644,11 +2753,11 @@ function patchDeliverPanel(rightSlot, st) {
       <div class="launch-btn-stack">
         <button id="btn-launch-manual" class="wax-btn wax-btn-crimson" type="button">
           FLY &amp; DROP YOURSELF
-          <span class="btn-sub">SKILL UP TO +20% · MISSES COST BELIEF</span>
+          <span class="btn-sub">Skill bonus up to +20% · Misses cost Belief</span>
         </button>
         <button id="btn-launch-sim" class="wax-btn wax-btn-pine" type="button">
-          AUTO-DELIVER (3s BALLPARK)
-          <span class="btn-sub">AUTO ~72% BALLPARK · VARIABLE YIELD</span>
+          AUTO-DELIVER (3s CREW RUN)
+          <span class="btn-sub">Crew runs ~74%+ · Matches ticker</span>
         </button>
       </div>
     </div>
@@ -2685,10 +2794,10 @@ function patchDeliverPanel(rightSlot, st) {
         warnEl.innerHTML = `<strong style="color:var(--npm-crimson-bright);">${unread} children are still waiting. Launch anyway? (-${unreadPenalty} Belief)</strong>`;
       }
       if (mode === 'manual' && manualBtn) {
-        manualBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">CLICK AGAIN TO FLY WITH ${unread} UNREAD</span>`;
+        manualBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">Click again to fly with ${unread} unread</span>`;
       }
       if (mode === 'sim' && simBtn) {
-        simBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">CLICK AGAIN FOR AUTO-DELIVER</span>`;
+        simBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">Click again for auto-deliver</span>`;
       }
       setBark(`${unread} children are still waiting. Click again to launch anyway (-${unreadPenalty} Belief).`);
       return;
@@ -2779,7 +2888,7 @@ function mountOrPatchDeskStage(st) {
     <div class="panel-heading">WINTER MAILBAG (${letters.length})</div>
     ${queueHtml}
     <div class="desk-delegate-box">
-      <div style="font-weight:700; color:var(--npm-gold);">CONTROL OR DELEGATE (${Math.round(clerkAcc * 100)}% CLERKS)</div>
+      <div style="font-weight:700; color:var(--npm-gold);">Clerks (${Math.round(clerkAcc * 100)}% accuracy)</div>
       <button id="btn-delegate-letters" class="snes-btn snes-btn-pine snes-btn-sm" type="button" ${unreadCount === 0 ? 'disabled' : ''}>
         ${unreadCount > 0 ? `DELEGATE (${Math.round(clerkAcc * 100)}% ACC · ${unreadCount})` : 'ALL LETTERS STAMPED'}
       </button>
@@ -3086,8 +3195,8 @@ function mountOrPatchUpgradesStage(st) {
       .map((n) => (n === curTierNum ? `<strong>${esc(TOY_TIERS[n].name)}</strong>` : esc(TOY_TIERS[n].name)))
       .join(' → ');
     const bonusSummary = nextTier
-      ? `NEXT: -${nextTier.mallCounterPerYear}%/yr Mall Pressure & +${Math.round((nextTier.magicMult - 1) * 100)}% Belief Warmth`
-      : `MAX TIER: -${curTier.mallCounterPerYear}%/yr Mall Pressure & +${Math.round((curTier.magicMult - 1) * 100)}% Belief Warmth`;
+      ? `Next: -${nextTier.mallCounterPerYear}%/yr Mall Pressure & +${Math.round((nextTier.magicMult - 1) * 100)}% Belief Warmth`
+      : `Max tier: -${curTier.mallCounterPerYear}%/yr Mall Pressure & +${Math.round((curTier.magicMult - 1) * 100)}% Belief Warmth`;
 
     toyLineBannerHtml = `
       <div class="wood-panel toyline-banner">
@@ -3350,6 +3459,11 @@ function handleSnesAction(action, meta) {
     if (toybenchCtrl.isOpen()) {
       prevent();
       toybenchCtrl.close(false);
+      return;
+    }
+    if (app.helpOpen) {
+      prevent();
+      closeHelpModal();
       return;
     }
     if (app.xrayOpen) {
@@ -3727,9 +3841,12 @@ onInputDeviceChange(() => {
   if (legendEl) {
     legendEl.textContent = getHqFooterHintText();
   }
+  if (app.helpOpen) {
+    renderHelpControls();
+  }
 });
 
-// Companion keyboard shortcuts for Space (Title / Toybench / Chimney Drop) and Desk [N]/[C]
+// Companion keyboard shortcuts for Space (Title / Toybench / Chimney Drop), Help [H], and Desk [N]/[C]
 window.addEventListener('keydown', (e) => {
   if (e.__npmConsumed || e.defaultPrevented) return;
   const tag = e.target?.tagName;
@@ -3737,6 +3854,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.repeat && (e.code === 'Space' || e.code === 'Enter')) return;
+
+  if (e.code === 'KeyH' && !e.repeat) {
+    e.preventDefault();
+    toggleHelpModal();
+    return;
+  }
 
   if (app.screen === 'title' && e.code === 'Space') {
     e.preventDefault();

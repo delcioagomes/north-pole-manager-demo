@@ -220,6 +220,14 @@ function generateLettersForYear(state) {
   takeOne(unseen.filter((l) => l.tag === 'heirloom'));
   takeOne(unseen.filter((l) => l.tag === 'nuisance'));
 
+  // Cycle 22: In Era 3+, prioritize at least 1 unseen letter from state.focusRegionId when available
+  if (state.era >= 3 && state.focusRegionId) {
+    const hasFocusLetter = picked.some((l) => l.regionId === state.focusRegionId);
+    if (!hasFocusLetter && picked.length < targetCount) {
+      takeOne(unseen.filter((l) => l.regionId === state.focusRegionId));
+    }
+  }
+
   // Fill remaining slots from unseen era-appropriate letters first
   while (picked.length < targetCount && takeOne(unseen)) {
     // keep drawing distinct unseen letters
@@ -829,22 +837,7 @@ function hasHqCraftRoom(state) {
 }
 
 function getTunedDifficulty(difficultyId) {
-  const base = resolveDifficulty(difficultyId);
-  if (base.id === 'classic') {
-    return {
-      ...base,
-      baseMagic: round2(base.baseMagic + 0.5),
-      decayRate: round2(base.decayRate - 0.5),
-    };
-  }
-  if (base.id === 'nightmare') {
-    return {
-      ...base,
-      baseMagic: round2(base.baseMagic + 3.0),
-      decayRate: round2(base.decayRate - 1.5),
-    };
-  }
-  return base;
+  return resolveDifficulty(difficultyId);
 }
 
 function getHqBuiltRoomCount(state) {
@@ -1099,6 +1092,7 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     bartersUsedThisYear: 0,
     lastLetterIds: [],
     seenLetterIds: [],
+    letterMemory: {},
     letters: [],
     regions: REGIONS.map((r) => ({ ...r })),
     focusRegionId: REGIONS[0].id,
@@ -2199,11 +2193,56 @@ export function buildClimaxRun(state) {
   };
 }
 
+export function applyWeddingChoice(state, choiceId) {
+  const next = cloneState(state);
+  if (choiceId === 'vows') {
+    const curFatigue = clamp(Math.round(Number(next.santaFatigue) || 0), 0, 100);
+    next.santaFatigue = Math.max(0, curFatigue - 25);
+    next.santaSick = false;
+    if (Array.isArray(next.helpers)) {
+      for (const h of next.helpers) {
+        h.morale = clamp(Math.round((Number(h.morale) || 0) + 10), 10, 100);
+      }
+    }
+    next.mrsClaus = true;
+    next.lastNotice = 'Warm vows by the hearth! Santa rested and the crew rejoiced.';
+  } else if (choiceId === 'feast') {
+    if (!next.resources) next.resources = { food: 0, materials: 0, gifts: 0 };
+    const spend = Math.min(4, Math.max(0, Math.round(Number(next.resources.food) || 0)));
+    next.resources.food = Math.max(0, (Number(next.resources.food) || 0) - spend);
+    next.belief = round2(clamp((Number(next.belief) || 0) + 8, 0, 100));
+    next.mrsClaus = true;
+    next.lastNotice = 'The whole valley toasted Mrs. Claus (+8 Belief)!';
+  }
+  return syncEconomy(next);
+}
+
+export function applyHandoffChoice(state, choiceId) {
+  const next = cloneState(state);
+  if (!next.santaStats) next.santaStats = sanitizeSantaStats();
+  if (choiceId === 'tools') {
+    const curSmarts = clamp(Math.round(Number(next.santaStats.smarts ?? 6)), 1, 10);
+    next.santaStats.smarts = Math.min(10, curSmarts + 1);
+    if (!next.resources) next.resources = { food: 0, materials: 0, gifts: 0 };
+    next.resources.materials = Math.max(0, (Number(next.resources.materials) || 0) + 5);
+    next.lastNotice = 'Passed down Master Tools (+1 Smarts, +5 Wood)!';
+  } else if (choiceId === 'hearth') {
+    const curCharm = clamp(Math.round(Number(next.santaStats.charm ?? 6)), 1, 10);
+    next.santaStats.charm = Math.min(10, curCharm + 1);
+    next.belief = round2(clamp((Number(next.belief) || 0) + 6, 0, 100));
+    next.lastNotice = 'Passed down Hearth Lore (+1 Charm, +6 Belief)!';
+  }
+  return syncEconomy(next);
+}
+
 export function resolveChristmasEve(state, liveActions = {}) {
   const next = cloneState(state);
   if (!next.hq) next.hq = createInitialHq(next.era);
   if (!next.stock) next.stock = { wood: 2, cloth: 1, gears: 0, magic: 0 };
   if (!next.santaStats) next.santaStats = sanitizeSantaStats();
+  if (!next.letterMemory || typeof next.letterMemory !== 'object' || Array.isArray(next.letterMemory)) {
+    next.letterMemory = sanitizeLetterMemory(next.letterMemory);
+  }
   if (!Number.isFinite(Number(next.santaHunger))) next.santaHunger = 100;
   if (!Number.isFinite(Number(next.santaStatPoints))) next.santaStatPoints = 0;
   if (!next.economy) {
@@ -2521,14 +2560,60 @@ export function resolveChristmasEve(state, liveActions = {}) {
     let negativeLetterPenalty = 0;
     const santaJrBonus = next.santa.generation >= 2 ? 1.08 : 1.0;
     for (const letter of next.letters) {
+      const targetReg =
+        next.era >= 3 && letter.regionId && Array.isArray(next.regions)
+          ? next.regions.find((r) => r.id === letter.regionId)
+          : null;
+
       if (!letter.verdict) {
         // Ignored / unstamped letter: Santa rode past in silence (-5 Belief each!)
         unstampedCount += 1;
         negativeLetterPenalty += 5;
+        if (targetReg) {
+          targetReg.belief = round2(clamp(targetReg.belief - 3, 0, 100));
+        }
         events.push(`Unanswered letter from ${letter.sender} — rode past in silence (-5 Belief).`);
         continue;
       }
       const verdict = letter.verdict;
+      if (targetReg) {
+        const isAligned =
+          (verdict === 'nice' && letter.trueAlignment === 'nice') ||
+          (verdict === 'coal' && letter.trueAlignment === 'naughty');
+        const isMisaligned =
+          (verdict === 'nice' && letter.trueAlignment === 'naughty') ||
+          (verdict === 'coal' && letter.trueAlignment === 'nice');
+        if (isAligned) {
+          targetReg.belief = round2(clamp(targetReg.belief + 3, 0, 100));
+        } else if (isMisaligned) {
+          targetReg.belief = round2(clamp(targetReg.belief - 3, 0, 100));
+        }
+      }
+
+      if (letter.family) {
+        const prevMem = next.letterMemory[letter.family];
+        const prevNice = prevMem ? Math.max(0, Math.floor(Number(prevMem.niceCount) || 0)) : 0;
+        const prevCoal = prevMem ? Math.max(0, Math.floor(Number(prevMem.coalCount) || 0)) : 0;
+        const prevLastYear = prevMem ? Math.max(0, Math.floor(Number(prevMem.lastYear) || 0)) : 0;
+        const hadPriorWinter = prevNice + prevCoal >= 1 && prevLastYear < next.year;
+        next.letterMemory[letter.family] = {
+          niceCount: prevNice + (verdict === 'nice' ? 1 : 0),
+          coalCount: prevCoal + (verdict === 'coal' ? 1 : 0),
+          lastYear: next.year,
+        };
+        if (hadPriorWinter) {
+          if (prevCoal > 0 && prevCoal >= prevNice) {
+            events.push(
+              `The ${letter.family} line still talks about last year's coal (${prevNice} Nice, ${prevCoal} Coal)!`
+            );
+          } else {
+            events.push(
+              `The ${letter.family} family remembers your past kindness (${prevNice} Nice, ${prevCoal} Coal).`
+            );
+          }
+        }
+      }
+
       if (letter.tag === 'heirloom') {
         if (verdict === 'nice') {
           next.lineage.millerTrust = clamp(next.lineage.millerTrust + 1, 0, 10);
@@ -2606,7 +2691,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
       }
     }
 
-    const nightmareMallMult = diff.id === 'nightmare' ? 1.55 : 1.0;
+    const nightmareMallMult = diff.id === 'nightmare' ? 1.25 : 1.0;
     let mallSum = 0;
     for (const reg of next.regions) {
       if (next.era >= 4) {
@@ -2648,7 +2733,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
     if (next.era >= 4) {
       const claraMult = next.santa.generation >= 4 ? 0.75 : 1.0;
       const cozyMallMult = diff.id === 'cozy' ? 0.5 : 1.0;
-      const nightmareDragMult = diff.id === 'nightmare' ? 2.3 : 1.0;
+      const nightmareDragMult = diff.id === 'nightmare' ? 1.55 : 1.0;
       mallDrag = round2((next.mallPressure / 100) * 7.5 * claraMult * cozyMallMult * nightmareDragMult);
       if (next.mallPressure >= 45) {
         events.push(
@@ -2800,6 +2885,13 @@ export function resolveChristmasEve(state, liveActions = {}) {
     next.santaHunger = clamp(santaHungerBeforeRun + 10, 0, 100);
   }
 
+  // Cycle 28 hook: spare gifts delivered for extra chimney cheer (never counted as wasted)
+  const bonusDrops = Math.max(0, Math.floor(Number(liveActions.bonusDrops) || 0));
+  const bonusDropsMorale = bonusDrops > 0 ? Math.min(6, bonusDrops * 2) : 0;
+  if (bonusDrops > 0) {
+    events.push(`${bonusDrops} spare gift(s) brought extra chimney cheer!`);
+  }
+
   for (const h of next.helpers) {
     const cheerStat = clamp(Number(h.stats?.cheer ?? 5), 1, 10);
     const staminaStat = clamp(Number(h.stats?.stamina ?? 5), 1, 10);
@@ -2811,7 +2903,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
       hqAdj.moraleBonus +
       (hqSummary.messHallMoraleBonus || 0) +
       (hqSummary.kitchenMoraleBonus || 0) +
-      (hqSummary.dormitoryMoraleBonus || 0) -
+      (hqSummary.dormitoryMoraleBonus || 0) +
+      bonusDropsMorale -
       pushMoraleHit -
       overcrowdedMoraleHit;
     if (h.id === 'nora' && h.role === 'gather') {
@@ -3254,6 +3347,20 @@ export function serializeState(state) {
   return JSON.stringify(state);
 }
 
+function sanitizeLetterMemory(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [family, entry] of Object.entries(raw)) {
+    if (!family || typeof family !== 'string' || !entry || typeof entry !== 'object') continue;
+    out[family] = {
+      niceCount: Math.max(0, Math.floor(Number(entry.niceCount) || 0)),
+      coalCount: Math.max(0, Math.floor(Number(entry.coalCount) || 0)),
+      lastYear: Math.max(0, Math.floor(Number(entry.lastYear) || 0)),
+    };
+  }
+  return out;
+}
+
 export function deserializeState(json) {
   const parsed = typeof json === 'string' ? JSON.parse(json) : json;
   if (!parsed || typeof parsed !== 'object') {
@@ -3338,6 +3445,7 @@ export function deserializeState(json) {
     bartersUsedThisYear: Math.max(0, Math.floor(Number(parsed.bartersUsedThisYear) || 0)),
     lastLetterIds: Array.isArray(parsed.lastLetterIds) ? [...parsed.lastLetterIds] : [],
     seenLetterIds: Array.isArray(parsed.seenLetterIds) ? [...parsed.seenLetterIds] : [],
+    letterMemory: sanitizeLetterMemory(parsed.letterMemory),
     helpers: Array.isArray(parsed.helpers) ? parsed.helpers.map((h) => hydrateHelper(h)) : base.helpers,
     letters: Array.isArray(parsed.letters) ? parsed.letters.map((l) => ({ ...l })) : [],
     regions:

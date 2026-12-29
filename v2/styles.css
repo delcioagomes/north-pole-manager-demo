@@ -699,18 +699,42 @@ canvas {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 5px;
+  padding: 0 8px;
   background: var(--npm-uiPanel);
   color: var(--npm-parchment);
   border-bottom: 2px solid var(--npm-outline);
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .topbar-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
+}
+
+.top-bar .stat-pill,
+.top-bar #stat-belief {
+  padding: 3px 6px;
+}
+
+.top-bar .snes-btn-sm {
+  padding: 4px 7px;
+  white-space: nowrap;
+}
+
+.topbar-help-btn {
+  min-width: 28px;
+  padding: 4px 8px;
+  background: var(--npm-gold);
+  color: var(--npm-outline);
+}
+
+.topbar-help-btn:hover:not(:disabled) {
+  background: var(--npm-ember);
+  color: var(--npm-outline);
 }
 
 .stat-pill,
@@ -3499,6 +3523,82 @@ canvas {
   width: 100%;
   padding: 10px 12px;
   font-size: 15px;
+  text-transform: none;
+}
+
+/* ============================================================================
+ * CYCLE 38: COMPACT HOW-TO-PLAY MODAL ([?] / H)
+ * ========================================================================== */
+
+.help-modal-box {
+  max-width: 680px;
+}
+
+.help-modal-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.help-steps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.help-step-card {
+  padding: 9px 12px;
+  background: var(--npm-parchmentShade);
+  border: 2px solid rgba(20, 21, 28, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.help-step-head {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--npm-crimson);
+}
+
+.help-step-copy {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.38;
+  color: var(--npm-ink);
+}
+
+.help-controls-box {
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--npm-parchment);
+}
+
+.help-controls-head {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--npm-gold);
+  letter-spacing: 0.04em;
+}
+
+.help-controls-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.help-controls-grid strong {
+  color: var(--npm-gold);
 }
 
 .recommended-tag {

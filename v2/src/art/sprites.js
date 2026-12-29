@@ -1890,55 +1890,352 @@ export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = nul
  * 5. CLIMAX RUN — Carmen Sandiego / Elifoot Snowy Night Sleigh Delivery
  * ========================================================================== */
 
-function drawSleighTeam(ctx, x, y, pal, time, reindeerCount = 3) {
-  const sx = i(x);
-  const sy = i(y) + Math.round(Math.sin(time * 5) * 3);
+function isReducedMotionActive(overrideVal) {
+  if (typeof overrideVal === 'boolean') return overrideVal;
+  return typeof document !== 'undefined' && Boolean(document.body?.classList?.contains('reduced-motion'));
+}
 
-  // Golden reins connecting sleigh to reindeer
-  const leadX = sx + 22 + reindeerCount * 22;
-  px(ctx, sx + 12, sy - 4, leadX - (sx + 12), 2, pal.gold);
-
-  // Galloping pixel reindeer
-  for (let d = 0; d < reindeerCount; d++) {
-    const dx = sx + 26 + d * 22;
-    const gallop = Math.round(Math.sin(time * 10 + d * 1.1) * 2);
-    // Body
-    box(ctx, dx - 6, sy - 6 + gallop, 12, 6, pal.woodLight, pal.outline, 1);
-    // Head + antlers
-    box(ctx, dx + 4, sy - 10 + gallop, 6, 5, pal.woodLight, pal.outline, 1);
-    px(ctx, dx + 5, sy - 13 + gallop, 2, 3, pal.parchment);
-    // Red nose on lead reindeer
-    if (d === reindeerCount - 1) {
-      px(ctx, dx + 9, sy - 8 + gallop, 3, 3, pal.crimsonBright);
-    }
-    // Legs
-    px(ctx, dx - 5, sy + gallop, 2, 4, pal.outline);
-    px(ctx, dx + 3, sy + gallop, 2, 4, pal.outline);
+/**
+ * Soft drifting 16-bit aurora shimmer ribbons in the night sky.
+ * Quietly flattened and static when reducedMotion is active.
+ */
+function drawAuroraRibbons(ctx, rx, ry, rw, rh, pal, time, reducedMotion = false) {
+  const skyTop = ry + 6;
+  const bandSpan = Math.max(20, i(rh * 0.28));
+  const colStep = 8;
+  ctx.save();
+  if (reducedMotion) {
+    // Calm, flattened static aurora veil for reduced-motion preference
+    ctx.globalAlpha = 0.11;
+    px(ctx, rx + 6, skyTop + 8, Math.max(8, rw - 12), Math.max(6, i(bandSpan * 0.26)), pal.pineLight);
+    ctx.globalAlpha = 0.08;
+    px(ctx, rx + 14, skyTop + 14 + Math.max(4, i(bandSpan * 0.16)), Math.max(8, rw - 28), Math.max(5, i(bandSpan * 0.20)), pal.coldGlow);
+    ctx.restore();
+    return;
   }
 
-  // Sleigh runners (gold)
-  px(ctx, sx - 16, sy + 6, 30, 3, pal.gold);
-  px(ctx, sx + 12, sy + 2, 4, 5, pal.gold);
+  for (let ax = rx + 2; ax < rx + rw - 2; ax += colStep) {
+    const colW = Math.min(colStep, rx + rw - 2 - ax);
+    const wave1 = Math.sin(ax * 0.017 + time * 0.65) * 9 + Math.cos(ax * 0.008 - time * 0.38) * 5;
+    const wave2 = Math.sin(ax * 0.022 - time * 0.52 + 1.8) * 7;
+    const shimmer = 0.5 + 0.5 * Math.sin(ax * 0.045 + time * 1.4);
+    const y1 = skyTop + i(bandSpan * 0.34 + wave1);
+    const y2 = skyTop + i(bandSpan * 0.58 + wave2);
 
-  // Sleigh hull (crimson)
-  box(ctx, sx - 14, sy - 4, 26, 10, pal.crimson, pal.outline, 2);
-  px(ctx, sx - 10, sy - 2, 18, 2, pal.gold);
+    ctx.globalAlpha = 0.06 + shimmer * 0.08;
+    px(ctx, ax, y1 - 8, colW, 18, pal.pineLight);
+    ctx.globalAlpha = 0.08 + shimmer * 0.07;
+    px(ctx, ax, y1, colW, 6, pal.coldGlow);
+    // Faint drifting upper curtain rib
+    ctx.globalAlpha = 0.05 + (1 - shimmer) * 0.06;
+    px(ctx, ax, y2 - 5, colW, 12, pal.coldGlow);
+    if (shimmer > 0.72) {
+      ctx.globalAlpha = 0.12;
+      px(ctx, ax, y1 + 4, colW, 2, pal.parchment);
+    }
+  }
+  ctx.restore();
+}
 
-  // Toy sack in back
-  box(ctx, sx - 12, sy - 11, 10, 8, pal.woodMid, pal.outline, 2);
+/**
+ * Gentle rising pixel chimney hearth smoke wisps (warm on lit cottages, soot on coal).
+ * Quietly flattened/static when reducedMotion is active.
+ */
+function drawChimneyHearthSmoke(ctx, cx, baseY, pal, time, seed = 0, opts = {}) {
+  const { isCoal = false, isLit = false, isUnread = false, wind = 0, tall = false, reducedMotion = false } = opts;
+  if (isUnread) return;
 
-  // Santa silhouette
-  box(ctx, sx - 1, sy - 12, 9, 9, pal.crimsonBright, pal.outline, 2);
-  box(ctx, sx + 1, sy - 17, 6, 6, pal.skin, pal.outline, 1);
-  px(ctx, sx + 2, sy - 13, 5, 3, pal.parchment); // Beard
-  px(ctx, sx, sy - 19, 7, 3, pal.crimson); // Hat
-  px(ctx, sx - 2, sy - 19, 2, 2, pal.parchment); // Pom-pom
+  const puffCount = reducedMotion ? 2 : (isLit ? 4 : 3);
+  const riseMax = tall ? 34 : 24;
+  const baseSz = tall ? 8 : 5;
 
-  // Twinkling stardust wake behind sleigh
-  for (let t = 1; t <= 5; t++) {
-    const tx = sx - 18 - t * 9;
-    const ty = sy + Math.round(Math.sin(time * 8 + t) * 4);
-    px(ctx, tx, ty, t % 2 === 0 ? 3 : 2, t % 2 === 0 ? 3 : 2, t % 2 === 0 ? pal.gold : pal.snow);
+  for (let sm = 0; sm < puffCount; sm++) {
+    const sp = reducedMotion
+      ? (sm === 0 ? 0.22 : 0.60)
+      : (time * (isLit ? 0.72 : 0.62) + seed * 0.29 + sm / puffCount) % 1;
+    const sway = reducedMotion
+      ? (sm === 0 ? 1 : 3)
+      : Math.round(wind * sp * (tall ? 0.11 : 0.04) + Math.sin(time * 2.1 + sm * 1.4 + seed) * (tall ? 4 : 3));
+    const sx = i(cx + sway);
+    const sy = i(baseY - 4 - sp * riseMax);
+    const sz = Math.max(3, baseSz - sm + (reducedMotion ? 0 : (sp > 0.55 ? 1 : 0)));
+    const sh = Math.max(2, sz - 1);
+
+    const fill = isCoal
+      ? (sm === 0 ? '#2b2533' : '#4a4254')
+      : isLit
+        ? (sm === 0 ? pal.parchment : sm === 1 ? pal.snow : pal.parchmentShade)
+        : pal.parchmentShade;
+    const rim = isCoal ? '#6d6678' : isLit ? pal.parchment : pal.snow;
+
+    // Subtle espresso bottom shadow so wisps separate crisply against bright sky/aurora
+    if (sm < 2) {
+      ctx.save();
+      ctx.globalAlpha = isCoal ? 0.55 : 0.32;
+      px(ctx, sx - i(sz * 0.5), sy + sh, sz, 1, pal.outline);
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.globalAlpha = reducedMotion ? 0.62 : Math.max(0.32, 0.88 - sp * 0.45);
+    px(ctx, sx - i(sz * 0.5), sy, sz, sh, fill);
+    px(ctx, sx - i(sz * 0.5), sy, Math.max(2, sz - 1), 1, rim);
+    ctx.restore();
+  }
+
+  // Tiny warm hearth spark drifting off lit non-coal cottages (suppressed under reducedMotion)
+  if (isLit && !isCoal && !reducedMotion) {
+    const ep = (time * 1.25 + seed * 0.41) % 1;
+    const ex = i(cx + Math.round(Math.sin(time * 4.2 + seed) * 3) + wind * ep * 0.05);
+    const ey = i(baseY - 4 - ep * (tall ? 26 : 16));
+    px(ctx, ex, ey, 2, 2, ep < 0.45 ? pal.gold : pal.ember);
+  }
+}
+
+/**
+ * Crisp dark-espresso-outlined 16-bit ribbon-wrapped gift parcel with optional 4-frame tumble.
+ */
+function drawGiftParcel16Bit(ctx, x, y, size, pal, opts = {}) {
+  const gx = i(x);
+  const gy = i(y);
+  const s = Math.max(9, i(size));
+  const half = i(s * 0.5);
+  const wrapCol = opts.wrapCol || pal.crimsonBright;
+  const wrapSh = shadeHex(wrapCol, -36);
+  const ribbonCol = opts.ribbonCol || pal.gold;
+  const tumble = opts.reducedMotion ? 0 : (Math.abs(i(opts.tumbleFrame || 0)) % 4);
+  const bow = Boolean(opts.bow);
+  const ribW = s >= 14 ? 3 : 2;
+  const ribOff = Math.floor(ribW * 0.5);
+
+  if (opts.halo) {
+    ctx.save();
+    ctx.fillStyle = pal.gold;
+    ctx.globalAlpha = 0.22;
+    ctx.fillRect(gx - half - 2, gy - half - 2, s + 4, s + 4);
+    ctx.restore();
+  }
+
+  if (tumble === 0 || tumble === 2) {
+    box(ctx, gx - half, gy - half, s, s, wrapCol, pal.outline, 2);
+    px(ctx, gx - half + 2, gy + half - 4, s - 4, 2, wrapSh);
+    px(ctx, gx + half - 4, gy - half + 2, 2, s - 4, wrapSh);
+    px(ctx, gx - ribOff, gy - half + 2, ribW, s - 4, ribbonCol);
+    px(ctx, gx - half + 2, gy - ribOff, s - 4, ribW, ribbonCol);
+    px(ctx, gx - half + 2, gy - half + 2, 2, 2, pal.parchment);
+    if (bow) {
+      const bowY = tumble === 2 ? gy + half - 1 : gy - half - 4;
+      px(ctx, gx - 5, bowY, 4, 4, pal.outline);
+      px(ctx, gx + 1, bowY, 4, 4, pal.outline);
+      px(ctx, gx - 4, bowY + 1, 2, 2, ribbonCol);
+      px(ctx, gx + 2, bowY + 1, 2, 2, ribbonCol);
+    }
+    return;
+  }
+
+  // Stepped 16-bit tumbling skew frame (tumble 1 = tilt right, tumble 3 = tilt left)
+  const dir = tumble === 1 ? 1 : -1;
+  const bands = 4;
+  const bandH = Math.max(2, Math.ceil(s / bands));
+  // Dark espresso outline pass
+  for (let b = 0; b < bands; b++) {
+    const by = gy - half + b * bandH;
+    const hNow = Math.min(bandH, gy + half - by);
+    if (hNow <= 0) continue;
+    const shift = Math.round((b - 1.5) * dir * (s >= 14 ? 1.4 : 1));
+    px(
+      ctx,
+      gx - half + shift - 2,
+      by - (b === 0 ? 2 : 0),
+      s + 4,
+      hNow + (b === 0 ? 2 : 0) + (b === bands - 1 ? 2 : 0),
+      pal.outline
+    );
+  }
+  // Stepped wrap & ribbon pass
+  for (let b = 0; b < bands; b++) {
+    const by = gy - half + b * bandH;
+    const hNow = Math.min(bandH, gy + half - by);
+    if (hNow <= 0) continue;
+    const shift = Math.round((b - 1.5) * dir * (s >= 14 ? 1.4 : 1));
+    px(ctx, gx - half + shift, by, s, hNow, b === bands - 1 ? wrapSh : wrapCol);
+    px(ctx, gx - ribOff + shift, by, ribW, hNow, ribbonCol);
+    if (b === 1 || b === 2) {
+      px(ctx, gx - half + shift, gy - ribOff, s, Math.min(ribW, hNow), ribbonCol);
+    }
+  }
+  const topShift = Math.round(-1.5 * dir * (s >= 14 ? 1.4 : 1));
+  px(ctx, gx - half + topShift + 1, gy - half + 1, 2, 2, pal.parchment);
+  if (bow) {
+    px(ctx, gx + topShift - 4, gy - half - 4, 4, 4, pal.outline);
+    px(ctx, gx + topShift + 1, gy - half - 4, 4, 4, pal.outline);
+    px(ctx, gx + topShift - 3, gy - half - 3, 2, 2, ribbonCol);
+    px(ctx, gx + topShift + 2, gy - half - 3, 2, 2, ribbonCol);
+  }
+}
+
+function drawSleighTeam(ctx, x, y, pal, time, reindeerCount = 3, opts = {}) {
+  const reducedMotion = Boolean(opts.reducedMotion);
+  const sx = i(x);
+  const sy = i(y) + (reducedMotion ? 0 : Math.round(Math.sin(time * 5) * 3));
+  const leadX = sx + 22 + reindeerCount * 22;
+  const bellPulse = reducedMotion ? 0 : Math.floor(time * 7) % 2;
+
+  // 1. Dark-espresso-outlined golden reins connecting sleigh to lead reindeer
+  px(ctx, sx + 10, sy - 6, leadX - (sx + 10) + 2, 4, pal.outline);
+  px(ctx, sx + 11, sy - 5, leadX - (sx + 11), 2, pal.gold);
+  // Tiny jingle bell pips along reins between reindeer
+  for (let b = 0; b < reindeerCount - 1; b++) {
+    const bx = sx + 37 + b * 22;
+    const by = sy - 4 + (b % 2 === bellPulse ? 1 : 0);
+    px(ctx, bx - 1, by - 1, 4, 4, pal.outline);
+    px(ctx, bx, by, 2, 2, b % 2 === 0 ? pal.gold : pal.crimsonBright);
+  }
+
+  // 2. Two-frame galloping pixel reindeer (crisp espresso outlines, antlers, harness bells, glowing lead nose)
+  for (let d = 0; d < reindeerCount; d++) {
+    const dx = sx + 26 + d * 22;
+    const frame = reducedMotion ? 0 : Math.floor(time * 8 + d * 0.7) % 2;
+    const gallopY = reducedMotion ? 0 : (frame === 0 ? -2 : 1);
+    const dy = sy + gallopY;
+    const isLead = d === reindeerCount - 1;
+
+    // 2-frame galloping legs with crisp dark espresso outlines
+    if (frame === 0) {
+      // Leap frame: front legs stretched forward, rear legs kicked back
+      px(ctx, dx + 3, dy - 1, 6, 3, pal.outline);
+      px(ctx, dx + 5, dy + 1, 4, 2, pal.outline);
+      px(ctx, dx - 9, dy - 1, 5, 3, pal.outline);
+      px(ctx, dx - 11, dy + 1, 4, 2, pal.outline);
+      px(ctx, dx + 4, dy, 4, 1, pal.woodDark);
+      px(ctx, dx - 8, dy, 3, 1, pal.woodDark);
+    } else {
+      // Stride frame: tucked push-off beneath belly
+      px(ctx, dx + 2, dy, 4, 5, pal.outline);
+      px(ctx, dx - 6, dy, 4, 5, pal.outline);
+      px(ctx, dx + 3, dy + 1, 2, 3, pal.woodDark);
+      px(ctx, dx - 5, dy + 1, 2, 3, pal.woodDark);
+    }
+
+    // Little fluffy parchment tail tuft
+    px(ctx, dx - 10, dy - 7, 3, 3, pal.outline);
+    px(ctx, dx - 9, dy - 6, 2, 2, pal.parchment);
+
+    // Outlined body with warm back/chest highlight
+    box(ctx, dx - 8, dy - 8, 15, 8, pal.woodMid, pal.outline, 2);
+    px(ctx, dx - 6, dy - 6, 10, 2, pal.woodLight);
+    px(ctx, dx - 5, dy - 2, 8, 1, pal.woodDark);
+
+    // Harness collar strap & gleaming brass bell on chest
+    px(ctx, dx + 3, dy - 8, 3, 7, pal.crimson);
+    px(ctx, dx + 4, dy - 5 + (frame === 0 ? 0 : 1), 3, 3, pal.outline);
+    px(ctx, dx + 5, dy - 4 + (frame === 0 ? 0 : 1), 1, 1, pal.gold);
+
+    // Branching antler silhouette (dark espresso backing + parchment tines)
+    px(ctx, dx + 3, dy - 16, 2, 6, pal.outline);
+    px(ctx, dx + 1, dy - 15, 3, 2, pal.outline);
+    px(ctx, dx + 7, dy - 16, 2, 6, pal.outline);
+    px(ctx, dx + 8, dy - 14, 2, 2, pal.outline);
+    px(ctx, dx + 4, dy - 15, 1, 4, pal.parchment);
+    px(ctx, dx + 2, dy - 14, 2, 1, pal.parchmentShade);
+    px(ctx, dx + 7, dy - 15, 1, 4, pal.parchment);
+    px(ctx, dx + 8, dy - 13, 1, 1, pal.parchmentShade);
+
+    // Outlined neck, head & bright eye
+    box(ctx, dx + 3, dy - 12, 8, 6, pal.woodLight, pal.outline, 2);
+    px(ctx, dx + 5, dy - 7, 2, 2, pal.parchment); // throat tuft
+    px(ctx, dx + 7, dy - 10, 2, 2, pal.outline);
+
+    // Lead reindeer glowing crimson nose (crisp halo + specular glint!)
+    if (isLead) {
+      ctx.save();
+      ctx.fillStyle = pal.crimsonBright;
+      ctx.globalAlpha = reducedMotion ? 0.30 : (0.28 + bellPulse * 0.16);
+      ctx.fillRect(dx + 8, dy - 12, 9, 9);
+      ctx.restore();
+      px(ctx, dx + 9, dy - 11, 6, 6, pal.outline);
+      px(ctx, dx + 10, dy - 10, 4, 4, pal.crimsonBright);
+      px(ctx, dx + 10, dy - 10, 2, 2, pal.parchment);
+    } else {
+      px(ctx, dx + 10, dy - 9, 2, 2, pal.outline);
+    }
+  }
+
+  // 3. Warm brass sleigh lantern aura (stepped pixel halo behind sleigh prow)
+  const lantX = sx + 14;
+  const lantY = sy - 7;
+  ctx.save();
+  ctx.fillStyle = pal.ember;
+  ctx.globalAlpha = reducedMotion ? 0.14 : (0.12 + bellPulse * 0.06);
+  ctx.fillRect(lantX - 9, lantY - 8, 18, 18);
+  ctx.fillStyle = pal.gold;
+  ctx.globalAlpha = reducedMotion ? 0.22 : (0.20 + bellPulse * 0.08);
+  ctx.fillRect(lantX - 5, lantY - 4, 10, 10);
+  ctx.restore();
+
+  // 4. Sleigh runners (ornate curved gold with dark espresso outline)
+  px(ctx, sx - 18, sy + 5, 34, 5, pal.outline);
+  px(ctx, sx - 17, sy + 6, 32, 3, pal.gold);
+  px(ctx, sx - 15, sy + 7, 26, 1, pal.parchment);
+  // Upturned front curl & struts
+  px(ctx, sx + 12, sy + 1, 6, 6, pal.outline);
+  px(ctx, sx + 13, sy + 2, 4, 4, pal.gold);
+  px(ctx, sx - 10, sy + 3, 4, 3, pal.outline);
+  px(ctx, sx - 9, sy + 3, 2, 3, pal.gold);
+  px(ctx, sx + 5, sy + 3, 4, 3, pal.outline);
+  px(ctx, sx + 6, sy + 3, 2, 3, pal.gold);
+
+  // 5. Toy sack in rear (bulging woodMid burlap with dark outline + peeking toy box)
+  box(ctx, sx - 15, sy - 13, 12, 10, pal.woodMid, pal.outline, 2);
+  px(ctx, sx - 13, sy - 11, 5, 3, pal.woodLight);
+  px(ctx, sx - 11, sy - 15, 5, 4, pal.outline);
+  px(ctx, sx - 10, sy - 14, 3, 2, pal.pineLight); // peeking green gift corner
+  px(ctx, sx - 12, sy - 12, 7, 2, pal.gold); // tied cord
+
+  // 6. Sleigh hull (crimson body + highlight rim + gilded scrollwork + espresso outline)
+  box(ctx, sx - 16, sy - 6, 30, 11, pal.crimson, pal.outline, 2);
+  px(ctx, sx - 14, sy - 4, 26, 2, pal.crimsonBright);
+  px(ctx, sx - 14, sy + 1, 26, 2, pal.hearthBrickDark);
+  px(ctx, sx - 12, sy - 2, 22, 2, pal.gold);
+  px(ctx, sx + 10, sy - 8, 5, 5, pal.outline); // raised prow lip
+  px(ctx, sx + 11, sy - 7, 3, 3, pal.gold);
+
+  // Brass sleigh lantern mounted on prow
+  px(ctx, lantX - 2, lantY - 3, 6, 7, pal.outline);
+  px(ctx, lantX - 1, lantY - 2, 4, 1, pal.gold);
+  px(ctx, lantX - 1, lantY + 2, 4, 1, pal.gold);
+  px(ctx, lantX - 1, lantY - 1, 4, 3, bellPulse === 0 || reducedMotion ? pal.gold : pal.parchment);
+
+  // 7. Santa's fluttering scarf (behind neck, crisp dark espresso outline)
+  const scarfWave = reducedMotion ? 0 : (Math.floor(time * 9) % 2);
+  px(ctx, sx - 10, sy - 14 + scarfWave, 10, 4, pal.outline);
+  px(ctx, sx - 14, sy - 13 - scarfWave, 6, 4, pal.outline);
+  px(ctx, sx - 9, sy - 13 + scarfWave, 8, 2, pal.crimsonBright);
+  px(ctx, sx - 13, sy - 12 - scarfWave, 5, 2, pal.crimsonBright);
+  px(ctx, sx - 13, sy - 12 - scarfWave, 2, 2, pal.gold); // gold tassel tip
+
+  // 8. Santa silhouette (crisp espresso outline, gloved reins hand, rosy face, fluffy beard, curved cap)
+  box(ctx, sx - 2, sy - 13, 11, 9, pal.crimsonBright, pal.outline, 2);
+  px(ctx, sx, sy - 11, 3, 5, pal.parchment); // white fur trim front
+  px(ctx, sx + 7, sy - 8, 4, 4, pal.outline); // gloved hand holding reins
+  px(ctx, sx + 8, sy - 7, 2, 2, pal.gold);
+  // Head + beard + cap
+  box(ctx, sx, sy - 19, 8, 7, pal.skin, pal.outline, 2);
+  px(ctx, sx + 4, sy - 16, 2, 1, pal.outline); // eye
+  px(ctx, sx + 1, sy - 14, 6, 3, pal.parchment); // fluffy beard
+  px(ctx, sx - 1, sy - 22, 9, 5, pal.outline);
+  px(ctx, sx, sy - 21, 7, 3, pal.crimson);
+  px(ctx, sx - 1, sy - 19, 9, 2, pal.parchment); // cap brim
+  px(ctx, sx - 4, sy - 21, 4, 4, pal.outline);
+  px(ctx, sx - 3, sy - 20, 2, 2, pal.parchment); // pom-pom
+
+  // 9. Twinkling stardust wake behind sleigh
+  const wakeCount = reducedMotion ? 3 : 5;
+  for (let t = 1; t <= wakeCount; t++) {
+    const tx = sx - 20 - t * 9;
+    const ty = sy + (reducedMotion ? 0 : Math.round(Math.sin(time * 8 + t) * 4));
+    const sz = t % 2 === 0 ? 3 : 2;
+    px(ctx, tx - 1, ty - 1, sz + 2, sz + 2, pal.outline);
+    px(ctx, tx, ty, sz, sz, t % 2 === 0 ? pal.gold : pal.snow);
   }
 }
 
@@ -1963,6 +2260,7 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
   ctx.clip();
 
   const era = recordKnownEra(climaxState.era ?? lastKnownEra);
+  const reducedMotion = isReducedMotionActive(climaxState.reducedMotion);
   const progress = Math.max(0, Math.min(1, Number(climaxState.progress ?? ((time * 0.12) % 1))));
   const deliveredCount = Number(climaxState.delivered ?? Math.floor(progress * 8));
   const reindeerCount = Math.min(4, Math.max(2, Number(climaxState.reindeer ?? 3)));
@@ -2019,6 +2317,7 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
   }
 
   // Curved Foreground Snowdrifts (or cohesive dark-indigo/snowy pixel edge over rooftop_skyline.png)
+  drawAuroraRibbons(ctx, rx, ry, rw, rh, pal, time, reducedMotion);
   if (era >= 4) {
     drawEra4MallSkyline(ctx, rx, rw, groundY, scrollX * 0.6, pal, time);
     drawEraSearchlights(ctx, rx, ry, rw, rh, time, pal);
@@ -2057,20 +2356,19 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
       ctx.globalAlpha = 1;
     }
 
-    // Chimney + animated smoke puffs (dark soot puffs for coal stops!)
+    // Chimney + gentle rising pixel hearth smoke wisps (dark soot puffs for coal stops!)
     const chimLeft = hIdx % 2 === 1;
     const chimX = chimLeft ? hx + 6 : hx + hw - 14;
     const chimY = hy - roofH - 8;
     box(ctx, chimX, chimY, 9, 14, era === 1 ? pal.woodDark : era >= 4 ? '#354961' : pal.hearthBrick, pal.outline, 2);
     px(ctx, chimX - 1, chimY - 2, 11, 3, pal.snow);
-    if (!isUnread) {
-      for (let sm = 0; sm < 3; sm++) {
-        const sp = (time * 0.8 + hIdx * 0.29 + sm * 0.33) % 1;
-        const sx = chimX + 3 + Math.round(Math.sin(time * 2 + sm + hIdx) * 4);
-        const sy = chimY - 6 - i(sp * 22);
-        px(ctx, sx, sy, 5 - sm, 4 - Math.min(2, sm), isCoal ? '#3a3442' : pal.parchmentShade);
-      }
-    }
+    drawChimneyHearthSmoke(ctx, chimX + 4, chimY - 2, pal, time, hIdx, {
+      isCoal,
+      isLit,
+      isUnread,
+      tall: false,
+      reducedMotion,
+    });
 
     drawEraRooftopBody(ctx, { hx, hy, hw, hh, roofH, era, isUnread, isLit, isCoal, pal, time, idx: hIdx, compact: true });
   }
@@ -2078,20 +2376,25 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
   // 3. Santa's Sleigh & Reindeer Flying Across the Night Sky
   const sleighX = rx + 36 + i(progress * Math.max(40, rw - 140));
   const sleighY = ry + i(rh * 0.28);
-  drawSleighTeam(ctx, sleighX, sleighY, pal, time, reindeerCount);
+  drawSleighTeam(ctx, sleighX, sleighY, pal, time, reindeerCount, { reducedMotion });
 
   // 4. Twinkling Gift Arcs Dropping to Chimneys (ONLY when sack has gifts; otherwise cozy sleigh-wave sparkle!)
   const hasGifts = climaxState.giftsLeft === undefined ? true : Number(climaxState.giftsLeft) > 0;
   if (hasGifts) {
     const dropCount = 3;
     for (let d = 0; d < dropCount; d++) {
-      const dp = (time * 0.95 + d * 0.33) % 1;
+      const dp = reducedMotion ? (0.28 + d * 0.22) : ((time * 0.95 + d * 0.33) % 1);
       const gx = sleighX - 10 - i(dp * 34);
       const gy = sleighY + 6 + i(dp * dp * (rh * 0.48));
       if (dp < 0.85) {
-        box(ctx, gx - 4, gy - 4, 9, 9, d % 2 === 0 ? pal.crimsonBright : pal.pineLight, pal.outline, 1);
-        px(ctx, gx, gy - 3, 2, 7, pal.gold);
-        px(ctx, gx - 3, gy, 7, 2, pal.gold);
+        drawGiftParcel16Bit(ctx, gx, gy, 10, pal, {
+          wrapCol: d % 2 === 0 ? pal.crimsonBright : pal.pineLight,
+          ribbonCol: pal.gold,
+          tumbleFrame: Math.floor(time * 7 + d * 1.5),
+          bow: true,
+          halo: true,
+          reducedMotion,
+        });
       } else {
         // Golden touchdown sparkle burst!
         px(ctx, gx - 6, gy, 4, 2, pal.gold);
@@ -2350,6 +2653,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   }
 
   const era = recordKnownEra(manualState.era ?? lastKnownEra);
+  const reducedMotion = isReducedMotionActive(manualState.reducedMotion);
   const sleighX = rx + i(manualState.sleighX ?? rw * 0.24);
   const sleighY = ry + i(manualState.sleighY ?? rh * 0.22);
   const scrollX = Number(manualState.scrollX ?? 0);
@@ -2408,6 +2712,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   }
 
   // Era 4 distant mall towers & sweeping pale-gold searchlight beams behind the sleigh
+  drawAuroraRibbons(ctx, rx, ry, rw, rh, pal, time, reducedMotion);
   const searchlightTime = Number.isFinite(manualState.searchlightTime) ? manualState.searchlightTime : time;
   const spottedFlash = Boolean(manualState.spottedFlash);
   const spottedStatic = Boolean(manualState.spottedStatic);
@@ -2486,17 +2791,15 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     const ch = i(h.chimneyH);
     const cy = hy - roofH - ch + 10;
 
-    // Rising smoke plume (dark soot for coal hit, none for unread)
-    if (!isUnread) {
-      for (let sm = 0; sm < 3; sm++) {
-        const sp = (time * 0.9 + h.index * 0.27 + sm * 0.33) % 1;
-        const smX = cx + i(cw * 0.5) + Math.round(wind * sp * 0.12 + Math.sin(time * 2.5 + sm) * 4);
-        const smY = cy - 8 - i(sp * 34);
-        const smSz = Math.max(4, 9 - sm * 2);
-        const smCol = isCoalHit ? '#352f3d' : h.hit ? pal.gold : pal.parchmentShade;
-        px(ctx, smX - smSz / 2, smY, smSz, smSz - 1, smCol);
-      }
-    }
+    // Gentle rising pixel hearth smoke wisps (warm on lit cottages, soot on coal hit, none for unread)
+    drawChimneyHearthSmoke(ctx, cx + i(cw * 0.5), cy - 4, pal, time, h.index || 0, {
+      isCoal: isCoalHit,
+      isLit: Boolean(h.hit) && !isCoalHit,
+      isUnread,
+      wind,
+      tall: true,
+      reducedMotion,
+    });
 
     // Chimney shaft styled to match the era (stacked stone / brick / guild stone / steel vent)
     const chimMain = era === 1 ? '#6e6a6e' : era === 3 ? '#7c7670' : era >= 4 ? '#354961' : pal.hearthBrick;
@@ -2692,8 +2995,8 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   }
 
   // 4. Santa's Sleigh & Reindeer Team
-  drawSleighTeam(ctx, sleighX, sleighY, pal, pushed ? time * 1.8 : time, reindeerCount);
-  if (pushed) {
+  drawSleighTeam(ctx, sleighX, sleighY, pal, pushed ? time * 1.8 : time, reindeerCount, { reducedMotion });
+  if (pushed && !reducedMotion) {
     // Speed burst golden trail lines
     for (let l = 0; l < 4; l++) {
       px(ctx, sleighX - 42 - l * 16, sleighY - 8 + l * 6, 18, 2, pal.gold);
@@ -2716,15 +3019,17 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       px(ctx, gx + 2, gy, 4, 3, '#17141c');
     } else {
       // Stardust trail
-      px(ctx, gx - 2, gy - 12, 4, 4, pal.gold);
-      px(ctx, gx - 1, gy - 20, 3, 3, pal.snow);
-      // Wrapped gift box
-      box(ctx, gx - 8, gy - 8, 16, 16, g.colorIdx % 2 === 0 ? pal.crimsonBright : pal.pineLight, pal.outline, 2);
-      px(ctx, gx - 1, gy - 6, 3, 12, pal.gold);
-      px(ctx, gx - 6, gy - 1, 12, 3, pal.gold);
-      // Bow on top
-      px(ctx, gx - 4, gy - 11, 3, 3, pal.gold);
-      px(ctx, gx + 1, gy - 11, 3, 3, pal.gold);
+      px(ctx, gx - 2, gy - 13, 4, 4, pal.gold);
+      px(ctx, gx - 1, gy - 21, 3, 3, pal.snow);
+      // Outlined tumbling ribbon-wrapped gift parcel
+      drawGiftParcel16Bit(ctx, gx, gy, 16, pal, {
+        wrapCol: g.colorIdx % 2 === 0 ? pal.crimsonBright : pal.pineLight,
+        ribbonCol: pal.gold,
+        tumbleFrame: Math.floor(time * 7 + (g.colorIdx || 0) + (g.x || 0) * 0.02),
+        bow: true,
+        halo: true,
+        reducedMotion,
+      });
     }
   }
 
@@ -3456,20 +3761,13 @@ export function drawDynastyPostcard(ctx, w = 640, h = 360, palOrKey = null, stat
   const sceneX = 18;
   const sceneY = 18;
   const sceneW = pw - 36;
-  const sceneH = Math.max(96, i(ph * 0.32));
+  const sceneH = Math.max(96, i(ph * 0.30));
 
   box(ctx, sceneX, sceneY, sceneW, sceneH, pal.skyDeep, pal.outline, 2);
   px(ctx, sceneX + 2, sceneY + i(sceneH * 0.48), sceneW - 4, i(sceneH * 0.28), pal.coldBlue);
 
-  // Stepped aurora ribbon
-  for (let ax = sceneX + 12; ax < sceneX + sceneW - 20; ax += 18) {
-    const wave = Math.round(Math.sin(ax * 0.04) * 6);
-    ctx.globalAlpha = 0.28;
-    px(ctx, ax, sceneY + 14 + wave, 14, 10, pal.pineLight);
-    ctx.globalAlpha = 0.2;
-    px(ctx, ax, sceneY + 20 + wave, 14, 8, pal.coldGlow);
-  }
-  ctx.globalAlpha = 1;
+  // Soft static aurora shimmer ribbons across the postcard sky
+  drawAuroraRibbons(ctx, sceneX, sceneY, sceneW, sceneH, pal, 0.4, isReducedMotionActive(state?.reducedMotion));
 
   // Twinkling stars
   for (let st = 0; st < 24; st++) {
@@ -3507,36 +3805,117 @@ export function drawDynastyPostcard(ctx, w = 640, h = 360, palOrKey = null, stat
   ctx.fillStyle = pal.gold;
   ctx.fillText(bannerLabel, i(pw * 0.5), sceneY + 28);
 
-  // 3. Left Column: Santa Lineage Crest Medallion
-  const bodyY = sceneY + sceneH + 12;
-  const bodyH = ph - bodyY - 20;
-  const crestW = Math.max(132, i(pw * 0.23));
+  // 3. Left Column: Gilded Wooden Santa Portrait Frame + 4-Era Crest Badge Strip
+  const bodyY = sceneY + sceneH + 10;
+  const bodyH = ph - bodyY - 18;
+  const crestW = Math.max(148, i(pw * 0.24));
   const crestX = 22;
   const crestY = bodyY;
 
   bevelBox(ctx, crestX, crestY, crestW, bodyH, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
-  box(ctx, crestX + 8, crestY + 8, crestW - 16, bodyH - 58, pal.skyDeep, pal.gold, 2);
 
-  // Pixel Santa & hearth flame inside crest
+  // Active Santa era & generation (matches drawCharacterPortrait slicing math)
   const era = Math.max(1, Math.min(4, Number(state?.era) || 4));
-  drawSantaSprite(ctx, crestX + i(crestW * 0.5) - 4, crestY + i((bodyH - 58) * 0.58) + 8, pal, era, 0.5);
-  drawPixelFlame(ctx, crestX + crestW - 28, crestY + bodyH - 56, 2, pal, 0.4, 'warm');
+  const gen = Math.max(1, Math.min(4, Number(state?.santa?.generation) || era));
 
-  // 4-Generation lineage stars
-  const gen = Math.max(1, Math.min(4, Number(state?.santa?.generation) || 4));
-  for (let g = 0; g < 4; g++) {
-    const gx = crestX + i(crestW * 0.5) - 34 + g * 20;
-    const gy = crestY + bodyH - 42;
-    box(ctx, gx, gy, 10, 10, g < gen ? pal.gold : pal.hearthBrickDark, pal.outline, 2);
+  // Gilded wooden portrait frame
+  const framePadX = 10;
+  const frameW = crestW - framePadX * 2;
+  const frameH = Math.min(130, bodyH - 70);
+  const frameX = crestX + framePadX;
+  const frameY = crestY + 8;
+
+  // Outer carved wood molding & inner gilded fillet
+  bevelBox(ctx, frameX, frameY, frameW, frameH, pal.woodMid, pal.woodLight, pal.woodDark, pal.outline, 2);
+  bevelBox(ctx, frameX + 4, frameY + 4, frameW - 8, frameH - 8, pal.gold, pal.parchment, pal.ember, pal.outline, 2);
+  // Corner brass rosettes on gilded frame
+  px(ctx, frameX + 2, frameY + 2, 4, 4, pal.gold);
+  px(ctx, frameX + frameW - 6, frameY + 2, 4, 4, pal.gold);
+  px(ctx, frameX + 2, frameY + frameH - 6, 4, 4, pal.gold);
+  px(ctx, frameX + frameW - 6, frameY + frameH - 6, 4, 4, pal.gold);
+
+  const pX = frameX + 8;
+  const pY = frameY + 8;
+  const pW = Math.max(16, frameW - 16);
+  const pH = Math.max(16, frameH - 16);
+
+  // Painted portrait from portrait_santas_sheet with graceful headless procedural fallback
+  const santasSheet = getAsset('portrait_santas_sheet');
+  if (santasSheet) {
+    const quad = Math.max(0, Math.min(3, gen - 1));
+    const qCol = quad % 2;
+    const qRow = Math.floor(quad / 2);
+    const qw = Math.floor(santasSheet.naturalWidth / 2);
+    const qh = Math.floor(santasSheet.naturalHeight / 2);
+    const insetX = Math.max(4, Math.round(qw * 0.035));
+    const insetY = Math.max(4, Math.round(qh * 0.035));
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      santasSheet,
+      qCol * qw + insetX,
+      qRow * qh + insetY,
+      Math.max(1, qw - insetX * 2),
+      Math.max(1, qh - insetY * 2),
+      pX,
+      pY,
+      pW,
+      pH
+    );
+    // Crisp dark inner aperture outline
+    ctx.strokeStyle = pal.outline;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pX, pY, pW, pH);
+  } else {
+    // Graceful procedural fallback (headless Node or before image load completes)
+    box(ctx, pX, pY, pW, pH, pal.skyDeep, pal.outline, 2);
+    px(ctx, pX + 2, pY + i(pH * 0.48), pW - 4, i(pH * 0.30), pal.coldBlue);
+    px(ctx, pX + 2, pY + i(pH * 0.78), pW - 4, Math.max(4, i(pH * 0.22) - 2), pal.snow);
+    drawSantaSprite(ctx, pX + i(pW * 0.5) - 2, pY + i(pH * 0.58), pal, era, 0.5);
+    drawPixelFlame(ctx, pX + pW - 18, pY + pH - 12, 2, pal, 0.4, 'warm');
   }
 
-  // Santa name under crest
+  // Crisp 4-Era Crest Badge Strip (I · II · III · IV)
+  const eraNumerals = ['I', 'II', 'III', 'IV'];
+  const eraColors = [
+    { fill: pal.ember, hi: pal.gold },
+    { fill: pal.crimson, hi: pal.crimsonBright },
+    { fill: pal.pine, hi: pal.pineLight },
+    { fill: pal.coldBlue, hi: pal.coldGlow },
+  ];
+  const badgeCount = 4;
+  const badgeGap = 5;
+  const badgeW = Math.floor((frameW - badgeGap * (badgeCount - 1)) / badgeCount);
+  const badgeH = 24;
+  const stripW = badgeW * badgeCount + badgeGap * (badgeCount - 1);
+  const stripX = crestX + i((crestW - stripW) * 0.5);
+  const stripY = frameY + frameH + 6;
+
+  ctx.font = 'bold 14px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let eIdx = 0; eIdx < badgeCount; eIdx++) {
+    const bx = stripX + eIdx * (badgeW + badgeGap);
+    const reached = eIdx < era;
+    const isActive = eIdx === era - 1;
+    const colDef = eraColors[eIdx];
+    const bFill = reached ? colDef.fill : pal.hearthBrickDark;
+    const bHi = isActive ? pal.gold : reached ? colDef.hi : pal.bg;
+    const bOutline = isActive ? pal.gold : pal.outline;
+    bevelBox(ctx, bx, stripY, badgeW, badgeH, bFill, bHi, pal.outline, bOutline, 2);
+    ctx.fillStyle = isActive ? pal.parchment : reached ? pal.gold : pal.woodLight;
+    ctx.fillText(eraNumerals[eIdx], bx + i(badgeW * 0.5), stripY + i(badgeH * 0.5) + 1);
+    if (eIdx < badgeCount - 1) {
+      px(ctx, bx + badgeW + 2, stripY + i(badgeH * 0.5) - 1, 2, 2, pal.gold);
+    }
+  }
+
+  // Santa name under 4-Era crest badge strip
   const santaName = String(state?.santa?.name || 'Clara Claus').slice(0, 14);
   ctx.font = 'bold 14px monospace';
   ctx.fillStyle = pal.parchment;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(santaName, crestX + i(crestW * 0.5), crestY + bodyH - 16);
+  ctx.fillText(santaName, crestX + i(crestW * 0.5), stripY + badgeH + 16, crestW - 12);
 
   // 4. Right Column: Dynasty Legacy Title, Epitaph & Stats Grid
   const rightX = crestX + crestW + 16;

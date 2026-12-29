@@ -263,7 +263,7 @@ export function createAlmanacController({
         runNote = `You flew the sleigh yourself: ${r.hits} clean chimney hits (best streak x${r.maxStreak || 0}) — ${multStr}.`;
       }
     } else {
-      runNote = 'The crew ran an automated ballpark route across the rooftops.';
+      runNote = 'The crew flew the scheduled route across the rooftops.';
     }
     if (r.craftPolishBonus > 0) {
       runNote += ` Hand-finished toys added +${Math.round(r.craftPolishBonus * 100)}% Magic warmth.`;
@@ -342,10 +342,10 @@ export function createAlmanacController({
       const nextEraDef = ERAS[nextEraId] || ERAS[2];
       const eraBannerCopy =
         nextEraId === 2
-          ? "NEW AGE DAWNS — ERA 2: AGE OF LETTERS! Santa's Desk, Wooden Toys, Pip & Marta, and Workshop Upgrades are now open."
+          ? "New Age Dawns — Era 2: Age of Letters! Santa's Desk, Wooden Toys, Pip & Marta, and Workshop Upgrades are now open."
           : nextEraId === 3
-            ? 'NEW AGE DAWNS — ERA 3: WORLD & GUILDS! The World Map (5 traditions) and Elf Guild Hiring Hall are now open!'
-            : `NEW AGE DAWNS — ${nextEraDef.name.toUpperCase()}! Commercial Malls climb each winter — weigh Assembly Robots vs. Fair Elf Rights Charter.`;
+            ? 'New Age Dawns — Era 3: World & Guilds! The World Map (5 traditions) and Elf Guild Hiring Hall are now open.'
+            : `New Age Dawns — ${nextEraDef.name}! Commercial Malls climb each winter — weigh Assembly Robots vs. Fair Elf Rights Charter.`;
       banners.push(`
         <div class="debrief-banner debrief-banner-era">
           ${esc(eraBannerCopy)}
@@ -355,14 +355,14 @@ export function createAlmanacController({
     if (r.santaHandoff) {
       banners.push(`
         <div class="debrief-banner debrief-banner-handoff">
-          GENERATIONAL HANDOFF (YEAR ${st.year}): ${esc(st.santa.name)} (${esc(st.santa.title)}) takes the reins!
+          Generational Handoff (Year ${st.year}): ${esc(st.santa.name)} (${esc(st.santa.title)}) takes the reins!
         </div>
       `);
     }
     if (st.campaignFailed || r.campaignFailed) {
       banners.push(`
         <div class="debrief-banner debrief-banner-fading" role="alert" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
-          <div><strong>DEFEAT / LAST EMBER ENDED:</strong> Two winters at 0% Belief ended this dynasty.</div>
+          <div><strong>Last Ember Ended:</strong> Two winters at 0% Belief ended this dynasty.</div>
           <button id="btn-start-new-campaign" class="snes-btn snes-btn-primary" type="button">START NEW CAMPAIGN</button>
         </div>
       `);
@@ -370,7 +370,7 @@ export function createAlmanacController({
     if (r.fadingHearth) {
       banners.push(`
         <div class="debrief-banner debrief-banner-fading">
-          FADING HEARTH RECOVERY: One child left warm crusts by the fire (+3 Food, +3 Materials). The spark endures!
+          <strong>Fading Hearth Recovery:</strong> One child left warm crusts by the fire (+3 Food, +3 Materials). The spark endures!
         </div>
       `);
     }
@@ -494,7 +494,7 @@ export function createAlmanacController({
         </div>
         <button id="btn-next-christmas" class="wax-btn wax-btn-crimson" type="button">
           ${r.year === 12 ? `KEEP PLAYING ENDLESSLY (YEAR ${st.year}) →` : `NEXT CHRISTMAS (YEAR ${st.year}) →`}
-          <span class="btn-sub">${r.year === 12 ? 'DYNASTY LEGACY SEALED · PRESS [ENTER]' : 'OPEN NEXT ALMANAC CHAPTER · [ENTER]'}</span>
+          <span class="btn-sub">${r.year === 12 ? 'Dynasty legacy sealed · Press [Enter]' : 'Open next Almanac chapter · [Enter]'}</span>
         </button>
       </div>
     `;

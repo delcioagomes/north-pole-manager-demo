@@ -76,7 +76,7 @@
             <div class="climax-timer-row">
               <span id="climax-timer-label">0.0s / 3.0s</span>
               <span id="climax-stops-label">STOPS: 0 / 5</span>
-              <span class="sim-ticker-badge">AUTO-DELIVER (3s BALLPARK)</span>
+              <span class="sim-ticker-badge">AUTO-DELIVER (3s CREW RUN)</span>
             </div>
             <div class="climax-progress-track">
               <div id="climax-progress-fill" class="climax-progress-fill"></div>
@@ -145,11 +145,11 @@
         </div>
       </div>
 
-      <!-- Optional Hand-Finish Toybench Skill Overlay (~6s) -->
+      <!-- Optional 1-Strike Masterwork Forge Overlay (~1.5s) -->
       <div id="modal-toybench" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Hand-Finish Toybench">
         <div class="modal-box toybench-modal-box parchment-panel">
           <header class="modal-header">
-            <div class="modal-title">HAND-FINISH TOYBENCH — STAMP 5 WOODEN TOYS</div>
+            <div class="modal-title">HAND-FINISH TOYBENCH</div>
             <button id="btn-close-toybench" class="snes-btn snes-btn-sm" type="button">AUTO-CRAFT [ESC]</button>
           </header>
           <div class="toybench-body">
@@ -158,15 +158,43 @@
             </div>
             <div class="toybench-controls wood-panel">
               <div class="toybench-stats">
-                <span class="stat-pill">TOY <strong id="toybench-count-label">1 / 5</strong></span>
-                <span class="stat-pill">STARS <strong id="toybench-stars-label">0 / 5</strong></span>
+                <span class="stat-pill">TIER: <strong id="toybench-count-label">READY</strong></span>
+                <span class="stat-pill">STARS <strong id="toybench-stars-label">0 / 3</strong></span>
                 <span class="stat-pill">BONUS <strong id="toybench-bonus-label">+0%</strong></span>
               </div>
               <button id="btn-toybench-stamp" class="wax-btn wax-btn-gold" type="button">
-                STAMP STAR [SPACE / CLICK]
-                <span class="btn-sub">HIT THE GOLDEN POLISH ZONE</span>
+                STRIKE FORGE [SPACE / CLICK]
+                <span class="btn-sub">Strike when the hammer crosses gold</span>
               </button>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact How-To-Play Modal ([?] / H) -->
+      <div id="modal-help" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="How to Play">
+        <div class="modal-box help-modal-box parchment-panel">
+          <header class="modal-header">
+            <div class="modal-title">HOW TO PLAY</div>
+            <button id="btn-close-help" class="snes-btn snes-btn-sm" type="button">CLOSE [ESC]</button>
+          </header>
+          <div id="help-modal-body" class="help-modal-body">
+            <p class="help-step-copy"><strong>Goal: Keep Belief above 0% for 12 winters — deliver enough gifts without spoiling porches.</strong></p>
+            <ol class="help-steps-list">
+              <li class="help-step-card">
+                <div class="help-step-head">1. Build HQ &amp; Assign Elves</div>
+                <p class="help-step-copy">Build a <strong>Workshop</strong> and <strong>Dormitory</strong> first. Keep extra Wood for crafting toys, and pair matching rooms next to each other for <strong>+</strong> adjacent bonuses.</p>
+              </li>
+              <li class="help-step-card">
+                <div class="help-step-head">2. Stamp Letters</div>
+                <p class="help-step-copy">Read the neutral <strong>Elf Note</strong> carefully before stamping Nice or Coal. Clerks can delegate unread mail at <strong>75% accuracy</strong> (<strong>90%</strong> with a Mailroom).</p>
+              </li>
+              <li class="help-step-card">
+                <div class="help-step-head">3. Fly or Auto-Deliver</div>
+                <p class="help-step-copy">Follow the dotted plumb-line and <strong>DROP!</strong> badge over each chimney. Any spare gifts left at the end earn <strong>BONUS CHEER!</strong></p>
+              </li>
+            </ol>
+            <div id="help-controls-summary" class="help-controls-box wood-panel"></div>
           </div>
         </div>
       </div>
@@ -193,19 +221,19 @@
             <p id="milestone-story" class="milestone-story"></p>
             <div id="milestone-blessing" class="milestone-blessing wood-panel"></div>
             <div class="milestone-actions">
-              <div id="milestone-wedding-choices" class="milestone-wedding-choices hidden" role="group" aria-label="Wedding Celebration Choice">
+              <div id="milestone-wedding-choices" class="milestone-wedding-choices hidden" role="group" aria-label="Milestone Legacy Choice">
                 <button id="btn-wedding-cozy" class="wax-btn wax-btn-pine milestone-choice-btn" type="button">
-                  COZY HEARTH VOWS [1]
+                  <span id="btn-wedding-cozy-label">Cozy Hearth Vows [1]</span>
                   <span id="btn-wedding-cozy-sub" class="btn-sub">-25 Fatigue · Cure Cold · +10 Elf Morale</span>
                 </button>
                 <button id="btn-wedding-feast" class="wax-btn wax-btn-crimson milestone-choice-btn" type="button">
-                  GRAND VILLAGE FEAST [2]
+                  <span id="btn-wedding-feast-label">Grand Village Feast [2]</span>
                   <span id="btn-wedding-feast-sub" class="btn-sub">4 Food · +8 Belief Across the Valley</span>
                 </button>
               </div>
               <button id="btn-close-milestone" class="wax-btn wax-btn-crimson" type="button">
                 CELEBRATE &amp; CONTINUE [ENTER]
-                <span class="btn-sub">RETURN TO THE NORTH POLE HEARTH</span>
+                <span class="btn-sub">Return to the North Pole Hearth</span>
               </button>
             </div>
           </div>

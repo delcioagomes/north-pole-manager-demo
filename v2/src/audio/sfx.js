@@ -778,6 +778,9 @@ function playTone(freq, duration, opts = {}) {
 
   osc.type = opts.type || 'square';
   osc.frequency.setValueAtTime(freq, now);
+  if (opts.detune) {
+    osc.detune.setValueAtTime(opts.detune, now);
+  }
   if (opts.endFreq) {
     osc.frequency.exponentialRampToValueAtTime(Math.max(20, opts.endFreq), now + duration);
   }
@@ -787,12 +790,24 @@ function playTone(freq, duration, opts = {}) {
   gain.gain.linearRampToValueAtTime(peak, now + (opts.attack || 0.008));
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
-  osc.connect(gain);
+  let tailNode = osc;
+  let filter = null;
+  if (opts.filterFreq) {
+    filter = ctx.createBiquadFilter();
+    filter.type = opts.filterType || 'lowpass';
+    filter.frequency.setValueAtTime(opts.filterFreq, now);
+    filter.Q.setValueAtTime(opts.filterQ ?? 0.7, now);
+    osc.connect(filter);
+    tailNode = filter;
+  }
+
+  tailNode.connect(gain);
   gain.connect(masterGain);
 
   osc.onended = () => {
     try {
       osc.disconnect();
+      if (filter) filter.disconnect();
       gain.disconnect();
     } catch (_) {}
   };
@@ -889,17 +904,229 @@ export function playSleighBell() {
   playNoise(0.08, { filterType: 'highpass', freq: 4800, gain: 0.09 });
 }
 
-/** Delivery outcome chime: cheerful rising triad if good, wistful sigh if missed. */
-export function playDeliveryChime(good = true) {
-  if (good) {
-    playTone(523.25, 0.12, { type: 'triangle', delay: 0.0, gain: 0.24 });
-    playTone(659.25, 0.12, { type: 'triangle', delay: 0.075, gain: 0.24 });
-    playTone(783.99, 0.18, { type: 'square', delay: 0.15, gain: 0.14 });
-    playTone(1046.5, 0.24, { type: 'triangle', delay: 0.22, gain: 0.22 });
-  } else {
-    playTone(392.0, 0.16, { type: 'triangle', delay: 0.0, gain: 0.2 });
-    playTone(329.63, 0.24, { type: 'triangle', endFreq: 293.66, delay: 0.13, gain: 0.18 });
+const DELIVERY_PENTATONIC = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6];
+
+/**
+ * Delivery outcome chime:
+ * - Numeric `streak` (default 0): climbs warm pentatonic SNES chime scale (C5→D5→E5→G5→A5→C6)
+ *   for streaks `0..5+`, softened through a cozy lowpass filter.
+ * - Backwards-compatible boolean callers: `false` plays the wistful miss sigh;
+ *   `true` plays the classic cheerful rising C-major triad with warm lowpass polish.
+ */
+export function playDeliveryChime(streak = 0) {
+  if (streak === false) {
+    playTone(N.G4, 0.16, { type: 'triangle', delay: 0.0, gain: 0.2, filterFreq: 1600 });
+    playTone(N.E4, 0.24, { type: 'triangle', endFreq: N.D4, delay: 0.13, gain: 0.18, filterFreq: 1400 });
+    return;
   }
+
+  if (streak === true) {
+    playTone(N.C5, 0.12, { type: 'triangle', delay: 0.0, gain: 0.22, filterFreq: 2400 });
+    playTone(N.E5, 0.12, { type: 'triangle', delay: 0.075, gain: 0.22, filterFreq: 2600 });
+    playTone(N.G5, 0.18, { type: 'sine', delay: 0.15, gain: 0.18, filterFreq: 2900 });
+    playTone(N.C6, 0.26, { type: 'triangle', delay: 0.22, gain: 0.2, filterFreq: 3100 });
+    return;
+  }
+
+  const parsed = Number(streak);
+  const idx = Math.max(
+    0,
+    Math.min(DELIVERY_PENTATONIC.length - 1, Math.floor(Number.isFinite(parsed) ? parsed : 0))
+  );
+  const root = DELIVERY_PENTATONIC[idx];
+  const cutoff = 2200 + idx * 240; // 2200 Hz → 3400 Hz warm lowpass ceiling
+  const mainDelay = idx > 0 ? 0.045 : 0.0;
+
+  // Brief ascending pentatonic grace note from the previous combo step
+  if (idx > 0) {
+    const prev = DELIVERY_PENTATONIC[idx - 1];
+    playTone(prev, 0.1, {
+      type: 'triangle',
+      delay: 0.0,
+      gain: 0.11,
+      filterFreq: Math.max(1800, cutoff - 350),
+    });
+  }
+
+  // Warm bell fundamental + soft wooden/celesta body
+  playTone(root, 0.26 + idx * 0.025, {
+    type: 'sine',
+    delay: mainDelay,
+    attack: 0.008,
+    gain: 0.23,
+    filterFreq: cutoff,
+  });
+  playTone(root, 0.14, {
+    type: 'triangle',
+    delay: mainDelay,
+    attack: 0.006,
+    gain: 0.13,
+    filterFreq: cutoff * 0.85,
+  });
+
+  // Gentle octave bell shimmer
+  playTone(root * 2, 0.18, {
+    type: 'sine',
+    delay: mainDelay + 0.014,
+    attack: 0.006,
+    gain: 0.055,
+    filterFreq: Math.min(3600, cutoff + 400),
+  });
+
+  // Subtle celebratory sparkle tail at max combo (5+ → C6)
+  if (idx >= DELIVERY_PENTATONIC.length - 1) {
+    playTone(N.E5 * 2, 0.24, {
+      type: 'sine',
+      delay: mainDelay + 0.065,
+      attack: 0.01,
+      gain: 0.06,
+      filterFreq: 3500,
+    });
+    playTone(N.G5 * 2, 0.28, {
+      type: 'triangle',
+      delay: mainDelay + 0.11,
+      attack: 0.01,
+      gain: 0.04,
+      filterFreq: 3600,
+    });
+  }
+}
+
+/** Joyful two-chord SNES sleigh/church bell flourish for Year 3 Wedding & Generational Handoff. */
+export function playWeddingBells() {
+  const chord1 = [N.G4, N.B4, N.D5, N.G5];
+  const chord2 = [N.C5, N.E5, N.G5, N.C6];
+
+  // First warm rolled church-bell peal (G major)
+  chord1.forEach((freq, i) => {
+    const t = i * 0.028;
+    playTone(freq, 0.44, {
+      type: 'sine',
+      delay: t,
+      attack: 0.008,
+      gain: 0.12,
+      filterFreq: 2800,
+    });
+    playTone(freq, 0.34, {
+      type: 'triangle',
+      delay: t,
+      attack: 0.006,
+      gain: 0.055,
+      detune: i % 2 === 0 ? -4 : 4,
+      filterFreq: 2400,
+    });
+  });
+
+  // Second resonant resolving peal (C major) with gentle detuned bell overtones
+  chord2.forEach((freq, i) => {
+    const t = 0.28 + i * 0.032;
+    playTone(freq, 0.72, {
+      type: 'sine',
+      delay: t,
+      attack: 0.008,
+      gain: 0.14,
+      filterFreq: 3200,
+    });
+    playTone(freq * 2, 0.32, {
+      type: 'sine',
+      delay: t + 0.01,
+      attack: 0.006,
+      gain: 0.035,
+      detune: 5,
+      filterFreq: 3400,
+    });
+  });
+
+  // Airy sleigh-bell shimmer framing the resolving chord
+  playNoise(0.14, { filterType: 'bandpass', freq: 4400, q: 1.8, delay: 0.29, gain: 0.065 });
+  playTone(2093, 0.26, { type: 'triangle', delay: 0.31, gain: 0.06, filterFreq: 3200 });
+}
+
+/** Subtle, non-piercing brass/synth double-blip warning when Era 4 mall searchlights spot the sleigh. */
+export function playSpottedAlarm() {
+  // Subtle relay tick when beam locks on
+  playNoise(0.035, { filterType: 'bandpass', freq: 920, q: 1.6, gain: 0.06 });
+
+  // Blip 1: warm lowpass brassy D4 pulse
+  playTone(N.D4, 0.11, {
+    type: 'sawtooth',
+    endFreq: N.Cs4,
+    delay: 0.0,
+    attack: 0.008,
+    gain: 0.095,
+    filterFreq: 1050,
+    filterQ: 0.9,
+  });
+  playTone(N.D4 * 0.5, 0.12, {
+    type: 'triangle',
+    delay: 0.0,
+    attack: 0.01,
+    gain: 0.13,
+    filterFreq: 680,
+  });
+
+  // Blip 2: gentle minor-third warning repeat (F4)
+  playTone(N.F4, 0.15, {
+    type: 'sawtooth',
+    endFreq: N.E4,
+    delay: 0.135,
+    attack: 0.008,
+    gain: 0.105,
+    filterFreq: 1200,
+    filterQ: 0.9,
+  });
+  playTone(N.F4 * 0.5, 0.16, {
+    type: 'triangle',
+    delay: 0.135,
+    attack: 0.01,
+    gain: 0.14,
+    filterFreq: 740,
+  });
+}
+
+/** Crisp anvil/spark chime scaled by forge tier: 'gold' | 'silver' | 'bronze' | 'miss'. */
+export function playForgeStrike(tier = 'silver') {
+  const key = String(tier || 'silver').toLowerCase();
+
+  if (key === 'miss') {
+    // Dull muffled iron/wood clunk — no sparkle ring
+    playTone(105, 0.11, { type: 'triangle', endFreq: 48, gain: 0.28, filterFreq: 420 });
+    playNoise(0.065, { filterType: 'lowpass', freq: 520, gain: 0.18 });
+    playTone(185, 0.12, {
+      type: 'sawtooth',
+      endFreq: 130,
+      delay: 0.012,
+      gain: 0.085,
+      filterFreq: 760,
+    });
+    return;
+  }
+
+  if (key === 'gold') {
+    // Heroic luminous anvil ring + spark shimmer
+    playTone(150, 0.11, { type: 'triangle', endFreq: 70, gain: 0.3, filterFreq: 700 });
+    playNoise(0.055, { filterType: 'bandpass', freq: 2600, q: 1.5, gain: 0.16 });
+    playTone(N.E5, 0.42, { type: 'sine', delay: 0.008, gain: 0.2, filterFreq: 3400 });
+    playTone(N.B5, 0.36, { type: 'triangle', delay: 0.015, gain: 0.14, detune: 3, filterFreq: 3600 });
+    playTone(N.E5 * 2, 0.28, { type: 'sine', delay: 0.032, gain: 0.08, detune: -4, filterFreq: 3600 });
+    playNoise(0.09, { filterType: 'highpass', freq: 3800, delay: 0.04, gain: 0.065 });
+    return;
+  }
+
+  if (key === 'bronze') {
+    // Warm lower forge clink
+    playTone(120, 0.1, { type: 'triangle', endFreq: 58, gain: 0.24, filterFreq: 540 });
+    playNoise(0.05, { filterType: 'bandpass', freq: 1500, q: 1.3, gain: 0.14 });
+    playTone(N.A4, 0.22, { type: 'sine', delay: 0.008, gain: 0.18, filterFreq: 2200 });
+    playTone(N.E5, 0.18, { type: 'triangle', delay: 0.018, gain: 0.09, filterFreq: 2100 });
+    return;
+  }
+
+  // Default: 'silver' — clean crisp harmonic anvil strike
+  playTone(135, 0.1, { type: 'triangle', endFreq: 65, gain: 0.26, filterFreq: 620 });
+  playNoise(0.05, { filterType: 'bandpass', freq: 2100, q: 1.4, gain: 0.15 });
+  playTone(N.C5, 0.3, { type: 'sine', delay: 0.008, gain: 0.19, filterFreq: 3000 });
+  playTone(N.G5, 0.24, { type: 'triangle', delay: 0.016, gain: 0.11, detune: 3, filterFreq: 2900 });
 }
 
 /** Celebratory 16-bit SNES era-advancement fanfare. */

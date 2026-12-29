@@ -44,6 +44,7 @@ import {
 
 const SETTINGS_KEY = 'npm_v2_settings';
 const DAWN_CLEARED_KEY = 'npm_v2_dawn_cleared';
+const REDUCED_MOTION_KEY = 'npm_v2_reduced_motion';
 export const SLOT_KEYS = ['npm_v2_slot_1', 'npm_v2_slot_2', 'npm_v2_slot_3'];
 export const SLOT_META_KEY = 'npm_v2_slot_meta';
 
@@ -93,6 +94,95 @@ export function markDawnCleared() {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function isReducedMotionEnabled() {
+  try {
+    return localStorage.getItem(REDUCED_MOTION_KEY) === '1';
+  } catch {
+    return typeof document !== 'undefined'
+      ? Boolean(document.body?.classList?.contains('reduced-motion'))
+      : false;
+  }
+}
+
+function syncReducedMotionClass(enabled) {
+  if (typeof document !== 'undefined' && document.body?.classList) {
+    document.body.classList.toggle('reduced-motion', Boolean(enabled));
+  }
+}
+
+export function setReducedMotionEnabled(enabled) {
+  const next = Boolean(enabled);
+  try {
+    localStorage.setItem(REDUCED_MOTION_KEY, next ? '1' : '0');
+  } catch {
+    // Ignore storage quota errors; class toggle below still applies for session
+  }
+  syncReducedMotionClass(next);
+  return next;
+}
+
+export function formatRelativeSaveTime(savedAt, now = Date.now()) {
+  const ts = Number(savedAt);
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const diffSec = Math.floor(Math.max(0, now - ts) / 1000);
+  if (diffSec < 60) return 'Saved just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Saved ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Saved ${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `Saved ${diffDay}d ago`;
+}
+
+function getEraBadgeStyle(eraId) {
+  const era = Math.max(1, Math.min(4, Number(eraId) || 1));
+  if (era === 1) return 'background:var(--npm-crimson); color:var(--npm-parchment);';
+  if (era === 2) return 'background:var(--npm-gold); color:var(--npm-outline);';
+  if (era === 3) return 'background:var(--npm-pine); color:var(--npm-parchment);';
+  return 'background:var(--npm-skyDeep); color:var(--npm-snow);';
+}
+
+function getBeliefBarColor(beliefPct) {
+  if (beliefPct < 40) return 'var(--npm-skyMid)';
+  if (beliefPct < 70) return 'var(--npm-ember)';
+  return 'var(--npm-pineLight)';
+}
+
+function renderRichSaveMetaHtml(slotIndex, saved, { activeTag = '' } = {}) {
+  const eraNum = Math.max(1, Math.min(4, Number(saved.era) || 1));
+  const eraName = ERAS[eraNum]?.name || `Era ${eraNum}`;
+  const diffLabel = resolveDifficulty(saved.difficulty).label;
+  const heirName = saved.santa?.name || 'Original Santa';
+  const beliefPct = Math.max(0, Math.min(100, Math.round(Number(saved.belief) || 0)));
+  const beliefColor = getBeliefBarColor(beliefPct);
+  const relTime = formatRelativeSaveTime(readSaveSlotMeta(slotIndex)?.savedAt);
+  const timeHtml = relTime
+    ? `<span style="font-size:14px; color:var(--npm-woodDark); opacity:0.88; white-space:nowrap;">${esc(relTime)}</span>`
+    : '';
+
+  return `
+    <div class="save-slot-meta" style="flex:1; min-width:0; gap:6px;">
+      <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; justify-content:space-between;">
+        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0;">
+          <strong style="font-size:15px;">SLOT ${slotIndex + 1}${esc(activeTag)} — YEAR ${saved.year}</strong>
+          <span title="${esc(eraName)}" style="display:inline-flex; align-items:center; font-size:14px; font-weight:700; line-height:1.1; padding:2px 8px; border-radius:3px; border:2px solid var(--npm-outline); white-space:nowrap; ${getEraBadgeStyle(eraNum)}">Age ${eraNum}</span>
+        </div>
+        ${timeHtml}
+      </div>
+      <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px; justify-content:space-between;">
+        <span style="font-size:14px; color:var(--npm-ink);">${esc(heirName)} · ${esc(diffLabel)}</span>
+        <div style="display:inline-flex; align-items:center; gap:8px; white-space:nowrap;" aria-label="Belief ${beliefPct}%">
+          <span style="font-size:14px; font-weight:700; color:var(--npm-ink);">BELIEF</span>
+          <div style="width:96px; height:12px; background:var(--npm-woodDark); border:2px solid var(--npm-outline); border-radius:2px; overflow:hidden; flex-shrink:0;">
+            <div style="width:${beliefPct}%; height:100%; background:${beliefColor};"></div>
+          </div>
+          <span style="font-size:14px; font-weight:700; color:var(--npm-ink); min-width:40px; text-align:right;">${beliefPct}%</span>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 export function loadSettings() {
@@ -242,8 +332,8 @@ export function createMenuController({
   let savesCursorSlot = 0; // 0..2
   let savesCursorCol = 0; // 0 = LOAD, 1 = DELETE
   let saveModalCursorSlot = 0; // 0..2
-  let optionsTabCursor = 0; // 0=diff, 1=vol, 2=mute, 3=music, 4=bell, 5=seed
-  let optionsModalCursor = 0; // 0=diff, 1=vol, 2=mute, 3=music, 4=bell, 5=seed
+  let optionsTabCursor = 0; // 0=diff, 1=vol, 2=mute, 3=music, 4=bell, 5=reduced_motion, 6=seed
+  let optionsModalCursor = 0; // 0=diff, 1=vol, 2=mute, 3=music, 4=bell, 5=reduced_motion, 6=seed
   let pendingDeleteSlot = null;
   let pendingDeleteTimer = null;
   let pendingOverwriteSlot = null;
@@ -257,7 +347,7 @@ export function createMenuController({
 
   const menuScreenEl = menuContentEl?.closest('#screen-menu') || null;
   const VOLUME_STEP = 0.05;
-  const OPTIONS_ROW_COUNT = 6;
+  const OPTIONS_ROW_COUNT = 7;
 
   function isMenuScreenVisible() {
     if (!menuScreenEl) return true;
@@ -613,6 +703,8 @@ export function createMenuController({
     const volPct = Math.round(getVolume() * 100);
     const muted = isMuted();
     const musicOn = isMusicEnabled();
+    const reducedMotion = isReducedMotionEnabled();
+    const reducedMotionId = options.reducedMotionId || 'btn-toggle-reduced-motion';
     const getCursor = typeof options.getCursor === 'function' ? options.getCursor : () => -1;
     const setCursor = typeof options.setCursor === 'function' ? options.setCursor : () => {};
     const focused = getCursor();
@@ -630,6 +722,9 @@ export function createMenuController({
           ${musicOn ? 'MUSIC: ON' : 'MUSIC: OFF'}
         </button>
         <button id="opt-test-sfx" data-opt-row="4" type="button" class="snes-btn snes-btn-sm ${focused === 4 ? 'snes-focused' : ''}">TEST BELL</button>
+        <button id="${esc(reducedMotionId)}" data-toggle-reduced-motion="1" data-opt-row="5" type="button" aria-pressed="${reducedMotion ? 'true' : 'false'}" class="snes-btn snes-btn-sm ${reducedMotion ? 'snes-btn-primary' : 'snes-btn-pine'} ${focused === 5 ? 'snes-focused' : ''}">
+          ${reducedMotion ? 'REDUCED MOTION: ON' : 'REDUCED MOTION: OFF'}
+        </button>
       </div>
       <div class="era-script-note">
         <strong>4-AGE COLOR SCRIPT (AUTOMATIC):</strong> Your workshop palette shifts naturally across history —
@@ -680,6 +775,12 @@ export function createMenuController({
       unlockAudio();
       playSleighBell();
     });
+
+    container.querySelector('[data-toggle-reduced-motion]')?.addEventListener('click', (e) => {
+      if (typeof e?.stopPropagation === 'function') e.stopPropagation();
+      setCursor(5);
+      toggleReducedMotionAndRefresh(onUpdate);
+    });
   }
 
   function syncOptionsFocusUI(rootEl, cursor) {
@@ -724,6 +825,13 @@ export function createMenuController({
     }
     playClick();
     onUpdate();
+  }
+
+  function toggleReducedMotionAndRefresh(onUpdate) {
+    const next = setReducedMotionEnabled(!isReducedMotionEnabled());
+    playClick();
+    onUpdate();
+    return next;
   }
 
   function cycleDifficultyId(currentId, dir) {
@@ -1050,15 +1158,10 @@ export function createMenuController({
           </div>
         `;
       }
-      const eraName = ERAS[saved.era]?.name || `Era ${saved.era}`;
-      const diffLabel = resolveDifficulty(saved.difficulty).label;
       const isConfirmingDelete = pendingDeleteSlot === idx;
       return `
         <div class="save-slot-row" data-save-row="${idx}">
-          <div class="save-slot-meta">
-            <strong>SLOT ${idx + 1} — YEAR ${saved.year} · ${esc(eraName)}</strong>
-            <span>Santa: ${esc(saved.santa?.name || 'Original Santa')} · Belief: ${Math.round(saved.belief)}% · ${esc(diffLabel)}</span>
-          </div>
+          ${renderRichSaveMetaHtml(idx, saved)}
           <div class="save-slot-actions">
             <button type="button" class="snes-btn snes-btn-pine snes-btn-sm ${isRowSelected && savesCursorCol === 0 ? 'snes-focused' : ''}" data-load-slot="${idx}">LOAD</button>
             <button type="button" class="snes-btn snes-btn-primary snes-btn-sm ${isRowSelected && savesCursorCol === 1 ? 'snes-focused' : ''}" data-del-slot="${idx}" ${isConfirmingDelete ? 'style="background:#a31621; border-color:#ffd77a; box-shadow:0 0 0 2px #ff5a5f;"' : ''}>${isConfirmingDelete ? 'CONFIRM DELETE?' : 'DELETE'}</button>
@@ -1117,7 +1220,7 @@ export function createMenuController({
           </div>
         </div>
         <div id="menu-options-mount" style="display:flex; flex-direction:column; gap:12px;"></div>
-        <div class="audio-controls-box ${optionsTabCursor === 5 ? 'snes-focused' : ''}" data-opt-row="5">
+        <div class="audio-controls-box ${optionsTabCursor === 6 ? 'snes-focused' : ''}" data-opt-row="6">
           <label class="menu-seed-field" for="input-custom-seed">
             <span>NEW CAMPAIGN SEED</span>
             <input id="input-custom-seed" class="snes-input" type="text" maxlength="20" placeholder="Random" value="${esc(customSeedInput)}" autocomplete="off" spellcheck="false" />
@@ -1139,6 +1242,7 @@ export function createMenuController({
 
     const mount = menuContentEl.querySelector('#menu-options-mount');
     renderAudioControlsSection(mount, renderMenuOptions, {
+      reducedMotionId: 'btn-toggle-reduced-motion-menu',
       getCursor: () => optionsTabCursor,
       setCursor: (row) => { optionsTabCursor = row; },
     });
@@ -1146,7 +1250,7 @@ export function createMenuController({
     const seedInput = menuContentEl.querySelector('#input-custom-seed');
     if (seedInput) {
       seedInput.addEventListener('focus', () => {
-        optionsTabCursor = 5;
+        optionsTabCursor = 6;
         syncOptionsFocusUI(menuContentEl, optionsTabCursor);
       });
       seedInput.addEventListener('input', () => {
@@ -1250,17 +1354,17 @@ export function createMenuController({
     const activeSlot = typeof getActiveSaveSlot === 'function' ? getActiveSaveSlot() : null;
     const rows = SLOT_KEYS.map((_, idx) => {
       const existing = readSaveSlot(idx);
-      const label = existing
-        ? `Year ${existing.year} · ${ERAS[existing.era]?.name || 'Era ' + existing.era} · ${Math.round(existing.belief)}% Belief`
-        : 'Empty Slot';
       const isConfirmingOverwrite = Boolean(existing) && pendingOverwriteSlot === idx;
       const activeTag = activeSlot === idx ? ' · ACTIVE' : '';
+      const metaHtml = existing
+        ? renderRichSaveMetaHtml(idx, existing, { activeTag })
+        : `<div class="save-slot-meta" style="flex:1; min-width:0; gap:4px;">
+            <strong style="font-size:15px;">SLOT ${idx + 1}${esc(activeTag)} — EMPTY LEDGER</strong>
+            <span style="font-size:14px;">No saved winter chronicle in this slot.</span>
+          </div>`;
       return `
         <div class="save-slot-row">
-          <div class="save-slot-meta">
-            <strong>SLOT ${idx + 1}${activeTag}</strong>
-            <span>${esc(label)}</span>
-          </div>
+          ${metaHtml}
           <button type="button" class="snes-btn ${isConfirmingOverwrite ? 'snes-btn-primary' : 'snes-btn-pine'} snes-btn-sm ${saveModalCursorSlot === idx ? 'snes-focused' : ''}" data-write-slot="${idx}" ${isConfirmingOverwrite ? 'style="background:#a31621; border-color:#ffd77a; box-shadow:0 0 0 2px #d4a442;"' : ''}>${isConfirmingOverwrite ? 'OVERWRITE SLOT?' : 'SAVE HERE'}</button>
         </div>
       `;
@@ -1321,7 +1425,7 @@ export function createMenuController({
       <div>
         <div class="panel-heading" style="margin-bottom:8px;">AUDIO &amp; CAMPAIGN SEED</div>
         <div id="modal-audio-mount" style="display:flex; flex-direction:column; gap:10px;"></div>
-        <div class="audio-controls-box ${optionsModalCursor === 5 ? 'snes-focused' : ''}" data-opt-row="5" style="margin-top:10px;">
+        <div class="audio-controls-box ${optionsModalCursor === 6 ? 'snes-focused' : ''}" data-opt-row="6" style="margin-top:10px;">
           <span>ACTIVE SEED: <strong>#${esc(st.seed)}</strong></span>
           <label class="menu-seed-field" for="modal-custom-seed">
             <span>NEXT RUN SEED</span>
@@ -1334,7 +1438,7 @@ export function createMenuController({
     const modalSeedInput = optionsModalBodyEl.querySelector('#modal-custom-seed');
     if (modalSeedInput) {
       modalSeedInput.addEventListener('focus', () => {
-        optionsModalCursor = 5;
+        optionsModalCursor = 6;
         syncOptionsFocusUI(optionsModalBodyEl, optionsModalCursor);
       });
       modalSeedInput.addEventListener('input', () => {
@@ -1366,6 +1470,7 @@ export function createMenuController({
     renderAudioControlsSection(audioMount, () => {
       renderOptionsModal();
     }, {
+      reducedMotionId: 'btn-toggle-reduced-motion',
       getCursor: () => optionsModalCursor,
       setCursor: (row) => { optionsModalCursor = row; },
     });
@@ -1433,6 +1538,8 @@ export function createMenuController({
           toggleAudioMuteAndRefresh(renderOptionsModal);
         } else if (optionsModalCursor === 3) {
           toggleMusicAndRefresh(renderOptionsModal);
+        } else if (optionsModalCursor === 5) {
+          toggleReducedMotionAndRefresh(renderOptionsModal);
         }
         return true;
       }
@@ -1456,6 +1563,8 @@ export function createMenuController({
           unlockAudio();
           playSleighBell();
         } else if (optionsModalCursor === 5) {
+          toggleReducedMotionAndRefresh(renderOptionsModal);
+        } else if (optionsModalCursor === 6) {
           optionsModalBodyEl.querySelector('#modal-custom-seed')?.focus();
         }
         return true;
@@ -1580,6 +1689,8 @@ export function createMenuController({
           toggleAudioMuteAndRefresh(renderMenuOptions);
         } else if (optionsTabCursor === 3) {
           toggleMusicAndRefresh(renderMenuOptions);
+        } else if (optionsTabCursor === 5) {
+          toggleReducedMotionAndRefresh(renderMenuOptions);
         }
         return true;
       }
@@ -1599,6 +1710,8 @@ export function createMenuController({
           unlockAudio();
           playSleighBell();
         } else if (optionsTabCursor === 5) {
+          toggleReducedMotionAndRefresh(renderMenuOptions);
+        } else if (optionsTabCursor === 6) {
           menuContentEl.querySelector('#input-custom-seed')?.focus();
         }
         return true;
@@ -1615,6 +1728,7 @@ export function createMenuController({
     return false;
   }
 
+  syncReducedMotionClass(isReducedMotionEnabled());
   registerInputInterceptor(handleMenuAndModalInput);
   onInputDeviceChange(syncDevicePrompts);
   syncModalCloseLabels();

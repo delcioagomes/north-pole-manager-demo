@@ -19,6 +19,8 @@ import {
   playClick,
   playDeliveryChime,
   playPushReindeer,
+  playSleighWhoosh,
+  playSnowCrunch,
   playSpottedAlarm,
 } from '../audio/sfx.js';
 
@@ -465,6 +467,7 @@ export function createClimaxController({
     if (!manual || manual.finished || !isClimaxScreen() || mode !== 'manual') return;
     if (manual.elapsed < manual.pushCooldownUntil) return;
     playPushReindeer();
+    playSleighWhoosh();
     manual.pushCount += 1;
     manual.pushActiveUntil = manual.elapsed + 2.8;
     manual.pushCooldownUntil = manual.elapsed + 3.6;
@@ -719,7 +722,7 @@ export function createClimaxController({
               kind: 'hit',
               life: 0.75,
             });
-            playClick();
+            playSnowCrunch();
           } else {
             m.streak = 0;
             m.wastedGifts += 1;
@@ -749,6 +752,7 @@ export function createClimaxController({
           kind: 'miss',
           life: 0.9,
         });
+        playSnowCrunch();
         playDeliveryChime(false);
       }
 
@@ -1017,6 +1021,8 @@ export function createClimaxController({
           particles: m.particles,
           banners: m.banners,
           giftsLeft: m.giftsLeft,
+          streak: m.streak,
+          reducedMotion,
           finished: m.finished,
           shakeX,
           shakeY,

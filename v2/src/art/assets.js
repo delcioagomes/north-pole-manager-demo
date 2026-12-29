@@ -1,19 +1,17 @@
 /**
  * North Pole Manager — 16-Bit Pixel-Art Plate Asset Preloader & Cover Renderer
- * Pure ES module. Safely preloads all 8 Chrono Trigger / Metal Slug pixel-art plates
+ * Pure ES module. Safely preloads all 11 Chrono Trigger / Metal Slug pixel-art plates
  * in browser environments while degrading to `null` in headless Node (`tests/soak.mjs`).
  */
 
 const ASSET_MANIFEST = {
   title_keyart: './assets/title_keyart.png',
-  title_cabin: './assets/title_cabin.png',
   diff_cozy: './assets/diff_cozy.png',
   diff_challenging: './assets/diff_challenging.png',
   diff_nightmare: './assets/diff_nightmare.png',
   hq_cutaway_bg: './assets/hq_cutaway_bg.png',
   rooftop_skyline: './assets/rooftop_skyline.png',
   world_map: './assets/world_map.png',
-  portrait_santa: './assets/portrait_santa.png',
   portrait_santas_sheet: './assets/portrait_santas_sheet.png',
   portrait_mrs_claus: './assets/portrait_mrs_claus.png',
   portrait_elves_sheet: './assets/portrait_elves_sheet.png',
@@ -40,7 +38,7 @@ function loadOne(key) {
 }
 
 /**
- * Kicks off preloading for all 8 pixel-art plates in browser environments.
+ * Kicks off preloading for all 11 pixel-art plates in browser environments.
  * Safe no-op in headless Node.
  */
 export function preloadAllAssets() {

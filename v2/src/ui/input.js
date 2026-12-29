@@ -19,6 +19,7 @@ const KEY_TO_ACTION = {
   KeyD: 'right',
   Enter: 'confirm',
   KeyZ: 'confirm',
+  Space: 'confirm',
   Escape: 'cancel',
   KeyX: 'cancel',
   KeyQ: 'l',
@@ -33,6 +34,8 @@ const KEY_TO_ACTION = {
 const GAMEPAD_BUTTON_ACTIONS = [
   [0, 'confirm'], // SNES A / Bottom face button
   [1, 'cancel'],  // SNES B / Right face button
+  [2, 'xray'],    // SNES X / Left face button (secondary: forge context hint)
+  [3, 'help'],    // SNES Y / Top face button (secondary: push in flight context)
   [4, 'l'],       // SNES L bumper
   [5, 'r'],       // SNES R bumper
   [8, 'select'],  // SNES Select
@@ -56,6 +59,13 @@ const PROMPT_LABELS = {
     start: '[ENTER]',
     l: '[Q]',
     r: '[E]',
+    xray: '[TAB]',
+    help: '[H / ?]',
+    drop: '[SPACE]',
+    push: '[SHIFT]',
+    nice: '[N]',
+    coal: '[C]',
+    forge: '[SPACE]',
     zoom_in: '[+]',
     zoom_out: '[-]',
   },
@@ -75,6 +85,13 @@ const PROMPT_LABELS = {
     start: '[START]',
     l: '[L]',
     r: '[R]',
+    xray: '[X]',
+    help: '[Y]',
+    drop: '[A]',
+    push: '[Y]',
+    nice: '[A]',
+    coal: '[B]',
+    forge: '[X]',
     zoom_in: '[+]',
     zoom_out: '[-]',
   },
@@ -137,7 +154,7 @@ export function registerInputInterceptor(fn) {
 
 function isEditableTarget(target) {
   if (!target) return false;
-  const tag = target.tagName;
+  const tag = String(target.tagName || '').toUpperCase();
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
 }
 

@@ -86,9 +86,9 @@ import {
   playEraFanfare,
   playPageTurn,
   playCoinClink,
+  playBarterClink,
   playGrumble,
   playWeddingBells,
-  playForgeStrike,
 } from '../audio/sfx.js';
 
 import { createToybenchController } from './toybench.js';
@@ -113,6 +113,12 @@ function resizeStage() {
   if (!gameFrameEl) return;
   const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
   const vh = window.innerHeight || document.documentElement.clientHeight || 720;
+  const isPortraitFluid =
+    Boolean(document.body?.classList?.contains('portrait-fluid')) && vw <= 640 && vh > vw;
+  if (isPortraitFluid) {
+    gameFrameEl.style.transform = '';
+    return;
+  }
   const scale = Math.max(0.1, Math.min(vw / 1280, vh / 720));
   gameFrameEl.style.transform = `translate(-50%, -50%) scale(${scale})`;
 }
@@ -251,6 +257,7 @@ const menuBtnCampaign = document.getElementById('menu-btn-campaign');
 const menuBtnContinue = document.getElementById('menu-btn-continue');
 const menuBtnSaves = document.getElementById('menu-btn-saves');
 const menuBtnOptions = document.getElementById('menu-btn-options');
+const menuBtnHelp = document.getElementById('menu-btn-help');
 const menuBtnTitle = document.getElementById('menu-btn-title');
 const menuContent = document.getElementById('menu-content');
 
@@ -336,9 +343,6 @@ const toybenchCtrl = createToybenchController({
   getPaletteKey: () => app.activePaletteKey,
   getElapsedSec: () => app.elapsedSec,
   onCommit: ({ bonus, tier, stars, total, year }) => {
-    if (typeof playForgeStrike === 'function') {
-      playForgeStrike(tier || 'silver');
-    }
     app.craftPolishBonus = bonus;
     app.craftCompletedYear = year;
     const pct = Math.round(bonus * 100);
@@ -452,6 +456,7 @@ const menuCtrl = createMenuController({
   menuBtnContinueEl: menuBtnContinue,
   menuBtnSavesEl: menuBtnSaves,
   menuBtnOptionsEl: menuBtnOptions,
+  menuBtnHelpEl: menuBtnHelp,
   menuBtnTitleEl: menuBtnTitle,
   modalSaveEl: modalSave,
   saveModalBodyEl: saveModalBody,
@@ -502,6 +507,7 @@ const menuCtrl = createMenuController({
     showScreen('hub');
   },
   onShowTitle: () => showScreen('title'),
+  onOpenHelp: () => toggleHelpModal(),
   onSetBark: setBark,
   onRenderHub: () => renderHub(),
 });
@@ -547,7 +553,7 @@ function bindQuickBarterButtons(container) {
   if (!container) return;
   container.querySelectorAll('[data-quick-barter="food_to_wood"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      playCoinClink();
+      playBarterClink();
       commitState(tradeResource(app.state, 'food_to_wood'));
       setBark(`Supply Barter: "${app.state.lastNotice || 'Traded 6 Food for 4 Wood!'}"`);
       renderHub();
@@ -669,6 +675,10 @@ function renderHelpControls() {
   if (!helpControlsSummary) return;
   const nav = formatPrompt('nav');
   const confirm = formatPrompt('confirm');
+  const drop = formatPrompt('drop');
+  const push = formatPrompt('push');
+  const nice = formatPrompt('nice');
+  const coal = formatPrompt('coal');
   const cancel = formatPrompt('cancel');
   const select = formatPrompt('select');
   const l = formatPrompt('l');
@@ -678,9 +688,9 @@ function renderHelpControls() {
     <div class="help-controls-grid">
       <span><strong>${esc(nav)}</strong> Move / Walk</span>
       <span><strong>${esc(confirm)}</strong> Select</span>
-      <span><strong>[SPACE]</strong> Drop</span>
-      <span><strong>[SHIFT]</strong> Push</span>
-      <span><strong>[N]/[C]</strong> Stamp Nice/Coal</span>
+      <span><strong>${esc(drop)}</strong> Drop</span>
+      <span><strong>${esc(push)}</strong> Push</span>
+      <span><strong>${esc(nice)}/${esc(coal)}</strong> Stamp Nice/Coal</span>
       <span><strong>${esc(cancel)}</strong> Back / Close</span>
       <span><strong>${esc(l)} / ${esc(r)}</strong> Stage</span>
       <span><strong>${esc(select)}</strong> X-Ray Ledger</span>
@@ -831,6 +841,8 @@ if (btnWeddingFeast) {
 function makeHandoffChoices(labels = {}) {
   const toolsLabel = labels.tools || 'Pass Down Master Tools [1]';
   const hearthLabel = labels.hearth || 'Pass Down Hearth Lore [2]';
+  const toolsHeirloom = labels.toolsHeirloom || 'Master Tools';
+  const hearthHeirloom = labels.hearthHeirloom || 'Hearth Lore';
   return [
     {
       id: 'tools',
@@ -838,9 +850,9 @@ function makeHandoffChoices(labels = {}) {
       sub: '+1 Smarts · +5 Wood',
       onPick: () => {
         if (!app.state) return;
-        commitState(applyHandoffChoice(app.state, 'tools'));
+        commitState(applyHandoffChoice(app.state, 'tools', toolsHeirloom));
         playWeddingBells();
-        setBark(app.state.lastNotice || 'Passed down Master Tools (+1 Smarts, +5 Wood)!');
+        setBark(app.state.lastNotice || `Passed down ${toolsHeirloom} (+1 Smarts, +5 Wood)!`);
       },
     },
     {
@@ -849,9 +861,9 @@ function makeHandoffChoices(labels = {}) {
       sub: '+1 Charm · +6 Belief',
       onPick: () => {
         if (!app.state) return;
-        commitState(applyHandoffChoice(app.state, 'hearth'));
+        commitState(applyHandoffChoice(app.state, 'hearth', hearthHeirloom));
         playWeddingBells();
-        setBark(app.state.lastNotice || 'Passed down Hearth Lore (+1 Charm, +6 Belief)!');
+        setBark(app.state.lastNotice || `Passed down ${hearthHeirloom} (+1 Charm, +6 Belief)!`);
       },
     },
   ];
@@ -931,6 +943,8 @@ function checkMilestoneModal(st) {
       choices: makeHandoffChoices({
         tools: 'Take the Bench Chisel [1]',
         hearth: 'Wear the Pine-Smoke Coat [2]',
+        toolsHeirloom: 'Bench Chisel',
+        hearthHeirloom: 'Pine-Smoke Coat',
       }),
     });
   } else if (gen === 3 && !st.milestoneShownGen3) {
@@ -950,6 +964,8 @@ function checkMilestoneModal(st) {
       choices: makeHandoffChoices({
         tools: 'Pocket the Brass Compass [1]',
         hearth: 'Carry the Postage Ledger [2]',
+        toolsHeirloom: 'Brass Compass',
+        hearthHeirloom: 'Postage Ledger',
       }),
     });
   } else if (gen === 4 && !st.milestoneShownGen4) {
@@ -969,6 +985,8 @@ function checkMilestoneModal(st) {
       choices: makeHandoffChoices({
         tools: 'Grab the Old Gauge Kit [1]',
         hearth: 'Pin the Holly & Snaps [2]',
+        toolsHeirloom: 'Old Gauge Kit',
+        hearthHeirloom: 'Holly & Snaps',
       }),
     });
   }
@@ -1742,7 +1760,13 @@ function patchHqContextDrawer(rightSlot, st) {
     `
     : '';
 
+  const annualEv = st?.year >= 2 && st?.annualEvent?.name ? st.annualEvent : null;
+  const seasonalBannerHtml = annualEv
+    ? `<div class="seasonal-event-banner" role="status" title="${esc(annualEv.summary || '')}"><strong>${esc(annualEv.name)}:</strong> ${esc(annualEv.summary || '')}</div>`
+    : '';
+
   rightSlot.innerHTML = `
+    ${seasonalBannerHtml}
     ${fadingBannerHtml}
     <div class="hq-drawer-tabs" role="tablist" aria-label="HQ Context Tabs">
       <button type="button" class="snes-btn snes-btn-sm ${tab === 'room' ? 'is-active' : ''}" data-hq-tab="room">ROOM</button>
@@ -1901,7 +1925,7 @@ function patchRoomTab(body, st) {
             ? `<div class="adj-preview-pill">+ ${esc(adjPreview[0])}</div>`
             : '';
         const isFirstCraftRoom = !sackNow.hasCraftRoom && (r.id === 'workshop' || r.id === 'packaging');
-        const beforeFx = isFirstCraftRoom ? '40% Camp Craft' : 'None';
+        const beforeFx = isFirstCraftRoom ? 'Slow Craft (40%)' : 'None';
         const afterFx = humanizePlainEnglish(getRoomEffectSummary(r.id, 1, selectedSize));
         const fxPreview = afterFx
           ? `<div class="drawer-note">${esc(beforeFx)} → <strong>${esc(afterFx)}</strong></div>`
@@ -2565,7 +2589,7 @@ function patchToysTab(body, st) {
   body.querySelectorAll('[data-trade-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const tid = btn.getAttribute('data-trade-id');
-      playCoinClink();
+      playBarterClink();
       commitState(tradeResource(app.state, tid));
       setBark(`Supply Barter: "${app.state.lastNotice || 'Trade completed!'}"`);
       renderHub();
@@ -3388,6 +3412,14 @@ function handleSnesAction(action, meta) {
     return;
   }
 
+  // 1b. Help modal open over Menu: allow Cancel / Help to close cleanly
+  if (app.screen === 'menu' && app.helpOpen && (action === 'cancel' || action === 'help')) {
+    prevent();
+    playClick();
+    closeHelpModal();
+    return;
+  }
+
   // 2. Main Menu (3 Visual Difficulty Cards + Continue Default Focus + Create Your Santa)
   if (app.screen === 'menu') {
     const tab = menuCtrl.getTab();
@@ -3483,9 +3515,18 @@ function handleSnesAction(action, meta) {
     }
   }
 
-  // 4. Select (TAB / Gamepad Select) toggles X-Ray Ledger
+  // 3b. Toybench skill overlay confirm / forge strike (before X-Ray so gamepad [X] strikes)
+  if (toybenchCtrl.isOpen()) {
+    if (action === 'confirm' || action === 'xray') {
+      prevent();
+      toybenchCtrl.stamp();
+    }
+    return;
+  }
+
+  // 4. Select / X (TAB / Gamepad Select / X) toggles X-Ray Ledger
   if (
-    action === 'select' &&
+    (action === 'select' || action === 'xray') &&
     app.state &&
     (app.screen === 'hub' || app.screen === 'climax' || app.screen === 'debrief')
   ) {
@@ -3498,13 +3539,18 @@ function handleSnesAction(action, meta) {
     return;
   }
 
-  // 5. Toybench skill overlay confirm
-  if (toybenchCtrl.isOpen()) {
-    if (action === 'confirm') {
+  // 4b. Y / Help action: pushReindeer in Climax manual, toggle Help modal in Hub (or close Help)
+  if (action === 'help') {
+    if (app.screen === 'climax' && climaxCtrl.getMode() === 'manual' && !anyModalOpen()) {
       prevent();
-      toybenchCtrl.stamp();
+      climaxCtrl.pushReindeer();
+      return;
     }
-    return;
+    if (app.screen === 'hub' || app.helpOpen) {
+      prevent();
+      toggleHelpModal();
+      return;
+    }
   }
 
   if (anyModalOpen()) return;
@@ -3855,7 +3901,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.repeat && (e.code === 'Space' || e.code === 'Enter')) return;
 
-  if (e.code === 'KeyH' && !e.repeat) {
+  if ((e.code === 'KeyH' || e.key === '?') && !e.repeat) {
     e.preventDefault();
     toggleHelpModal();
     return;
@@ -4106,6 +4152,8 @@ if (rotateBannerEl && btnDismissRotate) {
   try {
     if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('npm_rotate_dismissed') === '1') {
       rotateBannerEl.classList.add('is-dismissed');
+      document.body?.classList?.add('portrait-fluid');
+      resizeStage();
     }
   } catch {
     // Ignore storage restrictions
@@ -4113,6 +4161,8 @@ if (rotateBannerEl && btnDismissRotate) {
   btnDismissRotate.addEventListener('click', () => {
     playClick();
     rotateBannerEl.classList.add('is-dismissed');
+    document.body?.classList?.add('portrait-fluid');
+    resizeStage();
     try {
       if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('npm_rotate_dismissed', '1');
     } catch {

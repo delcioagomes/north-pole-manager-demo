@@ -11,6 +11,7 @@ import {
   DELIVERY_MODES,
   UPGRADES,
   TOY_TIERS,
+  HQ_ROOM_SIZES,
 } from '../sim/data.js';
 
 import { getPalette } from '../art/palette.js';
@@ -201,7 +202,42 @@ export function renderXrayLedger(container, st, paletteKey) {
   const diff = resolveDifficulty(st.difficulty);
   const forecast = forecastHearthRange(st);
   const mode = DELIVERY_MODES[st.preFlight.deliveryMode] || DELIVERY_MODES.solo;
-  const totalUpkeep = Math.round(st.helpers.reduce((s, h) => s + h.upkeep, 0) * diff.elfUpkeepMod);
+  const santaFoodNeed = 2;
+  const crewRawUpkeep = st.helpers.reduce((s, h) => s + h.upkeep, 0) * diff.elfUpkeepMod;
+  const upgradeFoodDelta = UPGRADES.reduce(
+    (s, u) =>
+      st.upgrades.includes(u.id) && u.effects?.upkeepFoodDelta ? s + u.effects.upkeepFoodDelta : s,
+    0
+  );
+  let messHallFoodSave = 0;
+  const hqGrid = st.hq?.grid;
+  if (Array.isArray(hqGrid)) {
+    for (const rowArr of hqGrid) {
+      if (!Array.isArray(rowArr)) continue;
+      for (const cell of rowArr) {
+        if (!cell || cell.status !== 'built' || cell.type !== 'mess_hall') continue;
+        const lvl = Math.max(1, Math.min(3, Math.floor(Number(cell.level) || 1)));
+        const sz = HQ_ROOM_SIZES[cell.size] ? cell.size : 'small';
+        const sizeTier = sz === 'large' ? 3 : sz === 'medium' ? 2 : 1;
+        messHallFoodSave += Math.min(3, Math.ceil((sizeTier + lvl - 1) / 2));
+      }
+    }
+  }
+  const totalUpkeep = Math.max(
+    santaFoodNeed,
+    Math.round(crewRawUpkeep + upgradeFoodDelta - messHallFoodSave) + santaFoodNeed
+  );
+  const upkeepDetailParts = [`Santa ${santaFoodNeed}`, `Crew ${Math.round(crewRawUpkeep * 10) / 10}`];
+  if (upgradeFoodDelta !== 0) upkeepDetailParts.push(`Upgrades ${formatSignedDelta(upgradeFoodDelta)}`);
+  if (messHallFoodSave > 0) upkeepDetailParts.push(`Mess Hall -${messHallFoodSave}`);
+  const annualEv = st?.annualEvent?.name ? st.annualEvent : null;
+  const annualEventCardHtml = annualEv
+    ? `
+    <div class="xray-card xray-event-card" style="border-color:var(--npm-gold); background:var(--npm-woodDark); color:var(--npm-parchment);">
+      <h3 style="color:var(--npm-gold); border-bottom-color:rgba(255,217,102,0.4);">ACTIVE WINTER EVENT · ${esc(annualEv.name)}</h3>
+      <div>${esc(annualEv.summary || 'Seasonal conditions are active this winter.')}</div>
+    </div>`
+    : '';
   const lastG = st.lastReport ? st.lastReport.G.toFixed(2) : 'N/A';
   const beliefZone = getXrayBeliefZone(st.belief);
   const breakdownItems = Array.isArray(st.lastReport?.beliefBreakdown)
@@ -282,6 +318,8 @@ export function renderXrayLedger(container, st, paletteKey) {
       <button id="btn-xray-copy-seed" type="button" class="snes-btn snes-btn-pine snes-btn-sm">COPY SEED</button>
     </div>
 
+    ${annualEventCardHtml}
+
     <div class="xray-grid">
       <div class="xray-card">
         <h3>BELIEF DRIVERS (INVERTED-U)</h3>
@@ -300,7 +338,7 @@ export function renderXrayLedger(container, st, paletteKey) {
       </div>
       <div class="xray-card">
         <h3>FOOD, GIFTS, REGIONS &amp; MALLS</h3>
-        <div>Food Stock: <strong>${st.resources.food}</strong> vs Base Crew Upkeep: <strong>${totalUpkeep}</strong></div>
+        <div>Food Stock: <strong>${st.resources.food}</strong> vs Total Food Upkeep: <strong>${totalUpkeep}</strong> (${esc(upkeepDetailParts.join(' · '))})</div>
         <div>${stockLineHtml} · Stored Gifts: <strong>${st.resources.gifts}</strong></div>
         <div>Projected Sleigh Load: <strong>${forecast.projectedGifts} / ${forecast.sleighCapacity}</strong> (Est. Demand: ${forecast.estimatedDemand})</div>
         <div>Toy Line: <strong>Tier ${toyTierDef.tier} — ${esc(toyTierDef.name)}</strong></div>

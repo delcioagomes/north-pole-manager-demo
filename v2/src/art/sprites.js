@@ -518,7 +518,7 @@ export function drawTitleScene(ctx, w, h, palOrKey, time = 0) {
   ctx.save();
   ctx.imageSmoothingEnabled = false;
 
-  const keyArt = getAsset('title_keyart') || getAsset('title_cabin');
+  const keyArt = getAsset('title_keyart');
   const INTRO_REVEAL_T = 1.95;
 
   // Helper for crisp 4-point SNES pixel starlight glint (Zelda ALttP style)
@@ -1606,8 +1606,9 @@ function drawMiniKidPortrait(ctx, x, y, size, pal, seedStr, senderStr = '') {
     const qRow = Math.floor(quad / 2);
     const qw = Math.floor(kidsSheet.naturalWidth / 2);
     const qh = Math.floor(kidsSheet.naturalHeight / 2);
-    const insetX = Math.max(2, Math.round(qw * 0.02));
-    const insetY = Math.max(2, Math.round(qh * 0.02));
+    // Inset ~3.5% inside each 160x160 quadrant to crop cleanly past any #141e18 divider seams
+    const insetX = Math.max(4, Math.round(qw * 0.035));
+    const insetY = Math.max(4, Math.round(qh * 0.035));
 
     bevelBox(ctx, rx, ry, frameSize, frameSize, pal.woodDark, pal.gold, pal.woodDark, pal.outline, 2);
     const pad = 4;
@@ -2654,6 +2655,19 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
 
   const era = recordKnownEra(manualState.era ?? lastKnownEra);
   const reducedMotion = isReducedMotionActive(manualState.reducedMotion);
+  const drawHudText = (text, tx, ty, fill, align = 'left') => {
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = pal.outline;
+    ctx.fillText(text, tx - 1, ty);
+    ctx.fillText(text, tx + 1, ty);
+    ctx.fillText(text, tx, ty - 1);
+    ctx.fillText(text, tx, ty + 1);
+    ctx.fillText(text, tx + 1, ty + 2);
+    ctx.fillStyle = fill;
+    ctx.fillText(text, tx, ty);
+  };
   const sleighX = rx + i(manualState.sleighX ?? rw * 0.24);
   const sleighY = ry + i(manualState.sleighY ?? rh * 0.22);
   const scrollX = Number(manualState.scrollX ?? 0);
@@ -2866,10 +2880,13 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
             ? '#47222b'
             : pal.uiPanel;
     box(ctx, plateX, plateY, tw, 22, plateFill, pal.outline, 2);
-    ctx.fillStyle = isUnread ? pal.skyMid : isCoalStop ? pal.crimsonBright : h.hit ? pal.gold : pal.parchment;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, plateX + i(tw / 2), plateY + 11);
+    drawHudText(
+      label,
+      plateX + i(tw / 2),
+      plateY + 11,
+      isUnread ? pal.skyMid : isCoalStop ? pal.crimsonBright : h.hit ? pal.gold : pal.parchment,
+      'center'
+    );
   }
 
   // 3. HONEST BALLISTIC DROP-POINT INDICATOR (no misleading arc!)
@@ -2939,7 +2956,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     }
 
     // Crisp true impact X marker (diamond + vertical drop needle)
-    const pulse = isAligned ? Math.round(Math.sin(time * 12) * 2) : 0;
+    const pulse = isAligned && !reducedMotion ? Math.round(Math.sin(time * 12) * 2) : 0;
     const arm = 8 + pulse;
     px(ctx, markerImpactX - arm - 1, markerY - 2, arm * 2 + 3, 5, pal.outline);
     px(ctx, markerImpactX - arm, markerY - 1, arm * 2 + 1, 3, markerCol);
@@ -2956,7 +2973,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       const badgeText = 'DROP!';
       ctx.font = 'bold 14px monospace';
       const btw = Math.ceil(ctx.measureText(badgeText).width) + 18;
-      const bob = Math.round(Math.sin(time * 14) * 3);
+      const bob = reducedMotion ? 0 : Math.round(Math.sin(time * 14) * 3);
       const bx = Math.max(rx + 6, Math.min(rx + rw - btw - 6, hc - i(btw * 0.5)));
       const by = markerY - 46 + bob;
       const badgeFill = nextDropCoal || h.verdict === 'coal' ? pal.crimson : pal.pine;
@@ -2966,10 +2983,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       px(ctx, hx + 3, markerY - 3, Math.max(4, hw - 6), 5, pal.outline);
       // Pulsing DROP! badge + downward chevron pointer
       bevelBox(ctx, bx, by, btw, 24, badgeFill, badgeHi, pal.outline, pal.outline, 2);
-      ctx.fillStyle = pal.gold;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(badgeText, bx + i(btw * 0.5), by + 12);
+      drawHudText(badgeText, bx + i(btw * 0.5), by + 12, pal.gold, 'center');
       // Chevron pointing down to the rim
       px(ctx, hc - 7, by + 24, 14, 3, pal.outline);
       px(ctx, hc - 5, by + 25, 10, 2, badgeHi);
@@ -2983,10 +2997,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       const bx = Math.max(rx + 6, Math.min(rx + rw - btw - 6, markerImpactX - i(btw * 0.5)));
       const by = markerY - 42;
       bevelBox(ctx, bx, by, btw, 24, '#334155', '#64748b', pal.outline, pal.outline, 2);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(badgeText, bx + i(btw * 0.5), by + 12);
+      drawHudText(badgeText, bx + i(btw * 0.5), by + 12, '#cbd5e1', 'center');
       px(ctx, markerImpactX - 5, by + 24, 10, 2, pal.outline);
       px(ctx, markerImpactX - 3, by + 26, 6, 2, '#64748b');
       px(ctx, markerImpactX - 1, by + 28, 2, 2, '#94a3b8');
@@ -3079,10 +3090,13 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     const fill = isCoal ? '#322a3a' : isStreak ? pal.crimson : isHit ? pal.pine : pal.crimson;
     const hi = isCoal ? pal.crimsonBright : isStreak ? pal.gold : isHit ? pal.pineLight : pal.crimsonBright;
     bevelBox(ctx, bx, by, tw, 24, fill, hi, pal.outline, pal.outline, 2);
-    ctx.fillStyle = isCoal ? pal.parchment : isStreak || isHit ? pal.gold : pal.parchment;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, bx + i(tw / 2), by + 12);
+    drawHudText(
+      text,
+      bx + i(tw / 2),
+      by + 12,
+      isCoal ? pal.parchment : isStreak || isHit ? pal.gold : pal.parchment,
+      'center'
+    );
   }
 
   // 8. Animated Snow-Gust Streaks & Falling Snow Matching manualState.wind
@@ -3107,20 +3121,38 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     px(ctx, sx, sy, sz, sz, pal.snow);
   }
 
-  // 9. Crisp Pixel Wind-Sock + Wind Readout Badge (Top-Left Corner)
-  const windDir = windMag < 18 ? 'CALM' : wind > 0 ? 'RIGHT >>>' : '<<< LEFT';
-  const windLabel = `WIND: ${windDir} (${Math.round(windMag)})`;
+  // 9. Crisp Pixel Wind Direction Arrow + Bar Pips + Wind-Sock (Top-Left Corner)
+  const windTone = windMag > 75 ? pal.crimsonBright : windMag > 35 ? pal.gold : pal.snow;
+  const windPrefix = windMag < 18 ? 'WIND CALM' : wind > 0 ? 'WIND →' : '← WIND';
+  const windValText = windMag < 18 ? '' : `${Math.round(windMag)}`;
   ctx.font = 'bold 14px monospace';
-  const wtw = Math.ceil(ctx.measureText(windLabel).width) + 20;
-  bevelBox(ctx, rx + 12, ry + 12, wtw, 26, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
-  ctx.fillStyle = windMag > 75 ? pal.crimsonBright : windMag > 35 ? pal.gold : pal.snow;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(windLabel, rx + 22, ry + 25);
+  const wpW = Math.ceil(ctx.measureText(windPrefix).width);
+  const wvW = windValText ? Math.ceil(ctx.measureText(windValText).width) : 0;
+  const pipCount = 5;
+  const pipW = 5;
+  const pipGap = 3;
+  const pipsTotalW = pipCount * pipW + (pipCount - 1) * pipGap;
+  const litPips = windMag < 18 ? 0 : Math.min(pipCount, Math.max(1, Math.ceil(windMag / 22)));
+  const wtw = 10 + wpW + 8 + pipsTotalW + (windValText ? 8 + wvW : 0) + 10;
+  bevelBox(ctx, rx + 12, ry + 12, wtw, 28, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
+  drawHudText(windPrefix, rx + 22, ry + 26, windTone, 'left');
+  const pipStartX = rx + 22 + wpW + 8;
+  for (let pk = 0; pk < pipCount; pk++) {
+    const pipH = 8 + pk * 2;
+    const pipX = pipStartX + pk * (pipW + pipGap);
+    const pipY = ry + 34 - pipH;
+    const isLit = pk < litPips;
+    const pipCol = !isLit ? '#263142' : pk >= 4 ? pal.crimsonBright : pk >= 2 ? pal.gold : pal.snow;
+    px(ctx, pipX - 1, pipY - 1, pipW + 2, pipH + 2, pal.outline);
+    px(ctx, pipX, pipY, pipW, pipH, pipCol);
+  }
+  if (windValText) {
+    drawHudText(windValText, pipStartX + pipsTotalW + 8, ry + 26, windTone, 'left');
+  }
 
   // Pixel Wind-Sock Widget directly below wind badge
   const sockBoxX = rx + 12;
-  const sockBoxY = ry + 42;
+  const sockBoxY = ry + 44;
   bevelBox(ctx, sockBoxX, sockBoxY, 84, 38, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
   const mastX = sockBoxX + 42;
   const mastTopY = sockBoxY + 7;
@@ -3131,7 +3163,9 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   const sockDir = wind >= 0 ? 1 : -1;
   const strength = Math.min(1, windMag / 80);
   for (let seg = 0; seg < 4; seg++) {
-    const flutter = Math.round(Math.sin(time * (8 + strength * 10) - seg * 1.1) * (1 + strength * 2));
+    const flutter = reducedMotion
+      ? 0
+      : Math.round(Math.sin(time * (8 + strength * 10) - seg * 1.1) * (1 + strength * 2));
     const segLen = 7 - Math.floor(seg * 0.5);
     const segH = Math.max(4, 8 - seg);
     let sx, sy;
@@ -3148,6 +3182,20 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     box(ctx, sx, sy, segLen, segH, col, pal.outline, 1);
   }
 
+  // Pulsing GUST! pill when Era 2 smoke gust is active (static under reducedMotion)
+  if (era === 2 && smokeGustActive) {
+    const gustLabel = 'GUST!';
+    ctx.font = 'bold 14px monospace';
+    const gtw = Math.ceil(ctx.measureText(gustLabel).width) + 20;
+    const gustPulse = !reducedMotion && Math.floor(time * 8) % 2 === 0;
+    const gustFill = gustPulse ? pal.crimson : pal.ember;
+    const gustHi = gustPulse ? pal.gold : pal.parchment;
+    const gustX = sockBoxX + 90;
+    const gustY = sockBoxY + 5;
+    bevelBox(ctx, gustX, gustY, gtw, 26, gustFill, gustHi, pal.outline, pal.outline, 2);
+    drawHudText(gustLabel, gustX + i(gtw / 2), gustY + 13, gustPulse ? '#ffffff' : pal.gold, 'center');
+  }
+
   // Subtle drop prompt in top-center
   const promptText = nextDropCoal
     ? 'PRESS [SPACE] OR CLICK TO DROP COAL!'
@@ -3156,11 +3204,29 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       : 'SACK EMPTY — GLIDING HOME!';
   ctx.font = 'bold 14px monospace';
   const ptw = Math.ceil(ctx.measureText(promptText).width) + 20;
-  bevelBox(ctx, rx + i(rw / 2) - i(ptw / 2), ry + 12, ptw, 26, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
-  ctx.fillStyle = nextDropCoal ? pal.crimsonBright : giftsLeft > 0 ? pal.gold : pal.snow;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(promptText, rx + i(rw / 2), ry + 25);
+  bevelBox(ctx, rx + i(rw / 2) - i(ptw / 2), ry + 12, ptw, 28, pal.uiPanel, pal.woodLight, pal.outline, pal.outline, 2);
+  drawHudText(
+    promptText,
+    rx + i(rw / 2),
+    ry + 26,
+    nextDropCoal ? pal.crimsonBright : giftsLeft > 0 ? pal.gold : pal.snow,
+    'center'
+  );
+
+  // Live SPARE BONUS badge when all unvisited deliverable houses ahead are already hit (or none remain) and giftsLeft > 0
+  const hasUnhitAhead = houses.some(
+    (h) => !h.hit && h.verdict !== 'unread' && rx + i(h.chimneyX + h.chimneyW) >= sleighX - 40
+  );
+  if (giftsLeft > 0 && !hasUnhitAhead && !manualState.finished) {
+    const spareText = `SPARE BONUS (+${giftsLeft})`;
+    ctx.font = 'bold 14px monospace';
+    const stw = Math.ceil(ctx.measureText(spareText).width) + 20;
+    const sparePulse = !reducedMotion && Math.floor(time * 5) % 2 === 0;
+    const spareX = rx + i(rw / 2) - i(stw / 2);
+    const spareY = ry + 44;
+    bevelBox(ctx, spareX, spareY, stw, 26, pal.pine, sparePulse ? pal.parchment : pal.gold, pal.outline, pal.outline, 2);
+    drawHudText(spareText, spareX + i(stw / 2), spareY + 13, pal.gold, 'center');
+  }
 
   // Era flight rule badge (Top-Right Corner) — bold 14px monospace
   const eraRuleLabels = {
@@ -3174,11 +3240,31 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   const etw = Math.ceil(ctx.measureText(eraText).width) + 20;
   const eraBadgeFill = spottedFlash ? pal.crimson : smokeGustActive ? '#475569' : pal.uiPanel;
   const eraBadgeHi = spottedActive ? pal.gold : smokeGustActive ? pal.snow : pal.woodLight;
-  bevelBox(ctx, rx + rw - etw - 12, ry + 12, etw, 26, eraBadgeFill, eraBadgeHi, pal.outline, pal.outline, 2);
-  ctx.fillStyle = spottedActive ? pal.gold : smokeGustActive ? pal.snow : era === 4 ? pal.gold : pal.parchment;
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(eraText, rx + rw - 22, ry + 25);
+  bevelBox(ctx, rx + rw - etw - 12, ry + 12, etw, 28, eraBadgeFill, eraBadgeHi, pal.outline, pal.outline, 2);
+  drawHudText(
+    eraText,
+    rx + rw - 22,
+    ry + 26,
+    spottedActive ? pal.gold : smokeGustActive ? pal.snow : era === 4 ? pal.gold : pal.parchment,
+    'right'
+  );
+
+  // Live Combo Multiplier Badge (Top-Right, directly under Era Badge when streak >= 2)
+  const streak = Math.max(0, Math.floor(Number(manualState.streak ?? 0)));
+  if (streak >= 2) {
+    const streakText = streak >= 4 ? `STREAK x${streak}!` : `STREAK x${streak}`;
+    ctx.font = 'bold 14px monospace';
+    const sbw = Math.ceil(ctx.measureText(streakText).width) + 20;
+    const isHot = streak >= 4;
+    const streakPulse = !reducedMotion && isHot && Math.floor(time * 8) % 2 === 0;
+    const streakBob = !reducedMotion && isHot ? Math.round(Math.sin(time * 10) * 1) : 0;
+    const sbX = rx + rw - sbw - 12;
+    const sbY = ry + 44 + streakBob;
+    const sbFill = isHot ? (streakPulse ? pal.crimsonBright : pal.crimson) : pal.crimson;
+    const sbHi = streakPulse ? pal.parchment : pal.gold;
+    bevelBox(ctx, sbX, sbY, sbw, 28, sbFill, sbHi, pal.outline, pal.outline, 2);
+    drawHudText(streakText, sbX + i(sbw / 2), sbY + 14, streakPulse ? '#ffffff' : pal.gold, 'center');
+  }
 
   // Brief pale-gold border flash when Era 4 searchlight spots a drop
   if (spottedFlash) {
@@ -6486,19 +6572,62 @@ export function drawCharacterPortrait(ctx, size = 64, palOrKey = null, profile =
         innerSize
       );
 
-      // Cute Santa Sickness overlay (glowing red nose + pixel thermometer + pale shiver lines)
+      // Clean frame-corner COLD pixel badge + soft cool-blue corner frost tint (face stays unobstructed)
       if (isSick) {
-        const cx0 = i(s * 0.5);
-        const cy0 = i(s * 0.52);
-        const pip = Math.max(2, Math.round(s / 24));
-        px(ctx, cx0 - pip, cy0, pip * 2, pip, pal.crimsonBright);
-        px(ctx, cx0 - pip, cy0, pip, Math.max(1, i(pip * 0.5)), pal.parchment);
-        px(ctx, cx0 + pip, cy0 + pip * 2, pip * 5, Math.max(3, pip), pal.outline);
-        px(ctx, cx0 + pip + 1, cy0 + pip * 2 + 1, pip * 4, Math.max(1, pip - 2), '#ffffff');
-        px(ctx, cx0 + pip * 4, cy0 + pip * 2 + 1, pip, Math.max(1, pip - 2), pal.crimsonBright);
-        const shTick = Math.floor(time * 8) % 2;
-        px(ctx, innerPad + 2 + shTick, cy0 - pip * 2, 2, pip * 3, pal.coldGlow);
-        px(ctx, s - innerPad - 4 - shTick, cy0 - pip * 2, 2, pip * 3, pal.coldGlow);
+        const innerR = innerPad + innerSize;
+        const cornerLen = Math.max(8, Math.round(innerSize * 0.28));
+        ctx.save();
+        // Soft cool-blue corner frost tint along frame edges only
+        ctx.fillStyle = pal.coldGlow;
+        ctx.globalAlpha = 0.26;
+        px(ctx, innerPad, innerPad, cornerLen, Math.max(2, Math.round(cornerLen * 0.22)), pal.coldGlow);
+        px(ctx, innerPad, innerPad, Math.max(2, Math.round(cornerLen * 0.22)), cornerLen, pal.coldGlow);
+        px(ctx, innerR - cornerLen, innerPad, cornerLen, Math.max(2, Math.round(cornerLen * 0.22)), pal.coldGlow);
+        px(ctx, innerR - Math.max(2, Math.round(cornerLen * 0.22)), innerPad, Math.max(2, Math.round(cornerLen * 0.22)), cornerLen, pal.coldGlow);
+        px(ctx, innerPad, innerR - Math.max(2, Math.round(cornerLen * 0.22)), cornerLen, Math.max(2, Math.round(cornerLen * 0.22)), pal.coldGlow);
+        px(ctx, innerPad, innerR - cornerLen, Math.max(2, Math.round(cornerLen * 0.22)), cornerLen, pal.coldGlow);
+        px(ctx, innerR - cornerLen, innerR - Math.max(2, Math.round(cornerLen * 0.22)), cornerLen, Math.max(2, Math.round(cornerLen * 0.22)), pal.coldGlow);
+        px(ctx, innerR - Math.max(2, Math.round(cornerLen * 0.22)), innerR - cornerLen, Math.max(2, Math.round(cornerLen * 0.22)), cornerLen, pal.coldGlow);
+        // Subtle icy inner rim wash
+        ctx.globalAlpha = 0.16;
+        px(ctx, innerPad, innerPad, innerSize, 2, pal.coldBlue);
+        px(ctx, innerPad, innerR - 2, innerSize, 2, pal.coldBlue);
+        px(ctx, innerPad, innerPad, 2, innerSize, pal.coldBlue);
+        px(ctx, innerR - 2, innerPad, 2, innerSize, pal.coldBlue);
+        ctx.restore();
+
+        // Crisp top-left corner COLD pixel badge (3x5 bitmap glyphs — zero ctx.font usage)
+        const gp = Math.max(1, Math.floor(s / 48));
+        const padX = Math.max(2, gp * 2);
+        const padY = Math.max(2, gp);
+        const glyphs = [
+          ['111', '100', '100', '100', '111'], // C
+          ['111', '101', '101', '101', '111'], // O
+          ['100', '100', '100', '100', '111'], // L
+          ['110', '101', '101', '101', '110'], // D
+        ];
+        const gw = (glyphs.length * 3 + (glyphs.length - 1)) * gp;
+        const gh = 5 * gp;
+        const cbw = gw + padX * 2;
+        const cbh = gh + padY * 2;
+        const cbx = innerPad + 2;
+        const cby = innerPad + 2;
+        box(ctx, cbx, cby, cbw, cbh, pal.skyDeep, pal.outline, 1);
+        px(ctx, cbx + 1, cby + 1, cbw - 2, 1, pal.coldGlow);
+        px(ctx, cbx + 1, cby + cbh - 2, cbw - 2, 1, pal.coldBlue);
+        let gx = cbx + padX;
+        const gy = cby + padY;
+        for (const glyph of glyphs) {
+          for (let ry = 0; ry < glyph.length; ry++) {
+            const row = glyph[ry];
+            for (let rx = 0; rx < row.length; rx++) {
+              if (row[rx] === '1') {
+                px(ctx, gx + rx * gp, gy + ry * gp, gp, gp, '#ffffff');
+              }
+            }
+          }
+          gx += 4 * gp;
+        }
       }
 
       // Subtle generation badge pip in bottom-right corner inside the frame
@@ -6509,42 +6638,6 @@ export function drawCharacterPortrait(ctx, size = 64, palOrKey = null, profile =
         generation === 1 ? pal.ember : generation === 2 ? pal.crimson : generation === 3 ? pal.gold : pal.coldGlow;
       const badgeCore =
         generation === 1 ? pal.gold : generation === 2 ? pal.parchment : generation === 3 ? pal.parchment : '#ffffff';
-      box(ctx, bx, by, bSz, bSz, badgeFill, pal.outline, 1);
-      px(ctx, bx + Math.max(2, i(bSz * 0.3)), by + Math.max(2, i(bSz * 0.3)), Math.max(2, i(bSz * 0.4)), Math.max(2, i(bSz * 0.4)), badgeCore);
-
-      ctx.restore();
-      return;
-    }
-
-    const santaImg = getAsset('portrait_santa');
-    if (santaImg) {
-      drawCoverImage(ctx, santaImg, innerPad, innerPad, innerSize, innerSize, 0.35);
-
-      // Cute Santa Sickness overlay (glowing red nose + pixel thermometer + pale shiver lines)
-      if (isSick) {
-        const cx0 = i(s * 0.5);
-        const cy0 = i(s * 0.52);
-        const pip = Math.max(2, Math.round(s / 24));
-        px(ctx, cx0 - pip, cy0, pip * 2, pip, pal.crimsonBright);
-        px(ctx, cx0 - pip, cy0, pip, Math.max(1, i(pip * 0.5)), pal.parchment);
-        // Classic pixel thermometer
-        px(ctx, cx0 + pip, cy0 + pip * 2, pip * 5, Math.max(3, pip), pal.outline);
-        px(ctx, cx0 + pip + 1, cy0 + pip * 2 + 1, pip * 4, Math.max(1, pip - 2), '#ffffff');
-        px(ctx, cx0 + pip * 4, cy0 + pip * 2 + 1, pip, Math.max(1, pip - 2), pal.crimsonBright);
-        // Shiver arcs
-        const shTick = Math.floor(time * 8) % 2;
-        px(ctx, innerPad + 2 + shTick, cy0 - pip * 2, 2, pip * 3, pal.coldGlow);
-        px(ctx, s - innerPad - 4 - shTick, cy0 - pip * 2, 2, pip * 3, pal.coldGlow);
-      }
-
-      // Subtle era badge pip in bottom-right corner inside the frame
-      const bSz = Math.max(8, Math.round(s * 0.18));
-      const bx = s - innerPad - bSz - 1;
-      const by = s - innerPad - bSz - 1;
-      const badgeFill =
-        era === 1 ? pal.ember : era === 2 ? pal.crimson : era === 3 ? pal.gold : pal.coldGlow;
-      const badgeCore =
-        era === 1 ? pal.gold : era === 2 ? pal.parchment : era === 3 ? pal.parchment : '#ffffff';
       box(ctx, bx, by, bSz, bSz, badgeFill, pal.outline, 1);
       px(ctx, bx + Math.max(2, i(bSz * 0.3)), by + Math.max(2, i(bSz * 0.3)), Math.max(2, i(bSz * 0.4)), Math.max(2, i(bSz * 0.4)), badgeCore);
 
@@ -6566,8 +6659,9 @@ export function drawCharacterPortrait(ctx, size = 64, palOrKey = null, profile =
       const qRow = Math.floor(quad / 2);
       const qw = Math.floor(elfSheet.naturalWidth / 2);
       const qh = Math.floor(elfSheet.naturalHeight / 2);
-      const insetX = Math.max(2, Math.round(qw * 0.02));
-      const insetY = Math.max(2, Math.round(qh * 0.02));
+      // Inset ~3.5% inside each 160x160 quadrant to crop cleanly past any #141e18 divider seams
+      const insetX = Math.max(4, Math.round(qw * 0.035));
+      const insetY = Math.max(4, Math.round(qh * 0.035));
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(
         elfSheet,

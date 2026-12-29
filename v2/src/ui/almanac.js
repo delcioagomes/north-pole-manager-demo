@@ -447,6 +447,15 @@ export function createAlmanacController({
         : '';
 
     const showPostcardBtn = r.year >= 12;
+    const nextEv = r.nextAnnualEvent?.name ? r.nextAnnualEvent : null;
+    const nextWinterForecastHtml = nextEv
+      ? `
+        <div class="chronicle-next-forecast" role="status" style="margin-top:8px; padding:6px 10px; background:var(--npm-woodDark); color:var(--npm-parchment); border:2px solid var(--npm-gold); border-radius:4px; font-size:14px; line-height:1.3;">
+          <strong style="color:var(--npm-gold); letter-spacing:0.04em;">NEXT WINTER FORECAST:</strong>
+          <span><strong>${esc(nextEv.name)}</strong>${nextEv.summary ? ` — ${esc(nextEv.summary)}` : ''}</span>
+        </div>
+      `
+      : '';
 
     containerEl.innerHTML = `
       <header class="wood-header" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
@@ -471,6 +480,7 @@ export function createAlmanacController({
             <div><strong>Presents Delivered:</strong> ${r.giftsDelivered} of ~${r.demand} wished${r.wastedGifts > 0 ? ` (${r.wastedGifts} lost in snowdrifts)` : ''}</div>
             <div><strong>Larder &amp; Reindeer:</strong> ${r.foodShortfall > 0 ? `Short ${r.foodShortfall} rations` : 'Crew well fed'} · Stamina ${r.reindeerStamina ?? 100}%</div>
           </div>
+          ${nextWinterForecastHtml}
         </div>
 
         <div class="chronicle-page-right">

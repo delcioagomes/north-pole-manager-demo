@@ -308,6 +308,7 @@ export function createMenuController({
   menuBtnContinueEl,
   menuBtnSavesEl,
   menuBtnOptionsEl,
+  menuBtnHelpEl,
   menuBtnTitleEl,
   modalSaveEl,
   saveModalBodyEl,
@@ -322,6 +323,7 @@ export function createMenuController({
   isHubScreen,
   onStartState,
   onShowTitle,
+  onOpenHelp,
   onSetBark,
   onRenderHub,
 }) {
@@ -511,6 +513,22 @@ export function createMenuController({
       endurance: SANTA_CREATOR_BASE,
     };
     creatorCursorIndex = 0;
+  }
+
+  function autoDistributeCreatorStats() {
+    const order = ['smarts', 'charm', 'athletics', 'endurance'];
+    let guard = 0;
+    while (getCreatorPointsLeft() > 0 && guard < 40) {
+      let spent = false;
+      for (const k of order) {
+        if (getCreatorPointsLeft() > 0 && creatorStats[k] < 10) {
+          creatorStats[k] += 1;
+          spent = true;
+        }
+      }
+      if (!spent) break;
+      guard += 1;
+    }
   }
 
   function openSantaCreator() {
@@ -982,6 +1000,9 @@ export function createMenuController({
           </div>
         </div>
         <div class="santa-creator-right">
+          <div class="creator-guide-line">
+            Belief: keep above 0% for 12 winters. Fatigue: rest Santa in Quarters when tired.
+          </div>
           <div class="creator-stats-list">${statRowsHtml}</div>
           <div class="creator-tip-note">
             Baseline 6/6/6/6 · Distribute up to ${SANTA_CREATOR_BONUS_POOL} bonus points (max 10 each). Earn +1 stat point every 2 winters!
@@ -991,8 +1012,9 @@ export function createMenuController({
       ${overwriteChooserHtml}
       <div class="menu-cta-bar">
         <button id="btn-creator-back" class="snes-btn snes-btn-muted" type="button">← BACK TO CHALLENGE</button>
-        <div style="display:flex; align-items:center; gap:10px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
           <button id="btn-creator-auto" class="snes-btn" type="button">SPEND FOR ME</button>
+          <button id="btn-creator-quick-start" class="snes-btn snes-btn-pine" type="button">QUICK START (BALANCED)</button>
           <button id="btn-creator-reset" class="snes-btn" type="button">RESET (6/6/6/6)</button>
           <button id="btn-light-hearth" class="wax-btn wax-btn-crimson menu-begin-btn ${creatorCursorIndex === SANTA_STAT_KEYS.length ? 'snes-focused' : ''}" type="button">
             LIGHT THE HEARTH →
@@ -1036,20 +1058,15 @@ export function createMenuController({
 
     menuContentEl.querySelector('#btn-creator-auto').addEventListener('click', () => {
       playClick();
-      const order = ['smarts', 'charm', 'athletics', 'endurance'];
-      let guard = 0;
-      while (getCreatorPointsLeft() > 0 && guard < 40) {
-        let spent = false;
-        for (const k of order) {
-          if (getCreatorPointsLeft() > 0 && creatorStats[k] < 10) {
-            creatorStats[k] += 1;
-            spent = true;
-          }
-        }
-        if (!spent) break;
-        guard += 1;
-      }
+      autoDistributeCreatorStats();
       syncSantaCreatorUI();
+    });
+
+    menuContentEl.querySelector('#btn-creator-quick-start')?.addEventListener('click', () => {
+      playClick();
+      autoDistributeCreatorStats();
+      syncSantaCreatorUI();
+      launchSelectedCampaign();
     });
 
     menuContentEl.querySelector('#btn-creator-reset').addEventListener('click', () => {
@@ -1759,6 +1776,16 @@ export function createMenuController({
     optionsTabCursor = 0;
     renderMenu();
   });
+
+  if (menuBtnHelpEl) {
+    menuBtnHelpEl.addEventListener('click', () => {
+      if (typeof onOpenHelp === 'function') {
+        onOpenHelp();
+      } else {
+        playClick();
+      }
+    });
+  }
 
   menuBtnTitleEl.addEventListener('click', () => {
     playClick();

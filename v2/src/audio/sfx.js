@@ -52,7 +52,7 @@ function ensureContext() {
     // Warm SNES master lowpass for music so chimes & harpsichord are never piercing
     musicFilter = audioCtx.createBiquadFilter();
     musicFilter.type = 'lowpass';
-    musicFilter.frequency.value = 3400;
+    musicFilter.frequency.value = getActiveTheme().filterCutoff;
     musicFilter.Q.value = 0.5;
     musicFilter.connect(masterGain);
 
@@ -184,7 +184,7 @@ const THEME_1 = {
   name: 'Dawn Hearth',
   stepsPerBar: 4,
   stepSec: 0.48,
-  filterCutoff: 2400,
+  filterCutoff: 2600,
   // 16 bar chords (warm open 5ths / triad pads)
   chords: [
     // A (bars 0-3): D - Bm7 - G - A7sus4
@@ -372,7 +372,7 @@ const THEME_3 = {
   name: 'World & Guilds',
   stepsPerBar: 4,
   stepSec: 0.38,
-  filterCutoff: 3400,
+  filterCutoff: 3600,
   chords: [
     // A (bars 0-3): G - D/F# - Em - D
     [N.G3, N.B3, N.D4], [N.Fs3, N.A3, N.D4], [N.E3, N.G3, N.B3], [N.D3, N.A3, N.Fs3],
@@ -505,7 +505,7 @@ const THEME_4 = {
   name: 'Malls & Future',
   stepsPerBar: 4,
   stepSec: 0.42,
-  filterCutoff: 3600,
+  filterCutoff: 4000,
   chords: [
     // A (bars 0-3): Ebmaj7 - Cm9 - Abmaj7 - Bb6
     [N.Eb3, N.G3, N.D4], [N.C3, N.G3, N.D4], [N.Ab2, N.Eb3, N.C4], [N.Bb2, N.F3, N.D4],
@@ -835,11 +835,19 @@ function playNoise(duration, opts = {}) {
   const filter = ctx.createBiquadFilter();
   filter.type = opts.filterType || 'bandpass';
   filter.frequency.setValueAtTime(opts.freq || 1200, now);
+  if (opts.endFreq) {
+    filter.frequency.exponentialRampToValueAtTime(Math.max(20, opts.endFreq), now + duration);
+  }
   filter.Q.setValueAtTime(opts.q || 1.2, now);
 
   const gain = ctx.createGain();
   const peak = opts.gain ?? 0.22;
-  gain.gain.setValueAtTime(peak, now);
+  if (opts.attack) {
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + Math.min(opts.attack, duration * 0.85));
+  } else {
+    gain.gain.setValueAtTime(peak, now);
+  }
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
   src.connect(filter);
@@ -1174,4 +1182,123 @@ export function playGrumble() {
   playTone(155, 0.16, { type: 'sawtooth', endFreq: 96, gain: 0.15 });
   playTone(118, 0.22, { type: 'triangle', endFreq: 78, delay: 0.05, gain: 0.24 });
   playNoise(0.11, { filterType: 'lowpass', freq: 420, delay: 0.02, gain: 0.16 });
+}
+
+/** Soft filtered white-noise footstep / snow-bounce thud for Santa steps and roof bounces. */
+export function playSnowCrunch() {
+  const jitter = 0.94 + Math.random() * 0.12;
+  // Soft powdery snow crunch body
+  playNoise(0.095, {
+    filterType: 'lowpass',
+    freq: 1400 * jitter,
+    endFreq: 520 * jitter,
+    q: 0.9,
+    attack: 0.008,
+    gain: 0.14,
+  });
+  // Delicate snow-crystal crispness
+  playNoise(0.065, {
+    filterType: 'bandpass',
+    freq: 2200 * jitter,
+    endFreq: 1100 * jitter,
+    q: 1.4,
+    delay: 0.008,
+    attack: 0.006,
+    gain: 0.065,
+  });
+  // Warm muffled boot/roof thud
+  playTone(135 * jitter, 0.085, {
+    type: 'triangle',
+    endFreq: 56,
+    attack: 0.006,
+    gain: 0.16,
+    filterFreq: 380,
+  });
+}
+
+/** Airy lowpass wind-sweep whoosh for sleigh push, launch, and gust transitions. */
+export function playSleighWhoosh() {
+  // Rising airy wind swell
+  playNoise(0.38, {
+    filterType: 'lowpass',
+    freq: 340,
+    endFreq: 1650,
+    q: 0.85,
+    attack: 0.09,
+    gain: 0.19,
+  });
+  // Gentle trailing gust taper
+  playNoise(0.32, {
+    filterType: 'lowpass',
+    freq: 1450,
+    endFreq: 300,
+    q: 0.75,
+    delay: 0.11,
+    attack: 0.07,
+    gain: 0.13,
+  });
+  // Warm low-mid runner whisper for SNES fullness
+  playTone(175, 0.34, {
+    type: 'triangle',
+    endFreq: 310,
+    attack: 0.09,
+    gain: 0.065,
+    filterFreq: 560,
+  });
+}
+
+/** Crisp warm two-note wooden/coin swap sound for Supply Barter trades. */
+export function playBarterClink() {
+  // Beat 1: wooden token knock + warm lower coin clink (E5)
+  playTone(360, 0.065, {
+    type: 'triangle',
+    endFreq: 240,
+    attack: 0.004,
+    gain: 0.17,
+    filterFreq: 1400,
+  });
+  playNoise(0.032, {
+    filterType: 'bandpass',
+    freq: 1550,
+    q: 1.8,
+    attack: 0.003,
+    gain: 0.075,
+  });
+  playTone(N.E5, 0.12, {
+    type: 'sine',
+    attack: 0.005,
+    gain: 0.16,
+    filterFreq: 2400,
+  });
+
+  // Beat 2: lighter wooden settle + answering warm coin chime (A5)
+  playTone(480, 0.06, {
+    type: 'triangle',
+    endFreq: 330,
+    delay: 0.072,
+    attack: 0.004,
+    gain: 0.13,
+    filterFreq: 1600,
+  });
+  playTone(N.A5, 0.2, {
+    type: 'sine',
+    delay: 0.072,
+    attack: 0.005,
+    gain: 0.18,
+    filterFreq: 2800,
+  });
+  playTone(N.A5, 0.14, {
+    type: 'triangle',
+    delay: 0.072,
+    attack: 0.005,
+    gain: 0.08,
+    filterFreq: 2400,
+  });
+  playTone(N.A5 * 2, 0.11, {
+    type: 'sine',
+    delay: 0.08,
+    attack: 0.005,
+    gain: 0.035,
+    filterFreq: 3200,
+  });
 }

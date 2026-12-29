@@ -27,6 +27,7 @@ import {
   SANTA_STAT_LABELS,
   ECONOMY_TIERS,
   SUPPLY_TRADES,
+  WINTER_EVENTS,
 } from './data.js';
 
 export { SANTA_STAT_KEYS, SANTA_STAT_LABELS, HQ_ROOM_SIZES, ECONOMY_TIERS, SUPPLY_TRADES };
@@ -179,6 +180,20 @@ function getUpgradeEffects(upgradeIds) {
   return acc;
 }
 
+function isGuildWalkout(state) {
+  const upgrades = Array.isArray(state?.upgrades) ? state.upgrades : [];
+  if (!upgrades.includes('toy_robots') || upgrades.includes('elf_charter')) {
+    return false;
+  }
+  const helpers = Array.isArray(state?.helpers) ? state.helpers : [];
+  const avgMorale =
+    helpers.length > 0
+      ? helpers.reduce((sum, h) => sum + (Number(h.morale) || 0), 0) / helpers.length
+      : 100;
+  const unrestYears = Number(state?.robotUnrestYears) || 0;
+  return avgMorale < 40 || unrestYears >= 2 || Number(state?.robotUnrest) >= 2;
+}
+
 function generateLettersForYear(state) {
   if (state.era < 2) return [];
   if (!Array.isArray(state.seenLetterIds)) {
@@ -253,6 +268,27 @@ function generateLettersForYear(state) {
     instanceId: `${l.id}_y${state.year}_${idx}`,
     verdict: null, // 'nice' | 'coal' | null
   }));
+}
+
+function sanitizeWinterEvent(rawEvent) {
+  const id = typeof rawEvent === 'string' ? rawEvent : rawEvent?.id;
+  if (!id) return null;
+  const def = WINTER_EVENTS.find((ev) => ev.id === id);
+  if (!def) return null;
+  return { ...def, effects: { ...(def.effects || {}) } };
+}
+
+function pickAnnualWinterEvent(state, prevEventId = null) {
+  const era = clamp(Math.floor(Number(state.era) || 1), 1, 4);
+  const eligible = WINTER_EVENTS.filter((ev) => ev.minEra <= era && era <= ev.maxEra);
+  if (eligible.length === 0) return null;
+  const pool =
+    eligible.length > 1 && prevEventId
+      ? eligible.filter((ev) => ev.id !== prevEventId)
+      : eligible;
+  const choices = pool.length > 0 ? pool : eligible;
+  const chosen = choices[Math.floor(stepRng(state) * choices.length)];
+  return chosen ? { ...chosen, effects: { ...(chosen.effects || {}) } } : null;
 }
 
 function hydrateHelper(raw) {
@@ -580,11 +616,14 @@ function computeSingleRoomEffects(roomType, level = 1, size = 'small') {
     case 'mess_hall': {
       const foodSave = Math.min(3, Math.ceil((sizeTier + lvl - 1) / 2));
       const moraleBonus = sizeTier + lvl * 2 - 1;
+      const magicBonus = round2((lvl === 1 ? 0.04 : lvl === 2 ? 0.07 : 0.10) * (sizeDef.outputMult || 1.0));
+      const magicPct = Math.round(magicBonus * 100);
       return {
         foodSave,
         moraleBonus,
+        magicBonus,
         sizeBonus,
-        summary: `-${foodSave} Food/yr, +${moraleBonus} Mor`,
+        summary: `-${foodSave} Food/yr, +${moraleBonus} Mor, +${magicPct}% Magic`,
       };
     }
     case 'mailroom': {
@@ -635,6 +674,7 @@ function getHqRoomSummary(state) {
     messHallSizeBonus: 0,
     messHallFoodSave: 0,
     messHallMoraleBonus: 0,
+    messHallMagicBonus: 0,
     mailroomCount: 0,
     mailroomSizeBonus: 0,
     mailroomWoodSalvage: 0,
@@ -647,8 +687,11 @@ function getHqRoomSummary(state) {
     hearthCoreSizeBonus: 0,
     hearthCoreTolerance: 0,
     hearthCoreBelief: 0,
+    workshopCount: 0,
+    workshopMaxLevel: 0,
     workshopBonusLevels: 0,
     workshopSizeBonus: 0,
+    packagingCount: 0,
     packagingLevels: 0,
     packagingSizeBonus: 0,
     stablesBonusLevels: 0,
@@ -689,6 +732,7 @@ function getHqRoomSummary(state) {
         summary.messHallSizeBonus = round2(summary.messHallSizeBonus + fx.sizeBonus);
         summary.messHallFoodSave += fx.foodSave;
         summary.messHallMoraleBonus += fx.moraleBonus;
+        summary.messHallMagicBonus = round2(summary.messHallMagicBonus + fx.magicBonus);
       } else if (cell.type === 'kitchen') {
         summary.kitchenCount += 1;
         summary.kitchenFoodPerYear += fx.foodPerYear;
@@ -715,9 +759,12 @@ function getHqRoomSummary(state) {
         summary.hearthCoreTolerance = round2(summary.hearthCoreTolerance + fx.tolerance);
         summary.hearthCoreBelief = round2(summary.hearthCoreBelief + fx.belief);
       } else if (cell.type === 'workshop') {
+        summary.workshopCount += 1;
+        summary.workshopMaxLevel = Math.max(summary.workshopMaxLevel, lvl);
         summary.workshopBonusLevels += fx.bonusGifts;
         summary.workshopSizeBonus = round2(summary.workshopSizeBonus + fx.sizeBonus);
       } else if (cell.type === 'packaging') {
+        summary.packagingCount += 1;
         summary.packagingLevels += fx.bonusGifts;
         summary.packagingSizeBonus = round2(summary.packagingSizeBonus + fx.sizeBonus);
       } else if (cell.type === 'stables') {
@@ -929,6 +976,32 @@ function computeWorkshopPreview(state) {
 
   rawCraftPotential += hqSummary.workshopBonusLevels + hqSummary.packagingLevels;
 
+  // Apply active seasonal Winter Event effects to workshop yields
+  const activeEventDef = sanitizeWinterEvent(state?.annualEvent);
+  const evFx = activeEventDef?.effects || null;
+  if (evFx && Number.isFinite(evFx.craftMult)) {
+    rawCraftPotential = Math.max(0, Math.round(rawCraftPotential * evFx.craftMult));
+  }
+  if (evFx && Number.isFinite(evFx.foodDelta)) {
+    foodGain += evFx.foodDelta;
+  }
+  if (evFx && Number.isFinite(evFx.woodDelta)) {
+    materialsGain += evFx.woodDelta;
+  }
+
+  // Expanded workshop Wood efficiency bonus (+1/+2 Wood for workshop+packaging or workshop Lv.2+)
+  const hasExpandedWorkshop =
+    hqSummary.workshopCount > 0 &&
+    (hqSummary.packagingCount > 0 || hqSummary.workshopMaxLevel >= 2);
+  if (hasExpandedWorkshop) {
+    const workshopWoodEff =
+      hqSummary.workshopMaxLevel >= 3 ||
+      (hqSummary.packagingCount > 0 && hqSummary.workshopMaxLevel >= 2)
+        ? 2
+        : 1;
+    materialsGain += workshopWoodEff;
+  }
+
   // P2 floor: guarantee minimum pine-fall Wood salvage in Years 1–3 when Wood runs critically low
   if (state.year <= 3 && state.resources.materials < 4) {
     materialsGain = Math.max(4, materialsGain);
@@ -942,14 +1015,21 @@ function computeWorkshopPreview(state) {
     materialsGain += 2;
   }
 
+  foodGain = Math.max(0, Math.round(foodGain));
+  materialsGain = Math.max(0, Math.round(materialsGain));
+
   const availableMaterials = Math.max(0, state.resources.materials + materialsGain);
   const craftedGifts = Math.min(rawCraftPotential, availableMaterials);
   const materialsSpentOnCraft = craftedGifts;
-  const freeGifts =
-    upg.freeGiftsPerYear +
-    hqAdj.bonusGifts +
-    (hqSummary.sleighBayBonusGifts || 0) +
-    (hqSummary.kitchenBonusGifts || 0);
+  const guildWalkout = isGuildWalkout(state);
+  const freeGifts = Math.max(
+    0,
+    upg.freeGiftsPerYear -
+      (guildWalkout ? 6 : 0) +
+      hqAdj.bonusGifts +
+      (hqSummary.sleighBayBonusGifts || 0) +
+      (hqSummary.kitchenBonusGifts || 0)
+  );
   const totalGiftsAvailable = Math.max(0, state.resources.gifts + craftedGifts + freeGifts);
 
   const sleighTune = SLEIGH_TUNES[state.preFlight.sleighTune] || SLEIGH_TUNES.balanced;
@@ -1018,7 +1098,12 @@ function computeDemand(state) {
       }
     }
   }
-  return Math.max(1, baseDemand + letterDemand);
+  const activeEventDef = sanitizeWinterEvent(state?.annualEvent);
+  const evDemandMod =
+    activeEventDef && Number.isFinite(activeEventDef.effects?.demandMod)
+      ? activeEventDef.effects.demandMod
+      : 0;
+  return Math.max(1, Math.round((baseDemand + letterDemand) * (1 + evDemandMod)));
 }
 
 export function createInitialState(difficulty = 'classic', seed = 1225, options = {}) {
@@ -1087,6 +1172,7 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     },
     upgrades: [],
     toyTier: 1,
+    annualEvent: null,
     festivalUsedThisYear: false,
     emergencyDriveUsedThisYear: false,
     bartersUsedThisYear: 0,
@@ -1098,6 +1184,7 @@ export function createInitialState(difficulty = 'classic', seed = 1225, options 
     focusRegionId: REGIONS[0].id,
     mallPressure: 0,
     robotUnrest: false,
+    robotUnrestYears: 0,
     judgments: {
       niceCount: 0,
       coalCount: 0,
@@ -1532,6 +1619,9 @@ export function buyUpgrade(state, upgradeId) {
   }
   next.robotUnrest =
     next.upgrades.includes('toy_robots') && !next.upgrades.includes('elf_charter');
+  next.robotUnrestYears = next.robotUnrest
+    ? Math.max(1, Number(next.robotUnrestYears) || 0)
+    : 0;
 
   next.lastNotice = `Built ${upg.name}. Boost and trade-off are now active.`;
   return syncEconomy(next);
@@ -2210,27 +2300,39 @@ export function applyWeddingChoice(state, choiceId) {
     if (!next.resources) next.resources = { food: 0, materials: 0, gifts: 0 };
     const spend = Math.min(4, Math.max(0, Math.round(Number(next.resources.food) || 0)));
     next.resources.food = Math.max(0, (Number(next.resources.food) || 0) - spend);
-    next.belief = round2(clamp((Number(next.belief) || 0) + 8, 0, 100));
+    const beliefGain = Math.max(2, Math.round(8 * (spend / 4)));
+    next.belief = round2(clamp((Number(next.belief) || 0) + beliefGain, 0, 100));
     next.mrsClaus = true;
-    next.lastNotice = 'The whole valley toasted Mrs. Claus (+8 Belief)!';
+    next.lastNotice =
+      spend >= 4
+        ? `The whole valley toasted Mrs. Claus (+${beliefGain} Belief)!`
+        : `A humble soup toast warmed Mrs. Claus and the valley (-${spend} Food, +${beliefGain} Belief)!`;
   }
   return syncEconomy(next);
 }
 
-export function applyHandoffChoice(state, choiceId) {
+export function applyHandoffChoice(state, choiceId, customLabel = null) {
   const next = cloneState(state);
   if (!next.santaStats) next.santaStats = sanitizeSantaStats();
+  const heirloom =
+    typeof customLabel === 'string' && customLabel.trim().length > 0
+      ? customLabel.trim()
+      : null;
   if (choiceId === 'tools') {
     const curSmarts = clamp(Math.round(Number(next.santaStats.smarts ?? 6)), 1, 10);
     next.santaStats.smarts = Math.min(10, curSmarts + 1);
     if (!next.resources) next.resources = { food: 0, materials: 0, gifts: 0 };
     next.resources.materials = Math.max(0, (Number(next.resources.materials) || 0) + 5);
-    next.lastNotice = 'Passed down Master Tools (+1 Smarts, +5 Wood)!';
+    next.lastNotice = heirloom
+      ? `Passed down ${heirloom} (+1 Smarts, +5 Wood)!`
+      : 'Passed down Master Tools (+1 Smarts, +5 Wood)!';
   } else if (choiceId === 'hearth') {
     const curCharm = clamp(Math.round(Number(next.santaStats.charm ?? 6)), 1, 10);
     next.santaStats.charm = Math.min(10, curCharm + 1);
     next.belief = round2(clamp((Number(next.belief) || 0) + 6, 0, 100));
-    next.lastNotice = 'Passed down Hearth Lore (+1 Charm, +6 Belief)!';
+    next.lastNotice = heirloom
+      ? `Passed down ${heirloom} (+1 Charm, +6 Belief)!`
+      : 'Passed down Hearth Lore (+1 Charm, +6 Belief)!';
   }
   return syncEconomy(next);
 }
@@ -2267,12 +2369,18 @@ export function resolveChristmasEve(state, liveActions = {}) {
   const hqAdj = getHqAdjacencyBonuses(next);
   const hqSummary = getHqRoomSummary(next);
   const events = [];
+  const activeEvent = sanitizeWinterEvent(next.annualEvent);
+  const eventFx = activeEvent?.effects || null;
+  if (activeEvent) {
+    events.push(`Seasonal Event — ${activeEvent.name}: ${activeEvent.summary}`);
+  }
   let effectiveDeliveryModeId = next.preFlight.deliveryMode;
   if (next.santaSick && effectiveDeliveryModeId === 'solo') {
     effectiveDeliveryModeId = 'split';
     events.push('Sick Santa stayed by the hearth — Split Elf Squad took the reins!');
   }
   const deliveryMode = DELIVERY_MODES[effectiveDeliveryModeId] || DELIVERY_MODES.solo;
+  const guildWalkout = isGuildWalkout(next);
   const preview = computeWorkshopPreview(next);
   const sack = getEffectiveSleighSack(next);
 
@@ -2491,7 +2599,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
       craftPolishBonus +
       recipeWarmth +
       (hqSummary.stablesMagicBonus || 0) +
-      (hqSummary.kitchenMagicBonus || 0));
+      (hqSummary.kitchenMagicBonus || 0) +
+      (hqSummary.messHallMagicBonus || 0));
 
   const baseCurvature = Math.max(0.8, diff.curvatureMod || 1.6);
   const curvature = baseCurvature + (G > 1.0 ? upg.spoilPenaltyBonus : 0);
@@ -2540,6 +2649,13 @@ export function resolveChristmasEve(state, liveActions = {}) {
     );
   }
 
+  const guildWalkoutDrag = guildWalkout ? 3 : 0;
+  if (guildWalkout) {
+    events.push(
+      'Elf Guild Walkout! Striking elves slowed assembly bots (-6 gifts, -3 Belief). Enact Fair Elf Charter!'
+    );
+  }
+
   const rawDelivery = invertedU >= 0 ? baseMagic * invertedU : diff.baseMagic * invertedU;
   const deliveryContrib = round2(rawDelivery - coldHearthPenalty);
   const santaElvesContrib = round2(
@@ -2548,7 +2664,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
       (preview.cheerBeliefBonus || 0) +
       (preview.traitBeliefBonus || 0) -
       santaConditionDrag -
-      overcrowdedDrag
+      overcrowdedDrag -
+      guildWalkoutDrag
   );
   const decayContrib = round2(-diff.decayRate - complacencyDecay);
 
@@ -2692,6 +2809,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
     }
 
     const nightmareMallMult = diff.id === 'nightmare' ? 1.25 : 1.0;
+    const eventMallDelta =
+      eventFx && Number.isFinite(eventFx.mallDelta) ? eventFx.mallDelta : 0;
     let mallSum = 0;
     for (const reg of next.regions) {
       if (next.era >= 4) {
@@ -2700,7 +2819,12 @@ export function resolveChristmasEve(state, liveActions = {}) {
           (hqAdj.mallPressureReduction + (hqSummary.rdLabMallReduction || 0)) * smartsRdMult +
             Math.max(0, (santaSmarts - 5) * 0.35)
         );
-        const netMall = mallClimb - upg.mallCounterPerYear - (toyTierDef.mallCounterPerYear || 0) - hqMallCounter;
+        const netMall =
+          mallClimb +
+          eventMallDelta -
+          upg.mallCounterPerYear -
+          (toyTierDef.mallCounterPerYear || 0) -
+          hqMallCounter;
         reg.mallPressure = round2(clamp(reg.mallPressure + netMall, 0, 100));
         if (reg.mallPressure >= 45) {
           reg.belief = round2(clamp(reg.belief - 2.2, 0, 100));
@@ -2708,6 +2832,9 @@ export function resolveChristmasEve(state, liveActions = {}) {
       } else {
         // Gentle baseline drift toward global belief in Era 3
         reg.belief = round2(clamp(reg.belief + (G >= 0.78 && G <= 1.22 ? 1.0 : -1.0), 0, 100));
+        if (eventMallDelta !== 0) {
+          reg.mallPressure = round2(clamp(reg.mallPressure + eventMallDelta, 0, 100));
+        }
       }
       if (focusReg && focusReg.id === 'newyork') {
         reg.mallPressure = round2(clamp(reg.mallPressure - 10, 0, 100));
@@ -2767,11 +2894,15 @@ export function resolveChristmasEve(state, liveActions = {}) {
 
   const lettersContrib = round2(letterDelta);
   const worldMallsContrib = round2(regionDelta - mallDrag - hqScaleDrag);
+  const eventBeliefContrib = round2(
+    eventFx && Number.isFinite(eventFx.beliefDelta) ? eventFx.beliefDelta : 0
+  );
   const rawJoyDelta = round2(
     deliveryContrib +
       lettersContrib +
       santaElvesContrib +
       worldMallsContrib +
+      eventBeliefContrib +
       decayContrib
   );
   // Fix 2: High-Belief gain damping (>60%) & Low-Belief loss cushion (<30%)
@@ -2806,6 +2937,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
     { label: 'Letters', value: lettersContrib },
     { label: 'Santa & Elves', value: santaElvesContrib },
     { label: 'World & Malls', value: worldMallsContrib },
+    { label: 'Seasonal Event', value: eventBeliefContrib },
     { label: 'Decay & Complacency', value: decayContrib },
   ].filter(
     (item) =>
@@ -2856,9 +2988,14 @@ export function resolveChristmasEve(state, liveActions = {}) {
   next.robotUnrest =
     next.upgrades.includes('toy_robots') && !next.upgrades.includes('elf_charter');
   if (next.robotUnrest) {
-    events.push(
-      'Elf Rights Unrest: Assembly Robots sparked guild walkouts (-12 Morale). Enact Fair Elf Charter to heal the crew.'
-    );
+    next.robotUnrestYears = (Number(next.robotUnrestYears) || 0) + 1;
+    if (!guildWalkout) {
+      events.push(
+        'Elf Rights Unrest: Assembly Robots sparked guild walkouts (-12 Morale). Enact Fair Elf Charter to heal the crew.'
+      );
+    }
+  } else {
+    next.robotUnrestYears = 0;
   }
 
   // Santa eats 2 Food/yr + elf upkeep
@@ -2892,6 +3029,8 @@ export function resolveChristmasEve(state, liveActions = {}) {
     events.push(`${bonusDrops} spare gift(s) brought extra chimney cheer!`);
   }
 
+  const eventMoraleDelta =
+    eventFx && Number.isFinite(eventFx.moraleDelta) ? Math.round(eventFx.moraleDelta) : 0;
   for (const h of next.helpers) {
     const cheerStat = clamp(Number(h.stats?.cheer ?? 5), 1, 10);
     const staminaStat = clamp(Number(h.stats?.stamina ?? 5), 1, 10);
@@ -2904,6 +3043,7 @@ export function resolveChristmasEve(state, liveActions = {}) {
       (hqSummary.messHallMoraleBonus || 0) +
       (hqSummary.kitchenMoraleBonus || 0) +
       (hqSummary.dormitoryMoraleBonus || 0) +
+      eventMoraleDelta +
       bonusDropsMorale -
       pushMoraleHit -
       overcrowdedMoraleHit;
@@ -3172,11 +3312,18 @@ export function resolveChristmasEve(state, liveActions = {}) {
   next.hearthTokensThisYear = 0;
   next.recipeBeliefThisYear = 0;
   next.letters = next.era >= 2 ? generateLettersForYear(next) : [];
+  next.annualEvent = next.year >= 2 ? pickAnnualWinterEvent(next, activeEvent?.id || null) : null;
 
   const report = {
     year: resolvedYear,
     era: resolvedEra,
     mode,
+    annualEvent: activeEvent
+      ? { id: activeEvent.id, name: activeEvent.name, summary: activeEvent.summary, icon: activeEvent.icon }
+      : null,
+    nextAnnualEvent: next.annualEvent
+      ? { id: next.annualEvent.id, name: next.annualEvent.name, summary: next.annualEvent.summary, icon: next.annualEvent.icon }
+      : null,
     G: round2(G),
     deliveryRatio: round2(deliveryRatio),
     coldHearthPenalty,
@@ -3440,6 +3587,7 @@ export function deserializeState(json) {
     },
     upgrades: Array.isArray(parsed.upgrades) ? [...parsed.upgrades] : [],
     toyTier: clamp(Math.floor(Number(parsed.toyTier) || 1), 1, 3),
+    annualEvent: sanitizeWinterEvent(parsed.annualEvent),
     festivalUsedThisYear: Boolean(parsed.festivalUsedThisYear),
     emergencyDriveUsedThisYear: Boolean(parsed.emergencyDriveUsedThisYear),
     bartersUsedThisYear: Math.max(0, Math.floor(Number(parsed.bartersUsedThisYear) || 0)),
@@ -3464,6 +3612,9 @@ export function deserializeState(json) {
         : base.focusRegionId,
     mallPressure: clamp(Number(parsed.mallPressure) || 0, 0, 100),
     robotUnrest: Boolean(parsed.robotUnrest),
+    robotUnrestYears: Boolean(parsed.robotUnrest)
+      ? Math.max(0, Math.floor(Number(parsed.robotUnrestYears) || 0))
+      : 0,
     history: Array.isArray(parsed.history) ? parsed.history.map((r) => ({ ...r })) : [],
   };
   syncHqForEra(merged.hq, merged.era);

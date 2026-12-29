@@ -7,9 +7,9 @@ import { drawToySilhouette } from '../art/sprites.js';
 import {
   unlockAudio,
   playClick,
-  playStamp,
-  playDeliveryChime,
+  playForgeStrike,
 } from '../audio/sfx.js';
+import { formatPrompt } from './input.js';
 
 const TOYBENCH_TOYS = [
   { name: 'TIN TRAIN', type: 'train' },
@@ -161,7 +161,14 @@ export function createToybenchController({
     if (countLabelEl) countLabelEl.textContent = locked ? (tierMap[tb.result.tier] || 'OFF') : 'READY';
     if (starsLabelEl) starsLabelEl.textContent = `${stars} / ${TOTAL_STARS}`;
     if (bonusLabelEl) bonusLabelEl.textContent = `+${bonusPct}%`;
-    if (btnStampEl) btnStampEl.disabled = locked;
+    if (btnStampEl) {
+      btnStampEl.disabled = locked;
+      const forgePrompt = formatPrompt('forge');
+      const titleNode = btnStampEl.firstChild;
+      if (titleNode && titleNode.nodeType === 3) {
+        titleNode.nodeValue = `STRIKE FORGE ${forgePrompt} `;
+      }
+    }
   }
 
   function draw(time) {
@@ -334,7 +341,7 @@ export function createToybenchController({
       ctx.textAlign = 'center';
       ctx.fillStyle = pal.snow;
       ctx.fillText(
-        'STRIKE [SPACE] OR CLICK WHEN THE HAMMER CROSSES GOLD!',
+        `STRIKE ${formatPrompt('forge')} OR CLICK WHEN THE HAMMER CROSSES GOLD!`,
         cx,
         204
       );
@@ -424,15 +431,7 @@ export function createToybenchController({
       }
     }
 
-    if (res.tier === 'gold' || res.tier === 'silver') {
-      playStamp(true);
-      playDeliveryChime(true);
-    } else if (res.tier === 'bronze') {
-      playStamp(true);
-    } else {
-      playStamp(false);
-      playDeliveryChime(false);
-    }
+    playForgeStrike(res.tier);
 
     updateHud();
     draw(tb.finishedAt);

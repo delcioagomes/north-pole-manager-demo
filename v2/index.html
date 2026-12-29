@@ -101,7 +101,7 @@
               <span class="btn-sub">BURST SPEED · STAMINA RISK</span>
             </button>
             <button id="btn-manual-skip" class="snes-btn snes-btn-muted" type="button">
-              FINISH / SKIP TO SIM
+              LET THE CREW FINISH
             </button>
           </div>
         </div>
@@ -193,6 +193,16 @@
             <p id="milestone-story" class="milestone-story"></p>
             <div id="milestone-blessing" class="milestone-blessing wood-panel"></div>
             <div class="milestone-actions">
+              <div id="milestone-wedding-choices" class="milestone-wedding-choices hidden" role="group" aria-label="Wedding Celebration Choice">
+                <button id="btn-wedding-cozy" class="wax-btn wax-btn-pine milestone-choice-btn" type="button">
+                  COZY HEARTH VOWS [1]
+                  <span id="btn-wedding-cozy-sub" class="btn-sub">-25 Fatigue · Cure Cold · +10 Elf Morale</span>
+                </button>
+                <button id="btn-wedding-feast" class="wax-btn wax-btn-crimson milestone-choice-btn" type="button">
+                  GRAND VILLAGE FEAST [2]
+                  <span id="btn-wedding-feast-sub" class="btn-sub">4 Food · +8 Belief Across the Valley</span>
+                </button>
+              </div>
               <button id="btn-close-milestone" class="wax-btn wax-btn-crimson" type="button">
                 CELEBRATE &amp; CONTINUE [ENTER]
                 <span class="btn-sub">RETURN TO THE NORTH POLE HEARTH</span>
@@ -201,6 +211,14 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div id="rotate-banner" class="rotate-banner" role="dialog" aria-modal="true" aria-label="Rotate Device">
+    <div class="rotate-banner-card wood-panel">
+      <div class="rotate-banner-icon" aria-hidden="true">📱↻</div>
+      <p class="rotate-banner-text">Rotate your phone to landscape for full 16-bit SNES view</p>
+      <button id="btn-dismiss-rotate" class="snes-btn snes-btn-primary" type="button">Play Anyway</button>
     </div>
   </div>
 

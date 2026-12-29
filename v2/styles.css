@@ -141,11 +141,11 @@ canvas {
 .parchment-panel {
   background: var(--npm-parchment);
   color: var(--npm-ink);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.45);
   box-shadow:
-    inset 2px 2px 0 #ffffff,
+    inset 1px 1px 0 rgba(255, 255, 255, 0.72),
     inset -2px -2px 0 var(--npm-parchmentShade),
-    3px 3px 0 var(--npm-outline);
+    2px 3px 0 rgba(20, 21, 28, 0.36);
 }
 
 .panel-heading {
@@ -171,11 +171,11 @@ canvas {
   cursor: pointer;
   background: var(--npm-parchment);
   color: var(--npm-ink);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.58);
   box-shadow:
-    inset 2px 2px 0 #ffffff,
-    inset -2px -2px 0 var(--npm-parchmentShade),
-    2px 2px 0 var(--npm-outline);
+    inset 1px 1px 0 rgba(255, 255, 255, 0.72),
+    inset -1px -1px 0 var(--npm-parchmentShade),
+    1px 2px 0 rgba(20, 21, 28, 0.45);
 }
 
 .snes-btn:hover:not(:disabled) {
@@ -223,25 +223,28 @@ canvas {
 .snes-btn-primary {
   background: var(--npm-crimson);
   color: var(--npm-parchment);
+  border-color: var(--npm-outline);
   box-shadow:
     inset 2px 2px 0 var(--npm-crimsonBright),
     inset -2px -2px 0 var(--npm-outline),
-    2px 2px 0 var(--npm-outline);
+    3px 3px 0 var(--npm-outline);
 }
 
 .snes-btn-primary:hover:not(:disabled) {
   background: var(--npm-crimsonBright);
-  color: var(--npm-parchment);
+  color: var(--npm-outline);
+  text-shadow: none;
 }
 
 .snes-btn-pine {
   background: var(--npm-pine);
   color: #ffffff;
+  border-color: var(--npm-outline);
   text-shadow: 1px 1px 0 #1b1218;
   box-shadow:
     inset 2px 2px 0 var(--npm-pineLight),
     inset -2px -2px 0 var(--npm-outline),
-    2px 2px 0 var(--npm-outline);
+    3px 3px 0 var(--npm-outline);
 }
 
 .snes-btn-pine .btn-sub {
@@ -264,10 +267,12 @@ canvas {
 .snes-btn-muted {
   background: var(--npm-woodMid);
   color: var(--npm-parchment);
+  font-weight: 400;
+  border-color: rgba(20, 21, 28, 0.65);
   box-shadow:
-    inset 2px 2px 0 var(--npm-woodLight),
-    inset -2px -2px 0 var(--npm-woodDark),
-    2px 2px 0 var(--npm-outline);
+    inset 1px 1px 0 var(--npm-woodLight),
+    inset -1px -1px 0 var(--npm-woodDark),
+    1px 1px 0 rgba(20, 21, 28, 0.45);
 }
 
 .snes-btn.is-active {
@@ -347,7 +352,8 @@ canvas {
 
 .wax-btn-crimson:hover:not(:disabled) {
   background: var(--npm-crimsonBright);
-  color: var(--npm-parchment);
+  color: var(--npm-outline);
+  text-shadow: none;
 }
 
 .wax-btn-pine {
@@ -402,9 +408,10 @@ canvas {
 
 .btn-sub {
   font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  opacity: 0.92;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 0.94;
 }
 
 /* ============================================================================
@@ -525,9 +532,9 @@ canvas {
 
 .menu-sub {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--npm-parchment);
-  letter-spacing: 0.1em;
+  letter-spacing: 0.05em;
 }
 
 .menu-panel {
@@ -581,7 +588,7 @@ canvas {
 .choice-card {
   background: var(--npm-parchment);
   color: var(--npm-ink);
-  border: 3px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.45);
   padding: 16px 14px;
   text-align: left;
   cursor: pointer;
@@ -589,9 +596,9 @@ canvas {
   flex-direction: column;
   gap: 8px;
   box-shadow:
-    inset 2px 2px 0 #ffffff,
+    inset 2px 2px 0 rgba(255, 255, 255, 0.72),
     inset -2px -2px 0 var(--npm-parchmentShade),
-    3px 3px 0 var(--npm-outline);
+    2px 2px 0 rgba(20, 21, 28, 0.35);
 }
 
 .choice-card:hover {
@@ -600,6 +607,7 @@ canvas {
 
 .choice-card.is-selected {
   background: var(--npm-gold);
+  border-color: var(--npm-outline);
   box-shadow:
     inset 2px 2px 0 #ffffff,
     inset -2px -2px 0 var(--npm-ember),
@@ -609,11 +617,13 @@ canvas {
 .choice-card-title {
   font-size: 17px;
   font-weight: 700;
-  text-transform: uppercase;
+  text-transform: none;
 }
 
 .choice-card-desc {
   font-size: 14px;
+  font-weight: 400;
+  text-transform: none;
 }
 
 .menu-cta-bar {
@@ -643,7 +653,7 @@ canvas {
   gap: 12px;
   padding: 10px 14px;
   background: var(--npm-parchmentShade);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.35);
 }
 
 .save-slot-meta {
@@ -664,7 +674,7 @@ canvas {
   gap: 14px;
   padding: 12px 14px;
   background: var(--npm-parchmentShade);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.35);
 }
 
 .audio-controls-box input[type="range"] {
@@ -675,8 +685,9 @@ canvas {
 .era-script-note {
   padding: 12px 14px;
   background: var(--npm-parchmentShade);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.35);
   font-size: 14px;
+  font-weight: 400;
 }
 
 /* ============================================================================
@@ -705,13 +716,13 @@ canvas {
 .stat-pill,
 #stat-belief {
   background: var(--npm-woodDark);
-  border: 2px solid var(--npm-outline);
-  box-shadow: inset 1px 1px 0 var(--npm-woodLight);
+  border: 2px solid rgba(212, 155, 87, 0.34);
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.08);
   padding: 3px 8px;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  color: #fff6d6;
+  color: var(--npm-parchment);
   text-shadow: 1px 1px 0 #1b1218;
   white-space: nowrap;
 }
@@ -719,6 +730,7 @@ canvas {
 .stat-pill strong,
 #stat-belief strong {
   color: var(--npm-gold);
+  font-weight: 700;
   text-shadow: 1px 1px 0 #1b1218;
 }
 
@@ -855,11 +867,11 @@ canvas {
   flex: 1;
   min-width: 0;
   background: var(--npm-woodDark);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(212, 155, 87, 0.28);
   padding: 4px 10px;
   color: var(--npm-gold);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -869,11 +881,11 @@ canvas {
 .footer-snes-legend {
   flex-shrink: 0;
   background: var(--npm-outline);
-  border: 2px solid var(--npm-uiBorder);
+  border: 2px solid rgba(212, 155, 87, 0.42);
   padding: 4px 8px;
   color: var(--npm-parchment);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   white-space: nowrap;
 }
 
@@ -1062,12 +1074,13 @@ canvas {
 
 .helper-stats {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--npm-woodDark);
 }
 
 .helper-quirk {
   font-size: 14px;
+  font-weight: 400;
   color: var(--npm-ink);
   line-height: 1.2;
 }
@@ -1147,7 +1160,7 @@ canvas {
 
 .strategy-btn-sub {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   text-transform: none;
   letter-spacing: 0;
   white-space: nowrap;
@@ -1212,15 +1225,17 @@ canvas {
   align-items: center;
   gap: 2px 6px;
   font-size: 14px;
+  font-weight: 400;
   line-height: 1.2;
   color: #fff6d6;
   padding: 4px 6px;
   background: var(--npm-woodDark);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(212, 155, 87, 0.32);
 }
 
 .launch-summary strong {
   color: var(--npm-gold);
+  font-weight: 700;
 }
 
 .launch-btn-stack {
@@ -1482,7 +1497,7 @@ canvas {
   align-items: center;
   gap: 10px;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .world-regions-list {
@@ -1544,7 +1559,7 @@ canvas {
 
 .region-bonus {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   line-height: 1.15;
   color: var(--npm-pine);
   white-space: nowrap;
@@ -1568,7 +1583,7 @@ canvas {
   align-items: center;
   gap: 10px;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .mall-hot {
@@ -1737,7 +1752,7 @@ canvas {
 
 .ticker-entry {
   padding: 6px 8px;
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.35);
   background: var(--npm-parchment);
   color: var(--npm-ink);
 }
@@ -1916,7 +1931,7 @@ canvas {
   margin-top: auto;
   padding: 10px 12px;
   background: var(--npm-parchmentShade);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.35);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -1942,7 +1957,7 @@ canvas {
 .debrief-event-item {
   padding: 7px 10px;
   background: var(--npm-parchmentShade);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.35);
   font-size: 14px;
   line-height: 1.3;
 }
@@ -2025,15 +2040,15 @@ canvas {
 .xray-card {
   padding: 10px;
   background: var(--npm-parchmentShade);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.35);
   font-size: 14px;
 }
 
 .xray-card h3 {
   margin: 0 0 6px;
   font-size: 15px;
-  text-transform: uppercase;
-  border-bottom: 2px solid var(--npm-outline);
+  text-transform: none;
+  border-bottom: 2px solid rgba(20, 21, 28, 0.35);
   padding-bottom: 4px;
 }
 
@@ -2227,10 +2242,11 @@ canvas {
   margin-left: 4px;
   padding: 0 4px;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
+  text-transform: none;
   background: var(--npm-outline);
   color: var(--npm-gold);
-  border: 1px solid var(--npm-uiBorder);
+  border: 1px solid rgba(212, 155, 87, 0.5);
 }
 
 
@@ -2255,10 +2271,10 @@ canvas {
 .menu-control-hint {
   background: var(--npm-outline);
   color: var(--npm-gold);
-  border: 2px solid var(--npm-uiBorder);
+  border: 2px solid rgba(212, 155, 87, 0.42);
   padding: 3px 10px;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   white-space: nowrap;
 }
 
@@ -2315,15 +2331,15 @@ canvas {
 .diff-card-title {
   font-size: 18px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-transform: none;
   text-shadow: 2px 2px 0 #1b1218;
 }
 
 .diff-card-cue {
   font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--npm-snow);
   text-shadow: 1px 1px 0 #1b1218;
 }
@@ -2497,13 +2513,14 @@ canvas {
 }
 
 .build-room-list {
-  padding: 6px 8px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scroll-behavior: smooth;
 }
 
 .build-room-row {
@@ -2513,7 +2530,7 @@ canvas {
   gap: 6px;
   padding: 4px 6px;
   background: var(--npm-parchmentShade);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.34);
 }
 
 .build-room-info {
@@ -2553,7 +2570,7 @@ canvas {
 .santa-rest-box {
   padding: 6px 8px;
   background: var(--npm-parchmentShade);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.34);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -2594,14 +2611,25 @@ canvas {
 }
 
 /* XCOM Persistent Elf Squad Cards inside 346px Drawer */
-.xcom-elves-list {
+.xcom-elves-list,
+.xcom-elf-list {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   overflow-y: auto;
-  padding-bottom: 6px;
+  scroll-behavior: smooth;
+  padding: 2px 2px 8px;
+}
+
+.room-manage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 2px;
+  overflow-y: auto;
+  scroll-behavior: smooth;
 }
 
 .xcom-elf-card {
@@ -2646,7 +2674,7 @@ canvas {
 .xcom-elf-meta,
 .xcom-elf-stats {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--npm-woodDark);
   white-space: nowrap;
   overflow: hidden;
@@ -2687,12 +2715,13 @@ canvas {
   padding: 2px 4px 0;
   text-align: left;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   flex-shrink: 0;
 }
 
 .stock-pill-bar strong {
   color: var(--npm-gold);
+  font-weight: 700;
 }
 
 .recipe-list {
@@ -2700,8 +2729,10 @@ canvas {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
   overflow-y: auto;
+  scroll-behavior: smooth;
+  padding: 2px 2px 6px;
 }
 
 .recipe-card {
@@ -2840,7 +2871,7 @@ canvas {
 
 .creator-santa-era {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--npm-parchment);
 }
 
@@ -2880,8 +2911,8 @@ canvas {
   gap: 12px;
   padding: 10px 14px;
   background: var(--npm-parchmentShade);
-  border: 2px solid var(--npm-outline);
-  box-shadow: 2px 2px 0 var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.36);
+  box-shadow: 2px 2px 0 rgba(20, 21, 28, 0.28);
 }
 
 .creator-stat-meta {
@@ -2894,12 +2925,12 @@ canvas {
   font-size: 16px;
   font-weight: 700;
   color: var(--npm-ink);
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
 }
 
 .creator-stat-desc {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--npm-woodDark);
 }
 
@@ -2931,9 +2962,9 @@ canvas {
   padding: 8px 12px;
   background: var(--npm-woodDark);
   color: var(--npm-parchment);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(212, 155, 87, 0.32);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
 }
 
 /* --- SPLIT HQ RIGHT COLUMN: TOP DRAWER (~384px) + BOTTOM PERMANENT SANTA CARD (164px) --- */
@@ -3056,10 +3087,11 @@ canvas {
 }
 
 .santa-bar-lbl {
-  width: 46px;
+  width: 60px;
   flex-shrink: 0;
   color: var(--npm-parchment);
   font-size: 14px;
+  font-weight: 400;
 }
 
 .santa-bar-track {
@@ -3096,14 +3128,15 @@ canvas {
   gap: 4px;
   padding: 1px 6px;
   background: var(--npm-woodDark);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(212, 155, 87, 0.28);
   color: var(--npm-parchment);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .santa-stat-cell strong {
   color: var(--npm-gold);
+  font-weight: 700;
 }
 
 .btn-stat-plus {
@@ -3136,7 +3169,7 @@ canvas {
   gap: 4px;
   padding: 5px 6px;
   background: var(--npm-parchmentShade);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(20, 21, 28, 0.34);
 }
 
 .room-manage-lbl {
@@ -3182,7 +3215,7 @@ canvas {
   justify-content: space-between;
   padding: 4px 8px;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   color: #fff6d6;
   text-shadow: 1px 1px 0 #1b1218;
   flex-shrink: 0;
@@ -3190,6 +3223,7 @@ canvas {
 
 .dorm-cap-bar strong {
   color: #ffd966;
+  font-weight: 700;
   text-shadow: 1px 1px 0 #1b1218;
 }
 
@@ -3329,7 +3363,7 @@ canvas {
 
 .hire-cand-stats {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--npm-woodDark);
 }
 
@@ -3337,7 +3371,7 @@ canvas {
   padding: 6px 8px;
   text-align: center;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--npm-gold);
 }
 
@@ -3410,10 +3444,10 @@ canvas {
 .milestone-portrait-name {
   font-size: 14px;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.02em;
   color: var(--npm-gold);
   text-shadow: 1px 1px 0 #1b1218;
-  text-transform: uppercase;
+  text-transform: none;
 }
 
 .milestone-emblem {
@@ -3454,6 +3488,68 @@ canvas {
   padding-top: 2px;
 }
 
+.milestone-wedding-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.milestone-choice-btn {
+  width: 100%;
+  padding: 10px 12px;
+  font-size: 15px;
+}
+
+.recommended-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  background: var(--npm-gold);
+  color: var(--npm-outline);
+  border: 1px solid var(--npm-outline);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+}
+
+.btn-with-barter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.upgrade-footer-status {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quick-barter-btn {
+  padding: 3px 7px;
+  font-size: 14px;
+  background: var(--npm-gold);
+  color: var(--npm-outline);
+  border-color: var(--npm-outline);
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.quick-barter-btn:hover:not(:disabled) {
+  background: var(--npm-ember);
+  color: var(--npm-outline);
+}
+
+.recipe-future-cost {
+  color: var(--npm-woodMid);
+  font-style: italic;
+}
+
 .top-santa-pill strong {
   color: var(--npm-gold);
 }
@@ -3479,8 +3575,8 @@ canvas {
   font-size: 14px;
   font-weight: 700;
   color: var(--npm-crimson);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  text-transform: none;
+  letter-spacing: 0.02em;
 }
 
 .chronicle-featured-stamp {
@@ -3494,7 +3590,7 @@ canvas {
 
 .chronicle-featured-quote {
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--npm-ink);
   line-height: 1.35;
 }
@@ -3504,14 +3600,14 @@ canvas {
   padding: 4px 8px;
   background: var(--npm-woodDark);
   color: var(--npm-gold);
-  border: 2px solid var(--npm-outline);
+  border: 2px solid rgba(212, 155, 87, 0.34);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 400;
 }
 
 /* Phase 4 Balance: Fading Hearth Recovery Banner & Live Legacy Forecast Requirement */
 .fading-hearth-banner {
-  background: linear-gradient(180deg, #5a161b 0%, #3a0d11 100%);
+  background: linear-gradient(180deg, var(--npm-hearthBrick) 0%, var(--npm-hearthBrickDark) 100%);
   border: 2px solid var(--npm-gold, #f2c14e);
   border-radius: 6px;
   padding: 8px 10px;
@@ -3520,27 +3616,281 @@ canvas {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 .fading-hearth-title {
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
   color: var(--npm-gold, #f2c14e);
   margin-bottom: 3px;
 }
 .fading-hearth-desc {
-  font-size: 12px;
+  font-size: 14px;
+  font-weight: 400;
   line-height: 1.3;
   margin-bottom: 6px;
   color: #ffebd2;
 }
 .fading-hearth-warn {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 14px;
   color: #ffb8a8;
-  font-weight: 700;
+  font-weight: 400;
 }
 .legacy-seal-req {
   margin-top: 4px;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 400;
   color: var(--npm-gold, #f2c14e);
+}
+
+/* ============================================================================
+ * CYCLE 2: YEAR 12 4-CARD DYNASTY SUMMARY GRID & PHONE ROTATE BANNER
+ * ========================================================================== */
+
+.legacy-seal-locked {
+  border-color: var(--npm-woodLight);
+  opacity: 0.94;
+}
+
+.legacy-seal-locked .legacy-seal-badge {
+  background: var(--npm-woodMid);
+  color: var(--npm-parchment);
+}
+
+.legacy-seal-locked .legacy-seal-title {
+  color: var(--npm-parchment);
+}
+
+.dynasty-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.dynasty-card {
+  background: var(--npm-woodDark);
+  color: var(--npm-parchment);
+  border: 2px solid var(--npm-gold);
+  box-shadow:
+    inset 2px 2px 0 var(--npm-woodLight),
+    2px 2px 0 var(--npm-outline);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-height: 152px;
+  overflow: hidden;
+}
+
+.dynasty-card-head {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--npm-gold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--npm-woodLight);
+  padding-bottom: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dynasty-card-body {
+  font-size: 14px;
+  line-height: 1.28;
+  color: var(--npm-parchment);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.dynasty-card-verdict {
+  border-color: var(--npm-crimsonBright);
+  background: var(--npm-uiPanel);
+}
+
+.dynasty-verdict-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--npm-gold);
+  text-shadow: 1px 1px 0 #1b1218;
+}
+
+.dynasty-redeemed-badge {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 1px 6px;
+  background: var(--npm-pine);
+  color: var(--npm-parchment);
+  border: 1px solid var(--npm-outline);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.dynasty-crew-line,
+.dynasty-santa-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rotate-banner {
+  display: none;
+}
+
+@media (max-width: 640px) and (orientation: portrait) {
+  .rotate-banner:not(.is-dismissed) {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(20, 14, 18, 0.96);
+  }
+
+  .rotate-banner-card {
+    max-width: 340px;
+    width: 100%;
+    padding: 22px 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 14px;
+    border: 3px solid var(--npm-gold);
+  }
+
+  .rotate-banner-icon {
+    font-size: 32px;
+    line-height: 1;
+  }
+
+  .rotate-banner-text {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.4;
+    color: var(--npm-parchment);
+  }
+}
+
+/* ============================================================================
+ * CYCLE 15: MOBILE LANDSCAPE TOUCH POLISH
+ * ========================================================================== */
+
+@media (max-height: 500px) and (orientation: landscape) {
+  html,
+  body,
+  .npm-viewport {
+    width: 100vw;
+    height: 100dvh;
+    touch-action: manipulation;
+  }
+
+  .npm-frame,
+  .game-frame {
+    box-shadow:
+      inset 0 0 0 2px var(--npm-woodLight),
+      inset 0 0 0 4px var(--npm-outline);
+  }
+
+  .snes-btn,
+  .snes-btn-sm,
+  .almanac-step,
+  .wax-btn,
+  #btn-manual-drop,
+  #btn-manual-skip,
+  #btn-manual-push {
+    min-height: 44px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    touch-action: manipulation;
+  }
+
+  .top-bar .snes-btn,
+  .top-bar .snes-btn-sm {
+    min-height: 36px;
+  }
+
+  .quick-barter-btn,
+  .hq-zoom-btn,
+  .btn-feed-snack,
+  .btn-edit-elf,
+  .btn-release-elf,
+  .btn-stat-plus,
+  .elf-rename-btn {
+    min-height: 30px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    touch-action: manipulation;
+  }
+
+  .hq-canvas-stage canvas,
+  .title-canvas,
+  .climax-canvas-wrap canvas,
+  .desk-canvas-wrap canvas,
+  .world-canvas-wrap canvas {
+    max-width: 100%;
+    max-height: 100%;
+  }
+}
+
+/* ============================================================================
+ * CYCLE 16: REDUCED-MOTION ACCESSIBILITY
+ * ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .title-cta-wrap {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .snes-press-start-btn {
+    opacity: 1 !important;
+  }
+
+  .recipe-list,
+  .xcom-elves-list,
+  .xcom-elf-list,
+  .room-manage-list,
+  .build-room-list {
+    scroll-behavior: auto !important;
+  }
+}
+
+body.reduced-motion *,
+body.reduced-motion *::before,
+body.reduced-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+body.reduced-motion .title-cta-wrap,
+body.reduced-motion .snes-press-start-btn {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+body.reduced-motion .recipe-list,
+body.reduced-motion .xcom-elves-list,
+body.reduced-motion .xcom-elf-list,
+body.reduced-motion .room-manage-list,
+body.reduced-motion .build-room-list {
+  scroll-behavior: auto !important;
 }

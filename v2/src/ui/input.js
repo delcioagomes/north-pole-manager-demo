@@ -1,6 +1,8 @@
 // North Pole Manager v2 — Unified SNES Controller + Keyboard Input Layer (Sprint 17)
 // Polls navigator.getGamepads() via RAF and maps keyboard symmetrically.
-// Exports createSnesInput(handler) returning { destroy() }.
+// Tracks active input device ('keyboard' | 'gamepad') for device-aware prompts.
+// Exports createSnesInput(handler), getActiveInputDevice(), formatPrompt(action),
+// onInputDeviceChange(cb), and registerInputInterceptor(fn).
 
 const DIR_REPEAT_INITIAL_MS = 260;
 const DIR_REPEAT_INTERVAL_MS = 135;
@@ -37,18 +39,121 @@ const GAMEPAD_BUTTON_ACTIONS = [
   [9, 'start'],   // SNES Start
 ];
 
+const PROMPT_LABELS = {
+  keyboard: {
+    confirm: '[ENTER]',
+    cancel: '[ESC]',
+    nav: '[↑/↓]',
+    nav_v: '[↑/↓]',
+    up_down: '[↑/↓]',
+    nav_h: '[←/→]',
+    left_right: '[←/→]',
+    up: '[↑]',
+    down: '[↓]',
+    left: '[←]',
+    right: '[→]',
+    select: '[TAB]',
+    start: '[ENTER]',
+    l: '[Q]',
+    r: '[E]',
+    zoom_in: '[+]',
+    zoom_out: '[-]',
+  },
+  gamepad: {
+    confirm: '[A]',
+    cancel: '[B]',
+    nav: '[D-PAD]',
+    nav_v: '[D-PAD ↑/↓]',
+    up_down: '[D-PAD ↑/↓]',
+    nav_h: '[D-PAD ←/→]',
+    left_right: '[D-PAD ←/→]',
+    up: '[D-PAD ↑]',
+    down: '[D-PAD ↓]',
+    left: '[D-PAD ←]',
+    right: '[D-PAD →]',
+    select: '[SELECT]',
+    start: '[START]',
+    l: '[L]',
+    r: '[R]',
+    zoom_in: '[+]',
+    zoom_out: '[-]',
+  },
+};
+
+const MODIFIER_ONLY_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
+
+let activeDevice = 'keyboard';
+const deviceListeners = new Set();
+const inputInterceptors = [];
+
+function syncBodyDatasetDevice() {
+  if (typeof document !== 'undefined' && document.body && document.body.dataset) {
+    document.body.dataset.inputDevice = activeDevice;
+  }
+}
+
+function setActiveInputDevice(nextDevice) {
+  const normalized = nextDevice === 'gamepad' ? 'gamepad' : 'keyboard';
+  const changed = normalized !== activeDevice;
+  activeDevice = normalized;
+  syncBodyDatasetDevice();
+  if (changed) {
+    for (const cb of deviceListeners) {
+      try {
+        cb(activeDevice);
+      } catch {
+        // Ignore subscriber errors so input dispatch never breaks
+      }
+    }
+  }
+}
+
+export function getActiveInputDevice() {
+  return activeDevice;
+}
+
+export function formatPrompt(action) {
+  const key = String(action || '').toLowerCase();
+  const table = PROMPT_LABELS[activeDevice] || PROMPT_LABELS.keyboard;
+  return table[key] || `[${key.toUpperCase()}]`;
+}
+
+export function onInputDeviceChange(cb) {
+  if (typeof cb !== 'function') return () => {};
+  deviceListeners.add(cb);
+  return () => {
+    deviceListeners.delete(cb);
+  };
+}
+
+export function registerInputInterceptor(fn) {
+  if (typeof fn !== 'function') return () => {};
+  inputInterceptors.push(fn);
+  return () => {
+    const idx = inputInterceptors.indexOf(fn);
+    if (idx !== -1) inputInterceptors.splice(idx, 1);
+  };
+}
+
 function isEditableTarget(target) {
   if (!target) return false;
   const tag = target.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
 }
 
+// Keep body dataset initialized when DOM is already ready
+syncBodyDatasetDevice();
+
 export function createSnesInput(handler) {
   let destroyed = false;
   let rafId = null;
 
+  // Ensure dataset is synced once game boots (in case script loaded early)
+  syncBodyDatasetDevice();
+
   // Gamepad previous-frame state for edge triggers & directional repeat
   const prevButtons = new Map();
+  const prevAnyButtons = new Map();
   const dirState = {
     up: { held: false, nextFireMs: 0 },
     down: { held: false, nextFireMs: 0 },
@@ -57,12 +162,34 @@ export function createSnesInput(handler) {
   };
 
   function emit(action, meta) {
-    if (destroyed || typeof handler !== 'function') return;
+    if (destroyed) return;
+    if (meta?.source === 'gamepad' || meta?.source === 'keyboard') {
+      setActiveInputDevice(meta.source);
+    }
+
+    // Give active modal/menu interceptors first shot (LIFO)
+    for (let i = inputInterceptors.length - 1; i >= 0; i--) {
+      if (inputInterceptors[i](action, meta)) {
+        if (meta?.event) {
+          meta.event.__npmConsumed = true;
+          if (typeof meta.event.preventDefault === 'function') {
+            meta.event.preventDefault();
+          }
+        }
+        return;
+      }
+    }
+
+    if (typeof handler !== 'function') return;
     handler(action, meta);
   }
 
   function onKeyDown(e) {
     if (destroyed) return;
+    if (!MODIFIER_ONLY_KEYS.has(e.key)) {
+      setActiveInputDevice('keyboard');
+    }
+
     if (e.__npmConsumed || e.defaultPrevented) return;
     if (isEditableTarget(e.target)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -120,6 +247,24 @@ export function createSnesInput(handler) {
         const axX = Number(axes[0]) || 0;
         const axY = Number(axes[1]) || 0;
 
+        // Detect any button edge or stick axis input to switch device prompt cleanly
+        let anyGamepadActivity = false;
+        for (let i = 0; i < btns.length; i++) {
+          const isDown = Boolean(btns[i]?.pressed);
+          const wasDown = Boolean(prevAnyButtons.get(i));
+          if (isDown && !wasDown) anyGamepadActivity = true;
+          prevAnyButtons.set(i, isDown);
+        }
+        for (let i = 0; i < axes.length; i++) {
+          if (Math.abs(Number(axes[i]) || 0) > STICK_DEADZONE) {
+            anyGamepadActivity = true;
+            break;
+          }
+        }
+        if (anyGamepadActivity) {
+          setActiveInputDevice('gamepad');
+        }
+
         // 1. Directional D-Pad (12..15) + Left Stick with repeat delay
         const pressedDirs = {
           up: Boolean(btns[12]?.pressed) || axY < -STICK_DEADZONE,
@@ -160,6 +305,7 @@ export function createSnesInput(handler) {
           dirState[dir].nextFireMs = 0;
         }
         prevButtons.clear();
+        prevAnyButtons.clear();
       }
     }
 

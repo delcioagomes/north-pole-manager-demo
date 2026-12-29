@@ -214,6 +214,26 @@ export function renderXrayLedger(container, st, paletteKey) {
           .join(' · ')} = ${esc(formatSignedDelta(st.lastReport.beliefDelta))}</strong></div>`
       : '';
   const legacy = evaluateDynastyLegacy(st);
+  const legacyVisible = Number(st.year || 1) >= 9;
+  const legacyBannerHtml = legacyVisible
+    ? `
+    <div class="legacy-seal-banner">
+      <span class="legacy-seal-badge">${legacy.unlocked ? 'DYNASTY SEAL' : 'PROJECTED LEGACY'}</span>
+      <div class="legacy-seal-body">
+        <div class="legacy-seal-title">${legacy.unlocked ? 'Final Legacy' : 'Projected Legacy'}: ${esc(legacy.title)}</div>
+        <div class="legacy-seal-epitaph">${esc(legacy.epitaph)}</div>
+        ${legacy.requirement ? `<div class="legacy-seal-req">${esc(legacy.requirement)}</div>` : ''}
+      </div>
+      <button id="btn-xray-postcard" type="button" class="snes-btn snes-btn-primary snes-btn-sm">SAVE DYNASTY POSTCARD (PNG)</button>
+    </div>`
+    : `
+    <div class="legacy-seal-banner legacy-seal-locked">
+      <span class="legacy-seal-badge">ERA 4 SEAL</span>
+      <div class="legacy-seal-body">
+        <div class="legacy-seal-title">Dynasty Seal unlocks in Era 4 (Year 9+)</div>
+        <div class="legacy-seal-epitaph">Guide the North Pole through the first three eras before your dynasty verdict is revealed.</div>
+      </div>
+    </div>`;
   const toyTierDef = TOY_TIERS[st.toyTier || 1] || TOY_TIERS[1];
   const woodStock = st.economy?.wood ?? st.resources.materials;
   const metalStock = st.economy?.metal ?? 0;
@@ -289,15 +309,7 @@ export function renderXrayLedger(container, st, paletteKey) {
       </div>
     </div>
 
-    <div class="legacy-seal-banner">
-      <span class="legacy-seal-badge">${legacy.unlocked ? 'DYNASTY SEAL' : 'PROJECTED LEGACY'}</span>
-      <div class="legacy-seal-body">
-        <div class="legacy-seal-title">${legacy.unlocked ? 'Final Legacy' : 'Projected Legacy'}: ${esc(legacy.title)}</div>
-        <div class="legacy-seal-epitaph">${esc(legacy.epitaph)}</div>
-        ${legacy.requirement ? `<div class="legacy-seal-req">${esc(legacy.requirement)}</div>` : ''}
-      </div>
-      <button id="btn-xray-postcard" type="button" class="snes-btn snes-btn-primary snes-btn-sm">SAVE DYNASTY POSTCARD (PNG)</button>
-    </div>
+    ${legacyBannerHtml}
 
     <div class="xray-chart-wrap">
       <div class="panel-heading">HISTORICAL BELIEF LEDGER (${st.history.length} WINTER${st.history.length === 1 ? '' : 'S'})</div>

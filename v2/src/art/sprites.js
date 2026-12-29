@@ -8,6 +8,341 @@
 import { getPalette } from './palette.js';
 import { getAsset, drawCoverImage, preloadAllAssets } from './assets.js';
 
+let lastKnownEra = 1;
+
+function recordKnownEra(eraVal) {
+  const n = Number(eraVal);
+  if (Number.isFinite(n) && n >= 1) {
+    lastKnownEra = Math.max(1, Math.min(4, Math.round(n)));
+  }
+  return lastKnownEra;
+}
+
+/**
+ * Pure geometry helper for Era 4 sweeping pale-gold searchlight beams.
+ * Shared by both rendering (sprites.js) and gameplay detection (climax.js).
+ */
+export function getEra4SearchlightBeams(rw, rh, time = 0, rx = 0, ry = 0) {
+  const beamOrigins = [
+    { frac: 0.16, phase: 0.0, speed: 0.55 },
+    { frac: 0.48, phase: 2.1, speed: 0.42 },
+    { frac: 0.82, phase: 4.0, speed: 0.62 },
+  ];
+  const baseY = ry + i(rh * 0.86);
+  const len = rh * 0.98;
+  const halfW = Math.max(18, i(rw * 0.055));
+  return beamOrigins.map((b) => {
+    const ox = rx + i(rw * b.frac);
+    const angle = Math.sin(time * b.speed + b.phase) * 0.46;
+    const topX = ox + Math.sin(angle) * len;
+    const topY = baseY - Math.cos(angle) * len;
+    return { ox, baseY, topX, topY, baseHalfW: 5, topHalfW: halfW };
+  });
+}
+
+/**
+ * Pure point-in-cone hit test matching the exact rendered Era 4 searchlight beams.
+ */
+export function isPointInEra4Searchlight(pxX, pxY, rw, rh, time = 0, rx = 0, ry = 0) {
+  const beams = getEra4SearchlightBeams(rw, rh, time, rx, ry);
+  for (const b of beams) {
+    const dx = b.topX - b.ox;
+    const dy = b.topY - b.baseY;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 0.001) continue;
+    const proj = ((pxX - b.ox) * dx + (pxY - b.baseY) * dy) / lenSq;
+    if (proj < 0 || proj > 1) continue;
+    const cx = b.ox + dx * proj;
+    const cy = b.baseY + dy * proj;
+    const dist = Math.hypot(pxX - cx, pxY - cy);
+    const wAtP = b.baseHalfW + (b.topHalfW - b.baseHalfW) * proj;
+    if (dist <= wAtP) return true;
+  }
+  return false;
+}
+
+/**
+ * Era 4 sweeping pale-gold searchlight beams drawn in the sky behind the sleigh.
+ */
+function drawEraSearchlights(ctx, rx, ry, rw, rh, time, pal) {
+  const beams = getEra4SearchlightBeams(rw, rh, time, rx, ry);
+  ctx.save();
+  for (const b of beams) {
+    ctx.fillStyle = pal.gold;
+    ctx.globalAlpha = 0.15;
+    ctx.beginPath();
+    ctx.moveTo(b.ox - b.baseHalfW, b.baseY);
+    ctx.lineTo(b.topX - b.topHalfW, b.topY);
+    ctx.lineTo(b.topX + b.topHalfW, b.topY);
+    ctx.lineTo(b.ox + b.baseHalfW, b.baseY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp brighter inner core beam
+    ctx.fillStyle = pal.parchment;
+    ctx.globalAlpha = 0.11;
+    ctx.beginPath();
+    ctx.moveTo(b.ox - 2, b.baseY);
+    ctx.lineTo(b.topX - b.topHalfW * 0.4, b.topY);
+    ctx.lineTo(b.topX + b.topHalfW * 0.4, b.topY);
+    ctx.lineTo(b.ox + 2, b.baseY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Era 4 distant tall glass mall towers rising behind the rooftop delivery row.
+ */
+function drawEra4MallSkyline(ctx, rx, rw, groundY, scrollX, pal, time) {
+  const span = 128;
+  const scroll = scrollX * 0.24;
+  const firstIdx = Math.floor(scroll / span) - 1;
+  const count = Math.ceil(rw / span) + 3;
+  for (let k = 0; k < count; k++) {
+    const idx = firstIdx + k;
+    const seed = Math.abs((idx * 2246822519) >>> 0);
+    const bx = rx + idx * span - Math.floor(scroll);
+    const bw = 62 + (seed % 34);
+    const bh = 90 + ((seed >> 4) % 95);
+    const by = groundY - bh;
+    if (bx + bw < rx - 20 || bx > rx + rw + 20) continue;
+
+    // Dark glass tower silhouette behind main delivery lane
+    box(ctx, bx, by, bw, bh, '#16253b', pal.outline, 2);
+    // Subtle vertical glass reflection band
+    px(ctx, bx + 6, by + 4, 8, bh - 8, '#233b5c');
+    px(ctx, bx + bw - 14, by + 4, 6, bh - 8, '#1e324d');
+    // Glowing neon signage band near top
+    const signCol = idx % 3 === 0 ? pal.coldGlow : idx % 3 === 1 ? pal.gold : pal.crimsonBright;
+    const signY = by + 12 + ((seed >> 8) % 14);
+    px(ctx, bx + 3, signY, bw - 6, 5, signCol);
+    // Horizontal lit office/mall floors
+    for (let fy = signY + 14; fy < groundY - 12; fy += 14) {
+      const litRow = ((seed + fy) % 3) !== 0;
+      for (let fx = bx + 8; fx < bx + bw - 10; fx += 12) {
+        const blink = (Math.floor(time * 0.8 + fx + fy) % 7) === 0;
+        px(ctx, fx, fy, 7, 6, litRow && !blink ? '#6ec6f5' : '#0f1a2b');
+      }
+    }
+    // Roof antenna beacon
+    const ax = bx + i(bw * 0.5);
+    px(ctx, ax, by - 14, 2, 14, pal.outline);
+    px(ctx, ax - 1, by - 16, 4, 4, Math.floor(time * 2.5 + idx) % 2 === 0 ? pal.crimsonBright : pal.gold);
+  }
+}
+
+/**
+ * Shared Era-specific rooftop facade & roof renderer preserving exact chimney hitboxes.
+ */
+function drawEraRooftopBody(ctx, { hx, hy, hw, hh, roofH, era, isUnread, isLit, isCoal, pal, time, idx, compact = false }) {
+  if (era === 1) {
+    // Era 1 (Dawn Hearth): Snow-capped rounded timber huts + flickering hearth bonfire
+    const wallCol = isUnread ? pal.bg : pal.woodMid;
+    const wallHi = isUnread ? pal.skyDeep : pal.woodLight;
+    bevelBox(ctx, hx, hy, hw, hh, wallCol, wallHi, pal.outline, pal.outline, 2);
+    // Horizontal log-cabin slats
+    const logStep = compact ? 7 : 10;
+    for (let ly = hy + logStep; ly < hy + hh - 3; ly += logStep) {
+      px(ctx, hx + 2, ly, hw - 4, 2, pal.outline);
+    }
+    // Rounded stepped timber dome roof + heavy snow cap
+    const step1H = Math.max(6, Math.round(roofH * 0.52));
+    const step2H = Math.max(6, Math.round(roofH * 0.42));
+    const step3H = Math.max(4, Math.round(roofH * 0.30));
+    box(ctx, hx - 5, hy - step1H + 5, hw + 10, step1H, isUnread ? pal.skyDeep : pal.woodDark, pal.outline, 2);
+    box(ctx, hx + 2, hy - step1H - step2H + 9, hw - 4, step2H, isUnread ? pal.coldBlue : pal.woodMid, pal.outline, 2);
+    box(ctx, hx + Math.max(6, i(hw * 0.16)), hy - roofH + 2, Math.max(12, hw - Math.max(12, i(hw * 0.32))), step3H, isUnread ? pal.skyMid : pal.snow, pal.outline, 2);
+    // Thick curved snow cap strips
+    px(ctx, hx - 3, hy - step1H + 7, hw + 6, compact ? 3 : 5, pal.snow);
+    px(ctx, hx + 5, hy - step1H - step2H + 11, hw - 10, compact ? 3 : 5, pal.snow);
+
+    // Warm arched timber door
+    const doorW = compact ? 10 : 18;
+    const doorH = compact ? 12 : 24;
+    const doorX = hx + i(hw * 0.5) - i(doorW * 0.5);
+    const doorY = hy + hh - doorH - 2;
+    box(ctx, doorX, doorY, doorW, doorH, isUnread ? '#0b101d' : isCoal ? pal.crimson : isLit ? pal.ember : pal.woodDark, pal.outline, 2);
+    if (isLit && !isCoal && !isUnread) {
+      px(ctx, doorX + 2, doorY + 3, Math.max(2, doorW - 4), Math.max(3, i(doorH * 0.45)), pal.gold);
+    }
+
+    // Flickering hearth bonfire just outside the hut door!
+    if (!isUnread) {
+      const fx = compact ? hx + hw - 8 : hx + hw - 22;
+      const fy = hy + hh - 2;
+      px(ctx, fx - 6, fy - 4, 12, 4, pal.outline);
+      px(ctx, fx - 4, fy - 3, 8, 3, pal.woodDark);
+      drawPixelFlame(
+        ctx,
+        fx,
+        fy - 2,
+        compact ? 1 : 2,
+        pal,
+        time + idx * 0.5,
+        isCoal ? 'cold' : 'warm'
+      );
+    }
+    return;
+  }
+
+  if (era === 3) {
+    // Era 3 (World & Guilds): Alpine/guild-hall peaked roofs + golden clock-face gables + lantern strings
+    const wallCol = isUnread ? pal.bg : pal.parchmentShade;
+    const wallHi = isUnread ? pal.skyDeep : pal.parchment;
+    bevelBox(ctx, hx, hy, hw, hh, wallCol, wallHi, pal.outline, pal.outline, 2);
+    // Half-timbered guild cross-beams
+    px(ctx, hx + 2, hy + 4, 4, hh - 6, pal.woodDark);
+    px(ctx, hx + hw - 6, hy + 4, 4, hh - 6, pal.woodDark);
+    px(ctx, hx + 2, hy + i(hh * 0.48), hw - 4, 3, pal.woodDark);
+
+    // Steep peaked Alpine guild roof
+    const tiers = 3;
+    for (let t = 0; t < tiers; t++) {
+      const inset = t * (compact ? 6 : 12);
+      const ty = hy - i((t + 1) * (roofH / tiers)) + 4;
+      const th = Math.max(7, i(roofH / tiers) + 3);
+      const tw = Math.max(14, hw + 10 - inset * 2);
+      box(ctx, hx - 5 + inset, ty, tw, th, isUnread ? pal.skyDeep : t === 0 ? pal.pine : pal.woodDark, pal.outline, 2);
+      px(ctx, hx - 3 + inset, ty + 2, tw - 4, compact ? 2 : 4, pal.snow);
+    }
+
+    // Tiny golden clock-face gable emblem at upper center!
+    const clockSz = compact ? 10 : 18;
+    const clockX = hx + i(hw * 0.5) - i(clockSz * 0.5);
+    const clockY = hy - i(roofH * 0.55) + (compact ? 1 : 0);
+    box(ctx, clockX, clockY, clockSz, clockSz, isUnread ? pal.skyDeep : pal.gold, pal.outline, 2);
+    px(ctx, clockX + 2, clockY + 2, Math.max(2, clockSz - 4), Math.max(2, clockSz - 4), isUnread ? pal.bg : pal.parchment);
+    const midX = clockX + i(clockSz * 0.5);
+    const midY = clockY + i(clockSz * 0.5);
+    px(ctx, midX, midY - Math.max(2, i(clockSz * 0.25)), 2, Math.max(3, i(clockSz * 0.3)), pal.outline);
+    px(ctx, midX, midY, Math.max(3, i(clockSz * 0.26)), 2, pal.outline);
+
+    // Warm glowing arched guild windows
+    const winCol = isUnread ? '#0b101d' : isCoal ? pal.crimsonBright : isLit ? pal.gold : pal.skyDeep;
+    const winCount = compact ? (hw >= 54 ? 2 : 1) : (hw >= 120 ? 3 : 2);
+    const winW = compact ? 10 : 16;
+    const winH = compact ? 10 : 18;
+    const winGap = Math.floor((hw - (compact ? 10 : 20)) / winCount);
+    for (let wIdx = 0; wIdx < winCount; wIdx++) {
+      const wx = winCount === 1 ? hx + i(hw * 0.5) - i(winW * 0.5) : hx + (compact ? 6 : 14) + wIdx * winGap;
+      const wy = hy + (compact ? 8 : 18);
+      if (isLit && !isCoal && !isUnread) px(ctx, wx - 2, wy - 2, winW + 4, winH + 4, pal.ember);
+      box(ctx, wx, wy, winW, winH, winCol, pal.outline, 2);
+      px(ctx, wx + i(winW * 0.5) - 1, wy + 2, 2, winH - 4, pal.outline);
+      px(ctx, wx + 2, wy + i(winH * 0.5) - 1, winW - 4, 2, pal.outline);
+    }
+
+    // Warm hanging lantern strings along the eaves
+    const lY = hy + 3;
+    px(ctx, hx - 2, lY, hw + 4, 2, pal.outline);
+    const lStep = compact ? 10 : 18;
+    for (let lx = hx + 4; lx < hx + hw - 4; lx += lStep) {
+      const sag = ((lx / lStep) % 2 === 0) ? 2 : 0;
+      const glow = isUnread ? pal.skyDeep : Math.floor(time * 3 + lx + idx) % 2 === 0 ? pal.gold : pal.ember;
+      px(ctx, lx - 1, lY + 2 + sag, 5, 5, pal.outline);
+      px(ctx, lx, lY + 3 + sag, 3, 3, glow);
+    }
+    return;
+  }
+
+  if (era >= 4) {
+    // Era 4 (Malls & Crossroads): Sleek glass/neon mall towers with lit signage bands
+    const towerTop = hy - roofH + 6;
+    const towerH = hh + roofH - 6;
+    const wallCol = isUnread ? '#0f1826' : '#1e3552';
+    const wallHi = isUnread ? '#18263b' : '#315780';
+    bevelBox(ctx, hx, towerTop, hw, towerH, wallCol, wallHi, '#0d1826', pal.outline, 2);
+
+    // Subtle snow dusting on flat parapet roof
+    px(ctx, hx - 2, towerTop - 2, hw + 4, 4, pal.snow);
+
+    // Lit neon signage band right below the parapet!
+    const neonPalette = [pal.coldGlow, pal.gold, pal.crimsonBright];
+    const signCol = isUnread
+      ? '#213044'
+      : isCoal
+        ? pal.crimsonBright
+        : neonPalette[idx % neonPalette.length];
+    const bandY = towerTop + 6;
+    const bandH = compact ? 5 : 9;
+    box(ctx, hx + 2, bandY, hw - 4, bandH, signCol, pal.outline, 1);
+    if (!isUnread) {
+      const shimmerX = hx + 4 + (Math.floor(time * 28 + idx * 17) % Math.max(8, hw - 16));
+      px(ctx, shimmerX, bandY + 1, compact ? 6 : 12, Math.max(2, bandH - 2), '#ffffff');
+    }
+
+    // Reflective glass curtain-wall window grid
+    const cols = compact ? Math.max(2, Math.floor((hw - 8) / 14)) : Math.max(3, Math.floor((hw - 16) / 24));
+    const cellW = Math.floor((hw - (compact ? 10 : 18)) / cols) - 3;
+    const startY = bandY + bandH + (compact ? 4 : 6);
+    const rowH = compact ? 8 : 13;
+    const rowStep = compact ? 11 : 17;
+    for (let gy = startY; gy + rowH < hy + hh - 4; gy += rowStep) {
+      for (let c = 0; c < cols; c++) {
+        const gx = hx + (compact ? 6 : 10) + c * (cellW + 3);
+        const litPane = isLit && !isCoal && !isUnread;
+        const paneCol = isUnread
+          ? '#0b101d'
+          : isCoal
+            ? pal.crimson
+            : litPane
+              ? (c % 2 === 0 ? pal.gold : pal.coldGlow)
+              : ((c + Math.floor(gy / rowStep) + idx) % 2 === 0 ? '#2f5f8f' : '#214266');
+        px(ctx, gx, gy, Math.max(4, cellW), rowH, pal.outline);
+        px(ctx, gx + 1, gy + 1, Math.max(2, cellW - 2), rowH - 2, paneCol);
+        if (!isUnread && rowH >= 8) {
+          px(ctx, gx + 2, gy + 2, 2, rowH - 4, '#ffffff');
+        }
+      }
+    }
+    return;
+  }
+
+  // Era 2 (Age of Letters): Classic brick cottages with warm glowing mullion windows & snowy pitched gables
+  const wallBase = isUnread ? pal.bg : pal.hearthBrickDark;
+  const wallHi = isUnread ? pal.skyDeep : pal.hearthBrick;
+  bevelBox(ctx, hx, hy, hw, hh, wallBase, wallHi, pal.outline, pal.outline, 2);
+  // Subtle brick mortar courses
+  const brickH = compact ? 6 : 9;
+  const brickW = compact ? 10 : 18;
+  for (let by = hy + brickH; by < hy + hh - 2; by += brickH) {
+    px(ctx, hx + 2, by, hw - 4, 1, pal.outline);
+    const off = ((Math.floor((by - hy) / brickH) % 2) * i(brickW * 0.5));
+    for (let bx = hx + 4 + off; bx < hx + hw - 4; bx += brickW) {
+      px(ctx, bx, by - brickH + 1, 1, brickH - 1, pal.outline);
+    }
+  }
+  // Pitched snowy gable roof
+  box(ctx, hx - (compact ? 5 : 8), hy - roofH + (compact ? 6 : 8), hw + (compact ? 10 : 16), roofH - 4, isUnread ? pal.skyDeep : pal.woodDark, pal.outline, 2);
+  box(ctx, hx + (compact ? 3 : 4), hy - roofH - (compact ? 2 : 4), hw - (compact ? 6 : 8), compact ? 10 : 14, isUnread ? pal.coldBlue : pal.crimson, pal.outline, 2);
+  px(ctx, hx - (compact ? 4 : 6), hy - roofH + (compact ? 8 : 10), hw + (compact ? 8 : 12), compact ? 4 : 5, pal.snow);
+  px(ctx, hx + (compact ? 5 : 6), hy - roofH - (compact ? 0 : 2), hw - (compact ? 10 : 12), compact ? 4 : 5, pal.snow);
+
+  // Classic warm glowing mullion windows
+  const winCol = isUnread ? '#0b101d' : isCoal ? pal.crimsonBright : isLit ? pal.gold : pal.skyDeep;
+  const winCount = compact ? (hw >= 54 ? 2 : 1) : (hw >= 120 ? 3 : 2);
+  const winW = compact ? 12 : 18;
+  const winH = compact ? 12 : 20;
+  for (let wIdx = 0; wIdx < winCount; wIdx++) {
+    const wx = compact
+      ? (winCount === 1 ? hx + i(hw * 0.5) - 6 : wIdx === 0 ? hx + 7 : hx + hw - 19)
+      : hx + 14 + wIdx * Math.floor((hw - 20) / winCount);
+    const wy = hy + (compact ? 8 : 16);
+    if (isLit && !isCoal && !isUnread) {
+      px(ctx, wx - 2, wy - 2, winW + 4, winH + 4, pal.ember);
+    }
+    box(ctx, wx, wy, winW, winH, winCol, pal.outline, 2);
+    if (isLit && !isCoal && !isUnread) {
+      px(ctx, wx + 3, wy + 3, compact ? 3 : 4, compact ? 3 : 5, pal.parchment);
+      if (!compact) px(ctx, wx + 11, wy + 12, 4, 4, pal.parchment);
+    }
+    px(ctx, wx + i(winW * 0.5) - 1, wy + 2, 2, winH - 4, pal.outline);
+    px(ctx, wx + 2, wy + i(winH * 0.5) - 1, winW - 4, 2, pal.outline);
+  }
+}
+
 /* ============================================================================
  * LOW-LEVEL 16-BIT PIXEL PRIMITIVES
  * ========================================================================== */
@@ -945,7 +1280,7 @@ export function drawWorkshopArea(ctx, rect, palOrKey, state = {}, time = 0) {
   ctx.clip();
 
   const rawEra = state.era !== undefined ? Number(state.era) : (state.eraIndex !== undefined ? Number(state.eraIndex) + 1 : 1);
-  const era = Math.max(1, Math.min(4, rawEra === 0 ? 1 : rawEra));
+  const era = recordKnownEra(rawEra === 0 ? 1 : rawEra);
   const belief = Number(state.belief ?? 55);
   const food = Number(state.food ?? state.meat ?? 12);
   const gifts = Number(state.gifts ?? state.toys ?? state.presents ?? 8);
@@ -1627,6 +1962,7 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
+  const era = recordKnownEra(climaxState.era ?? lastKnownEra);
   const progress = Math.max(0, Math.min(1, Number(climaxState.progress ?? ((time * 0.12) % 1))));
   const deliveredCount = Number(climaxState.delivered ?? Math.floor(progress * 8));
   const reindeerCount = Math.min(4, Math.max(2, Number(climaxState.reindeer ?? 3)));
@@ -1683,26 +2019,22 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
   }
 
   // Curved Foreground Snowdrifts (or cohesive dark-indigo/snowy pixel edge over rooftop_skyline.png)
+  if (era >= 4) {
+    drawEra4MallSkyline(ctx, rx, rw, groundY, scrollX * 0.6, pal, time);
+    drawEraSearchlights(ctx, rx, ry, rw, rh, time, pal);
+  }
   if (skylineImg) {
     drawSkylineGroundEdge(ctx, rx, rw, groundY, ry + rh, scrollX * 0.35);
   } else {
     drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, scrollX * 0.35, pal);
   }
 
-  // 2. Varied Cozy Village Cottages + Pitched Snow Roofs + Rising Chimney Smoke
-  const houseCount = Math.max(5, Math.min(8, Math.floor(rw / 72)));
-  const houseSpan = (rw - 24) / houseCount;
+  // 2. Era-Specific Rooftops + Rising Chimney Smoke
   const houses = Array.isArray(climaxState.houses) ? climaxState.houses : null;
-  const wallTones = [
-    [pal.woodDark, pal.woodMid],
-    [pal.woodMid, pal.woodLight],
-    [pal.hearthBrickDark, pal.hearthBrick],
-  ];
-  const roofTones = [
-    [pal.hearthBrickDark, pal.hearthBrick],
-    [pal.crimson, pal.crimsonBright],
-    [pal.skyMid, pal.coldBlue],
-  ];
+  const houseCount = houses
+    ? houses.length
+    : Math.max(5, Math.min(8, Math.floor(rw / 72)));
+  const houseSpan = houseCount > 0 ? (rw - 24) / houseCount : rw - 24;
 
   for (let hIdx = 0; hIdx < houseCount; hIdx++) {
     const hSeed = (hIdx * 13 + 5) % 11;
@@ -1711,8 +2043,6 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
     const hh = 26 + (hSeed % 16);
     const hy = groundY - hh + 4;
     const roofH = 14 + (hIdx % 3) * 3;
-    const [wallBase, wallHi] = wallTones[hIdx % wallTones.length];
-    const [roofDark, roofMain] = roofTones[(hIdx + 1) % roofTones.length];
 
     // Determine house lit state
     const hState = houses && houses[hIdx] ? houses[hIdx] : null;
@@ -1731,7 +2061,7 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
     const chimLeft = hIdx % 2 === 1;
     const chimX = chimLeft ? hx + 6 : hx + hw - 14;
     const chimY = hy - roofH - 8;
-    box(ctx, chimX, chimY, 9, 14, pal.hearthBrick, pal.outline, 2);
+    box(ctx, chimX, chimY, 9, 14, era === 1 ? pal.woodDark : era >= 4 ? '#354961' : pal.hearthBrick, pal.outline, 2);
     px(ctx, chimX - 1, chimY - 2, 11, 3, pal.snow);
     if (!isUnread) {
       for (let sm = 0; sm < 3; sm++) {
@@ -1742,33 +2072,7 @@ export function drawClimaxRun(ctx, rect, palOrKey, climaxState = {}, time = 0) {
       }
     }
 
-    // Cottage walls with timber bevel & optional side door
-    bevelBox(ctx, hx, hy, hw, hh, wallBase, wallHi, pal.outline, pal.outline, 2);
-
-    // Pitched snowy gable roof (2-tier stepped silhouette)
-    box(ctx, hx - 5, hy - roofH + 6, hw + 10, roofH - 4, roofDark, pal.outline, 2);
-    box(ctx, hx + 3, hy - roofH - 2, hw - 6, 10, roofMain, pal.outline, 2);
-    px(ctx, hx - 4, hy - roofH + 8, hw + 8, 4, pal.snow);
-    px(ctx, hx + 5, hy - roofH, hw - 10, 4, pal.snow);
-
-    // Warm multi-pane windows (golden + glint when delivered, soot/crimson if coal, dimmed dark if unread)
-    const winCol = isUnread ? '#0d1220' : isCoal ? pal.crimsonBright : isLit ? pal.gold : pal.skyDeep;
-    const winCount = hw >= 54 ? 2 : 1;
-    for (let wIdx = 0; wIdx < winCount; wIdx++) {
-      const wx = winCount === 1
-        ? hx + i(hw * 0.5) - 6
-        : wIdx === 0 ? hx + 7 : hx + hw - 19;
-      const wy = hy + 8;
-      if (isLit && !isCoal) {
-        px(ctx, wx - 1, wy - 1, 14, 14, pal.ember);
-      }
-      box(ctx, wx, wy, 12, 12, winCol, pal.outline, 2);
-      if (isLit && !isCoal) {
-        px(ctx, wx + 2, wy + 2, 3, 3, pal.parchment);
-      }
-      px(ctx, wx + 5, wy + 2, 2, 8, pal.outline);
-      px(ctx, wx + 2, wy + 5, 8, 2, pal.outline);
-    }
+    drawEraRooftopBody(ctx, { hx, hy, hw, hh, roofH, era, isUnread, isLit, isCoal, pal, time, idx: hIdx, compact: true });
   }
 
   // 3. Santa's Sleigh & Reindeer Flying Across the Night Sky
@@ -2045,6 +2349,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     ctx.translate(shakeX, shakeY);
   }
 
+  const era = recordKnownEra(manualState.era ?? lastKnownEra);
   const sleighX = rx + i(manualState.sleighX ?? rw * 0.24);
   const sleighY = ry + i(manualState.sleighY ?? rh * 0.22);
   const scrollX = Number(manualState.scrollX ?? 0);
@@ -2102,6 +2407,33 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     }
   }
 
+  // Era 4 distant mall towers & sweeping pale-gold searchlight beams behind the sleigh
+  const searchlightTime = Number.isFinite(manualState.searchlightTime) ? manualState.searchlightTime : time;
+  const spottedFlash = Boolean(manualState.spottedFlash);
+  const spottedStatic = Boolean(manualState.spottedStatic);
+  const spottedActive = spottedFlash || spottedStatic;
+  if (era >= 4) {
+    drawEra4MallSkyline(ctx, rx, rw, groundY, scrollX, pal, searchlightTime);
+    drawEraSearchlights(ctx, rx, ry, rw, rh, searchlightTime, pal);
+  }
+
+  // Era 2 visible drifting chimney smoke gust ribbon across sky when gust fires
+  const smokeGustActive = Boolean(manualState.smokeGustActive);
+  if (era === 2 && smokeGustActive) {
+    const gustDir = Number(manualState.smokeGustDir ?? 1) >= 0 ? 1 : -1;
+    ctx.save();
+    for (let gRow = 0; gRow < 3; gRow++) {
+      const gy = ry + 130 + gRow * 58;
+      const gxBase = rx + ((((Math.floor(time * (gustDir * 135)) + gRow * 240) % (rw + 180)) + (rw + 180)) % (rw + 180)) - 90;
+      ctx.globalAlpha = 0.30;
+      px(ctx, gxBase, gy, 88, 14, pal.parchmentShade);
+      px(ctx, gxBase + 16 * gustDir, gy - 8, 56, 10, pal.snow);
+      ctx.globalAlpha = 0.46;
+      px(ctx, gxBase + 8, gy + 4, 68, 4, pal.parchment);
+    }
+    ctx.restore();
+  }
+
   // Curved Foreground Snowdrifts (or cohesive dark-indigo/snowy pixel ground edge over rooftop_skyline.png)
   if (skylineImg) {
     drawSkylineGroundEdge(ctx, rx, rw, groundY, ry + rh, scrollX);
@@ -2109,7 +2441,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     drawCurvedSnowdrifts(ctx, rx, rw, groundY, ry + rh, scrollX, pal);
   }
 
-  // 2. Scrolling Village Houses & Prominent Glowing Chimneys
+  // 2. Era-Specific Rooftops & Prominent Glowing Chimneys (exact hitboxes preserved!)
   const houses = Array.isArray(manualState.houses) ? manualState.houses : [];
   for (const h of houses) {
     const hx = rx + i(h.x);
@@ -2123,6 +2455,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     const isUnread = h.verdict === 'unread';
     const isCoalStop = h.verdict === 'coal';
     const isCoalHit = Boolean(h.coalHit);
+    const roofH = 22;
 
     // Warm golden window light spill on the snow the instant a nice chimney is hit!
     if (h.hit && !isCoalHit && !isUnread) {
@@ -2131,42 +2464,21 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       ctx.globalAlpha = 1;
     }
 
-    // House walls
-    bevelBox(ctx, hx, hy, hw, hh, isUnread ? pal.bg : pal.woodDark, isUnread ? pal.skyDeep : pal.woodMid, pal.outline, pal.outline, 2);
-
-    // Pitched snowy roof
-    const roofH = 22;
-    box(ctx, hx - 8, hy - roofH + 8, hw + 16, roofH - 4, isUnread ? pal.skyDeep : pal.hearthBrickDark, pal.outline, 2);
-    box(ctx, hx + 4, hy - roofH - 4, hw - 8, 14, isUnread ? pal.coldBlue : pal.hearthBrick, pal.outline, 2);
-    // Thick snow cap on roof
-    px(ctx, hx - 6, hy - roofH + 10, hw + 12, 5, pal.snow);
-    px(ctx, hx + 6, hy - roofH - 2, hw - 12, 5, pal.snow);
-
-    // Windows (dark/dimmed for unread, crimson-soot for coal hit, golden glint for nice hit!)
-    const winCol = isUnread
-      ? '#0b101d'
-      : isCoalHit
-        ? pal.crimson
-        : h.hit
-          ? pal.gold
-          : pal.skyDeep;
-    const winCount = hw >= 120 ? 3 : 2;
-    const winGap = Math.floor((hw - 20) / winCount);
-    for (let wIdx = 0; wIdx < winCount; wIdx++) {
-      const wx = hx + 14 + wIdx * winGap;
-      const wy = hy + 16;
-      if (h.hit && !isCoalHit && !isUnread) {
-        // Warm amber exterior sill glow
-        px(ctx, wx - 2, wy - 2, 22, 24, pal.ember);
-      }
-      box(ctx, wx, wy, 18, 20, winCol, pal.outline, 2);
-      if (h.hit && !isCoalHit && !isUnread) {
-        px(ctx, wx + 3, wy + 3, 4, 5, pal.parchment);
-        px(ctx, wx + 11, wy + 12, 4, 4, pal.parchment);
-      }
-      px(ctx, wx + 8, wy + 2, 2, 16, pal.outline);
-      px(ctx, wx + 2, wy + 9, 14, 2, pal.outline);
-    }
+    drawEraRooftopBody(ctx, {
+      hx,
+      hy,
+      hw,
+      hh,
+      roofH,
+      era,
+      isUnread,
+      isLit: Boolean(h.hit),
+      isCoal: isCoalHit,
+      pal,
+      time,
+      idx: h.index || 0,
+      compact: false,
+    });
 
     // Prominent Glowing Chimney
     const cx = rx + i(h.chimneyX);
@@ -2186,8 +2498,17 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       }
     }
 
-    // Chimney brick shaft
-    bevelBox(ctx, cx, cy, cw, ch + 6, pal.hearthBrick, pal.woodLight, pal.hearthBrickDark, pal.outline, 2);
+    // Chimney shaft styled to match the era (stacked stone / brick / guild stone / steel vent)
+    const chimMain = era === 1 ? '#6e6a6e' : era === 3 ? '#7c7670' : era >= 4 ? '#354961' : pal.hearthBrick;
+    const chimHi = era === 1 ? '#948f94' : era === 3 ? '#a69e94' : era >= 4 ? '#557294' : pal.woodLight;
+    const chimSh = era === 1 ? '#454147' : era === 3 ? '#4c4743' : era >= 4 ? '#1c2b3d' : pal.hearthBrickDark;
+    bevelBox(ctx, cx, cy, cw, ch + 6, chimMain, chimHi, chimSh, pal.outline, 2);
+    if (era === 1) {
+      // Stacked stone seams
+      px(ctx, cx + 2, cy + 8, cw - 4, 2, pal.outline);
+      px(ctx, cx + 2, cy + 16, cw - 4, 2, pal.outline);
+      px(ctx, cx + i(cw * 0.5), cy + 2, 2, 6, pal.outline);
+    }
     // Glowing rim & dark chute opening
     const rimCol = isUnread
       ? pal.skyDeep
@@ -2201,11 +2522,11 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     box(ctx, cx - 5, cy - 4, cw + 10, 9, rimCol, pal.outline, 2);
     px(ctx, cx + 3, cy - 2, cw - 6, 4, h.hit && !isCoalHit ? pal.gold : pal.outline);
 
-    // Clear pulsing target chevron above unhit deliverable chimneys (skip unread!)
+    // Clear pulsing target indicator above unhit deliverable chimneys (skip unread!)
     if (!isUnread) {
       if (!h.hit) {
         const pulseY = cy - 16 + Math.round(Math.sin(time * 7 + h.index) * 3);
-        const chevCol = isCoalStop ? pal.crimsonBright : pal.gold;
+        const chevCol = isCoalStop ? pal.crimsonBright : '#6f8096';
         px(ctx, cx + i(cw / 2) - 7, pulseY, 14, 3, pal.outline);
         px(ctx, cx + i(cw / 2) - 5, pulseY + 1, 10, 2, chevCol);
         px(ctx, cx + i(cw / 2) - 3, pulseY + 3, 6, 2, chevCol);
@@ -2248,13 +2569,17 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     ctx.fillText(label, plateX + i(tw / 2), plateY + 11);
   }
 
-  // 3. EXACT SCROLL-LEAD AIMING ARC & PULSING GOLDEN TARGET CROSSHAIR
-  // Pressing SPACE/CLICK when a scrolling chimney sits inside triggerX guarantees a DEAD-CENTER HIT at tHit!
+  // 3. HONEST BALLISTIC DROP-POINT INDICATOR (no misleading arc!)
+  // Uses the exact same ballistic drop equation as climax.js:
+  //   dt = (-vy + sqrt(vy^2 + 2*g*dy)) / g
+  //   chimneyShift = scrollSpeed * dt
+  //   giftShift = (vx + wind * 0.35) * dt
   const giftsLeft = Number(manualState.giftsLeft ?? 0);
   const nextDropCoal = Boolean(manualState.nextDropCoal);
   if ((giftsLeft > 0 || nextDropCoal) && !manualState.finished) {
     const dropX0 = sleighX - 4;
     const dropY0 = sleighY + 12;
+    const initVx = Number(manualState.dropInitVx ?? 0);
     const initVy = Number(manualState.dropInitVy ?? 95);
     const targetHouse =
       houses.find((h) => !h.hit && h.verdict !== 'unread' && rx + i(h.chimneyX + h.chimneyW) >= sleighX - 40) ||
@@ -2266,63 +2591,104 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
 
     const dy = Math.max(8, chimneyY - dropY0);
     const disc = initVy * initVy + 2 * gravity * dy;
-    const tHit = (-initVy + Math.sqrt(Math.max(0, disc))) / Math.max(1, gravity);
-    const landX = dropX0 + wind * tHit;
-    const triggerX = landX + scrollSpeed * tHit;
+    const dtDrop = (-initVy + Math.sqrt(Math.max(0, disc))) / Math.max(1, gravity);
+    const giftShift = (initVx + wind * 0.35) * dtDrop;
+    const chimneyShift = scrollSpeed * dtDrop;
+    const impactX = dropX0 + giftShift;
 
-    // Smooth dotted golden lead curve from sleigh down to (triggerX, chimneyY)
-    const arcSteps = 11;
-    for (let step = 1; step < arcSteps; step++) {
-      const t = (step / arcSteps) * tHit;
-      const ax = dropX0 + (wind + scrollSpeed) * t;
-      const ay = dropY0 + initVy * t + 0.5 * gravity * t * t;
-      if (ay >= chimneyY) break;
-      const dotSz = step % 2 === 0 ? 4 : 3;
-      px(ctx, ax - 1, ay - 1, dotSz + 2, dotSz + 2, pal.outline);
-      px(ctx, ax, ay, dotSz, dotSz, nextDropCoal ? (step % 2 === 0 ? pal.crimsonBright : pal.parchment) : (step % 2 === 0 ? pal.gold : pal.parchment));
-    }
-
-    // Crisp pulsing golden target crosshair at exact scroll-lead (triggerX, chimneyY)
-    const crossX = i(triggerX);
-    const crossY = i(chimneyY);
-    const pulse = Math.round(Math.sin(time * 8) * 2);
-    const r = 10 + pulse;
-    const arm = 5;
-    const isOverChimney = houses.some((h) => {
-      if (h.hit || h.verdict === 'unread') return false;
-      const chimCx = rx + i(h.chimneyX + h.chimneyW * 0.5);
-      const hitHalfW = Math.max(28, h.chimneyW * 0.5 + 10);
-      return Math.abs(crossX - chimCx) <= hitHalfW;
-    });
-    const crossCol = isOverChimney ? pal.parchment : nextDropCoal ? pal.crimsonBright : pal.gold;
-
-    // 4 cardinal crosshair arms with dark pixel outline
-    px(ctx, crossX - 2, crossY - r - arm - 1, 5, arm + 2, pal.outline);
-    px(ctx, crossX - 1, crossY - r - arm, 3, arm, crossCol);
-    px(ctx, crossX - 2, crossY + r - 1, 5, arm + 2, pal.outline);
-    px(ctx, crossX - 1, crossY + r, 3, arm, crossCol);
-    px(ctx, crossX - r - arm - 1, crossY - 2, arm + 2, 5, pal.outline);
-    px(ctx, crossX - r - arm, crossY - 1, arm, 3, crossCol);
-    px(ctx, crossX + r - 1, crossY - 2, arm + 2, 5, pal.outline);
-    px(ctx, crossX + r, crossY - 1, arm, 3, crossCol);
-
-    // Corner L-brackets for retro target lock feel
-    const br = r - 2;
-    for (const sx of [-1, 1]) {
-      for (const sy of [-1, 1]) {
-        const bx = crossX + sx * br;
-        const by = crossY + sy * br;
-        px(ctx, bx - (sx > 0 ? 3 : 1), by - 1, 5, 3, pal.outline);
-        px(ctx, bx - 1, by - (sy > 0 ? 3 : 1), 3, 5, pal.outline);
-        px(ctx, bx - (sx > 0 ? 2 : 0), by, 3, 1, crossCol);
-        px(ctx, bx, by - (sy > 0 ? 2 : 0), 1, 3, crossCol);
+    // Check every unhit deliverable chimney using exact per-house height & scroll shift
+    let alignedHouse = null;
+    for (const h of houses) {
+      if (h.hit || h.verdict === 'unread') continue;
+      const hChimY = groundY - i(h.h) - 22 - i(h.chimneyH) + 10;
+      const hDy = Math.max(8, hChimY - dropY0);
+      const hDt = (-initVy + Math.sqrt(Math.max(0, initVy * initVy + 2 * gravity * hDy))) / Math.max(1, gravity);
+      const hImpactX = dropX0 + (initVx + wind * 0.35) * hDt;
+      const hChimCxAtImpact = rx + i(h.chimneyX) + i(h.chimneyW) * 0.5 - scrollSpeed * hDt;
+      const hitHalfW = Math.max(28, i(h.chimneyW) * 0.5 + 10);
+      if (Math.abs(hImpactX - hChimCxAtImpact) <= hitHalfW) {
+        alignedHouse = { house: h, chimY: hChimY, impactX: hImpactX, chimCx: rx + i(h.chimneyX) + i(h.chimneyW) * 0.5 };
+        break;
       }
     }
 
-    // Center bullseye pip
-    px(ctx, crossX - 3, crossY - 3, 7, 7, pal.outline);
-    px(ctx, crossX - 2, crossY - 2, 5, 5, crossCol);
-    px(ctx, crossX - 1, crossY - 1, 3, 3, pal.parchment);
+    const isAligned = Boolean(alignedHouse);
+    const markerY = i(alignedHouse ? alignedHouse.chimY : chimneyY);
+    const markerImpactX = i(alignedHouse ? alignedHouse.impactX : impactX);
+    const plumbCol = isAligned ? (nextDropCoal ? pal.crimsonBright : pal.pineLight) : '#7c8b9e';
+    const markerCol = isAligned ? (nextDropCoal ? pal.crimsonBright : pal.gold) : '#64748b';
+    const markerHi = isAligned ? pal.parchment : '#94a3b8';
+
+    // Dotted vertical plumb line directly under the sleigh to impact height
+    for (let pyDot = dropY0 + 8; pyDot < markerY - 4; pyDot += 12) {
+      px(ctx, dropX0 - 2, pyDot - 1, 5, 6, pal.outline);
+      px(ctx, dropX0 - 1, pyDot, 3, 4, plumbCol);
+    }
+
+    // Crisp horizontal wind-offset tick from sleigh X to TRUE impact X at rim height
+    const minX = Math.min(i(dropX0), markerImpactX);
+    const maxX = Math.max(i(dropX0), markerImpactX);
+    if (maxX - minX >= 4) {
+      for (let wx = minX; wx <= maxX; wx += 8) {
+        px(ctx, wx, markerY - 2, Math.min(5, maxX - wx + 1), 4, pal.outline);
+        px(ctx, wx, markerY - 1, Math.min(5, maxX - wx + 1), 2, markerCol);
+      }
+    }
+
+    // Crisp true impact X marker (diamond + vertical drop needle)
+    const pulse = isAligned ? Math.round(Math.sin(time * 12) * 2) : 0;
+    const arm = 8 + pulse;
+    px(ctx, markerImpactX - arm - 1, markerY - 2, arm * 2 + 3, 5, pal.outline);
+    px(ctx, markerImpactX - arm, markerY - 1, arm * 2 + 1, 3, markerCol);
+    px(ctx, markerImpactX - 2, markerY - arm - 1, 5, arm * 2 + 3, pal.outline);
+    px(ctx, markerImpactX - 1, markerY - arm, 3, arm * 2 + 1, markerCol);
+    px(ctx, markerImpactX - 2, markerY - 2, 5, 5, markerHi);
+
+    // Subtle rim lock marker showing WHERE the chimney sits right now when aligned
+    if (isAligned && alignedHouse) {
+      const h = alignedHouse.house;
+      const hx = rx + i(h.chimneyX);
+      const hw = i(h.chimneyW);
+      const hc = hx + i(hw * 0.5);
+      const badgeText = 'DROP!';
+      ctx.font = 'bold 14px monospace';
+      const btw = Math.ceil(ctx.measureText(badgeText).width) + 18;
+      const bob = Math.round(Math.sin(time * 14) * 3);
+      const bx = Math.max(rx + 6, Math.min(rx + rw - btw - 6, hc - i(btw * 0.5)));
+      const by = markerY - 46 + bob;
+      const badgeFill = nextDropCoal || h.verdict === 'coal' ? pal.crimson : pal.pine;
+      const badgeHi = nextDropCoal || h.verdict === 'coal' ? pal.crimsonBright : pal.gold;
+      // Glowing green/gold rim highlight bar on the aligned chimney
+      box(ctx, hx - 7, markerY - 6, hw + 14, 12, badgeHi, pal.outline, 2);
+      px(ctx, hx + 3, markerY - 3, Math.max(4, hw - 6), 5, pal.outline);
+      // Pulsing DROP! badge + downward chevron pointer
+      bevelBox(ctx, bx, by, btw, 24, badgeFill, badgeHi, pal.outline, pal.outline, 2);
+      ctx.fillStyle = pal.gold;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badgeText, bx + i(btw * 0.5), by + 12);
+      // Chevron pointing down to the rim
+      px(ctx, hc - 7, by + 24, 14, 3, pal.outline);
+      px(ctx, hc - 5, by + 25, 10, 2, badgeHi);
+      px(ctx, hc - 3, by + 27, 6, 2, badgeHi);
+      px(ctx, hc - 1, by + 29, 2, 2, badgeHi);
+    } else if (targetHouse && !targetHouse.hit && targetHouse.verdict !== 'unread') {
+      // Muted slate alignment indicator badge on the true-impact X marker
+      const badgeText = 'DROP!';
+      ctx.font = 'bold 14px monospace';
+      const btw = Math.ceil(ctx.measureText(badgeText).width) + 18;
+      const bx = Math.max(rx + 6, Math.min(rx + rw - btw - 6, markerImpactX - i(btw * 0.5)));
+      const by = markerY - 42;
+      bevelBox(ctx, bx, by, btw, 24, '#334155', '#64748b', pal.outline, pal.outline, 2);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badgeText, bx + i(btw * 0.5), by + 12);
+      px(ctx, markerImpactX - 5, by + 24, 10, 2, pal.outline);
+      px(ctx, markerImpactX - 3, by + 26, 6, 2, '#64748b');
+      px(ctx, markerImpactX - 1, by + 28, 2, 2, '#94a3b8');
+    }
+    void chimneyShift;
   }
 
   // 4. Santa's Sleigh & Reindeer Team
@@ -2373,6 +2739,8 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       else pCol = pal.snow;
     } else if (p.kind === 'soot') {
       pCol = p.life > 0.42 ? '#2b2533' : p.life > 0.2 ? '#4d4659' : '#7a7387';
+    } else if (p.kind === 'smoke') {
+      pCol = p.life > 0.45 ? pal.snow : pal.parchmentShade;
     } else if (p.kind === 'gold') {
       pCol = p.life > 0.3 ? pal.gold : pal.parchment;
     }
@@ -2489,6 +2857,34 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   ctx.textBaseline = 'middle';
   ctx.fillText(promptText, rx + i(rw / 2), ry + 25);
 
+  // Era flight rule badge (Top-Right Corner) — bold 14px monospace
+  const eraRuleLabels = {
+    1: 'ERA 1 · CALM HEARTH',
+    2: smokeGustActive ? 'ERA 2 · SMOKE GUST!' : 'ERA 2 · SMOKE GUSTS',
+    3: 'ERA 3 · TALL ROOFS',
+    4: spottedActive ? 'ERA 4 · SPOTTED!' : 'ERA 4 · SPOTLIGHTS',
+  };
+  const eraText = eraRuleLabels[era] || 'ERA 1 · CALM HEARTH';
+  ctx.font = 'bold 14px monospace';
+  const etw = Math.ceil(ctx.measureText(eraText).width) + 20;
+  const eraBadgeFill = spottedFlash ? pal.crimson : smokeGustActive ? '#475569' : pal.uiPanel;
+  const eraBadgeHi = spottedActive ? pal.gold : smokeGustActive ? pal.snow : pal.woodLight;
+  bevelBox(ctx, rx + rw - etw - 12, ry + 12, etw, 26, eraBadgeFill, eraBadgeHi, pal.outline, pal.outline, 2);
+  ctx.fillStyle = spottedActive ? pal.gold : smokeGustActive ? pal.snow : era === 4 ? pal.gold : pal.parchment;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(eraText, rx + rw - 22, ry + 25);
+
+  // Brief pale-gold border flash when Era 4 searchlight spots a drop
+  if (spottedFlash) {
+    ctx.save();
+    ctx.strokeStyle = pal.gold;
+    ctx.lineWidth = 6;
+    ctx.globalAlpha = 0.55;
+    ctx.strokeRect(rx + 3, ry + 3, rw - 6, rh - 6);
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 
@@ -2516,6 +2912,7 @@ export function drawChronicleVignette(ctx, rect, palOrKey, debrief = {}, state =
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
+  if (state?.era) recordKnownEra(state.era);
   const G = Number(debrief?.G ?? 1.0);
   const outcome = G < 0.75 ? 'cold' : G > 1.25 ? 'hot' : 'warm';
   const groundY = ry + i(rh * 0.74);
@@ -3440,12 +3837,14 @@ export function hitTestXcomHq(localX, localY, rect, camera = {}) {
 
 function drawMiniHqElf(ctx, x, y, pal, elf, time, idx) {
   const ex = i(x);
-  const isResting = (elf?.role || '').toLowerCase() === 'rest';
+  const role = String(elf?.role || 'craft').toLowerCase();
+  const isResting = role === 'rest';
   const fatigue = Number(elf?.fatigue ?? 0);
-  const bob = isResting ? 0 : Math.round(Math.sin(time * 7 + idx * 1.9) * 1.5);
+  const isNapping = isResting || fatigue >= 70;
+  const breath = Math.sin(time * 2.4 + idx * 1.7) > 0.35 ? 1 : 0;
+  const bob = isNapping ? breath : Math.round(Math.sin(time * 7 + idx * 1.9) * 1.5);
   const ey = i(y) + bob;
 
-  const role = String(elf?.role || 'craft').toLowerCase();
   let tunic = pal.pine;
   let hat = pal.crimson;
   if (role === 'gather') {
@@ -3464,31 +3863,57 @@ function drawMiniHqElf(ctx, x, y, pal, elf, time, idx) {
   box(ctx, ex - 4, ey - 2, 8, 7, tunic, pal.outline, 1);
   px(ctx, ex - 3, ey + 2, 6, 1, pal.outline);
   px(ctx, ex - 1, ey + 2, 2, 1, pal.gold);
+  // Cozy woven blanket wrap when resting or exhausted (fatigue >= 70)
+  if (isNapping) {
+    box(ctx, ex - 5, ey - 1, 10, 6, pal.crimson, pal.outline, 1);
+    px(ctx, ex - 4, ey, 8, 1, pal.parchmentShade);
+    px(ctx, ex - 4, ey + 2, 8, 1, pal.gold);
+    px(ctx, ex - 4, ey + 4, 8, 1, pal.parchmentShade);
+  }
   // Head
   box(ctx, ex - 3, ey - 8, 6, 6, pal.skin, pal.outline, 1);
-  px(ctx, ex - 2, ey - 6, 1, 1, pal.outline);
-  px(ctx, ex + 1, ey - 6, 1, 1, pal.outline);
-  // Pointed hat
-  box(ctx, ex - 4, ey - 11, 8, 4, hat, pal.outline, 1);
-  px(ctx, ex - 2, ey - 13, 4, 2, hat);
+  if (isNapping) {
+    // Closed sleepy eyes
+    px(ctx, ex - 2, ey - 5, 2, 1, pal.outline);
+    px(ctx, ex + 1, ey - 5, 2, 1, pal.outline);
+  } else {
+    px(ctx, ex - 2, ey - 6, 1, 1, pal.outline);
+    px(ctx, ex + 1, ey - 6, 1, 1, pal.outline);
+  }
+  // Pointed hat (cozy soft nightcap tint when napping)
+  const capCol = isNapping ? pal.coldBlue : hat;
+  box(ctx, ex - 4, ey - 11, 8, 4, capCol, pal.outline, 1);
+  px(ctx, ex - 2, ey - 13, 4, 2, capCol);
   px(ctx, ex + 2, ey - 13, 2, 2, pal.parchment);
 
   // Fatigue sweat drop (fatigue >= 75)
   if (fatigue >= 75) {
     const dropY = ey - 11 + (Math.floor(time * 6 + idx) % 3);
-    px(ctx, ex + 5, dropY, 2, 3, pal.outline);
-    px(ctx, ex + 5, dropY, 2, 2, pal.coldGlow);
+    px(ctx, ex - 7, dropY, 2, 3, pal.outline);
+    px(ctx, ex - 7, dropY, 2, 2, pal.coldGlow);
   }
 
-  // Resting pixel Zzz
-  if (isResting) {
-    const zOff = Math.floor(time * 2.5 + idx) % 4;
+  // Tiny pulsing Z pixel icon when resting or fatigue >= 70
+  if (isNapping) {
+    const zPhase = Math.floor(time * 2.5 + idx) % 4;
+    const pulseBright = Math.floor(time * 4 + idx) % 2 === 0;
+    const zCol = pulseBright ? pal.gold : pal.parchment;
     const zx = ex + 5;
-    const zy = ey - 15 - zOff;
-    px(ctx, zx, zy, 4, 1, pal.parchment);
-    px(ctx, zx + 2, zy + 1, 1, 1, pal.parchment);
-    px(ctx, zx + 1, zy + 2, 1, 1, pal.parchment);
-    px(ctx, zx, zy + 3, 4, 1, pal.parchment);
+    const zy = ey - 15 - zPhase;
+    // Crisp dark outline backing for readability on bright snow or stone
+    px(ctx, zx - 1, zy - 1, 6, 6, pal.outline);
+    px(ctx, zx, zy, 4, 1, zCol);
+    px(ctx, zx + 2, zy + 1, 1, 1, zCol);
+    px(ctx, zx + 1, zy + 2, 1, 1, zCol);
+    px(ctx, zx, zy + 3, 4, 1, zCol);
+    if (zPhase >= 2) {
+      const z2x = zx + 4;
+      const z2y = zy - 4;
+      px(ctx, z2x - 1, z2y - 1, 5, 5, pal.outline);
+      px(ctx, z2x, z2y, 3, 1, pal.parchment);
+      px(ctx, z2x + 1, z2y + 1, 1, 1, pal.parchment);
+      px(ctx, z2x, z2y + 2, 3, 1, pal.parchment);
+    }
   }
 }
 
@@ -4089,6 +4514,107 @@ function drawAlpinePeak(ctx, cx, baseY, halfW, height, rockCol, shadowCol, snowC
  * - Rich Multi-Shade Interiors for ALL rooms (including kitchen, dormitory, 2/4/6 reindeer stables by cell.size)
  * - Mrs. Claus beside hearth/kitchen (`state.mrsClaus`) & Santa Sickness visual tell (`state.santaSick`)
  */
+/**
+ * Draws stacked unread burlap mailbags and wax-sealed envelopes beside Santa's desk / Mailroom.
+ */
+function drawUnreadMailStack(ctx, cx, floorY, unreadCount, pal, time) {
+  const sx = i(cx);
+  const sy = i(floorY);
+  const big = unreadCount >= 3;
+
+  // Back mailbag (when 3+ unread letters are waiting)
+  if (big) {
+    box(ctx, sx + 2, sy - 16, 14, 16, pal.woodMid, pal.outline, 2);
+    px(ctx, sx + 4, sy - 14, 10, 4, pal.parchmentShade);
+    px(ctx, sx + 5, sy - 18, 8, 3, pal.crimson);
+    // Corner envelopes peeking out of back bag
+    box(ctx, sx + 5, sy - 21, 7, 5, pal.parchment, pal.outline, 1);
+    px(ctx, sx + 8, sy - 19, 2, 2, pal.crimsonBright);
+  }
+
+  // Front bulging mailbag
+  box(ctx, sx - 10, sy - 13, 15, 13, pal.parchmentShade, pal.outline, 2);
+  px(ctx, sx - 8, sy - 11, 11, 3, pal.parchment);
+  px(ctx, sx - 6, sy - 15, 7, 3, pal.crimson);
+
+  // Stacked unread envelopes with crimson wax seals leaning against the bag
+  const envLayers = Math.min(3, Math.max(1, unreadCount));
+  for (let e = 0; e < envLayers; e++) {
+    const ex = sx - 13 + e * 2;
+    const ey = sy - 7 - e * 4;
+    box(ctx, ex, ey, 10, 6, pal.parchment, pal.outline, 1);
+    px(ctx, ex + 1, ey + 1, 8, 1, pal.parchmentShade);
+    const pulse = e === envLayers - 1 && Math.floor(time * 4) % 2 === 0;
+    px(ctx, ex + 4, ey + 2, 2, 2, pulse ? pal.gold : pal.crimsonBright);
+  }
+}
+
+/**
+ * Returns a crisp 1-line adjacency bonus legend string strictly grounded in sim.js rules.
+ */
+function getAdjLegendForRoom(roomType, maxWidth) {
+  const short = maxWidth < 460;
+  switch (roomType) {
+    case 'workshop':
+      return short
+        ? '+ ADJ BONUS: +2 GIFTS / +10% CRAFT'
+        : '+ ADJACENT BONUS: PAIR WORKSHOP/PKG FOR +2 GIFTS & +10% CRAFT';
+    case 'packaging':
+      return short
+        ? '+ ADJ BONUS: +2 GIFTS / +10% CRAFT'
+        : '+ ADJACENT BONUS: PAIR W/ WORKSHOP FOR +2 GIFTS & +10% CRAFT';
+    case 'quarters':
+      return short
+        ? '+ ADJ BONUS: -10 FATIGUE / +5 MORALE'
+        : '+ ADJACENT BONUS: PAIR W/ MESS HALL FOR -10 FATIGUE & +5 MORALE';
+    case 'mess_hall':
+      return short
+        ? '+ ADJ BONUS: -10 FATIGUE / +5 MORALE'
+        : '+ ADJACENT BONUS: PAIR W/ QUARTERS FOR -10 FATIGUE & +5 MORALE';
+    case 'stables':
+      return short
+        ? '+ ADJ BONUS: +15% STAMINA & SPEED'
+        : '+ ADJACENT BONUS: PAIR W/ SLEIGH BAY FOR +15% STAMINA & SPEED';
+    case 'sleigh_bay':
+      return short
+        ? '+ ADJ BONUS: +15% STAMINA & SPEED'
+        : '+ ADJACENT BONUS: PAIR W/ STABLES FOR +15% STAMINA & SPEED';
+    case 'rd_lab':
+      return short
+        ? '+ ADJ BONUS: -4% MALL / +1 DUST/YR'
+        : '+ ADJACENT BONUS: PAIR WORKSHOP/MAIL FOR -4% MALL & +1 DUST/YR';
+    case 'mailroom':
+      return short
+        ? '+ ADJ BONUS: -4% MALL / +1 DUST/YR'
+        : '+ ADJACENT BONUS: PAIR W/ R&D LAB FOR -4% MALL & +1 DUST/YR';
+    default:
+      return short
+        ? '+ ADJ BONUS: +2 GIFTS / +10% SPEED'
+        : '+ ADJACENT BONUS: LINK MATCHING ROOMS (+2 GIFTS / +10% SPEED)';
+  }
+}
+
+/**
+ * Formats an active link's label compactly so it fits in 1 crisp monospace footer line.
+ */
+function formatActiveLinkLegend(link, extraCount, maxWidth) {
+  const short = maxWidth < 460;
+  let core = '+2 GIFTS / +10% CRAFT';
+  if (link?.key === 'workshop_craft') {
+    core = short ? '+2 GIFTS / +10% CRAFT' : '+2 BONUS GIFTS & +10% CRAFT EFFICIENCY';
+  } else if (link?.key === 'quarters_mess') {
+    core = short ? '-10 FATIGUE / +5 MORALE' : '-10 ELF FATIGUE & +5 MORALE';
+  } else if (link?.key === 'stables_sleigh') {
+    core = short ? '+15% STAMINA & SPEED' : '+15% REINDEER STAMINA & SLEIGH SPEED';
+  } else if (link?.key === 'rd_synergy') {
+    core = short ? '-4% MALL / +1 DUST/YR' : '-4% MALL PRESSURE & +1 MAGIC DUST/YR';
+  } else if (link?.label) {
+    core = String(link.label).toUpperCase();
+  }
+  const suffix = extraCount > 0 ? ` (+${extraCount})` : '';
+  return `+ ADJACENT BONUS: ${core}${suffix}`;
+}
+
 export function drawXcomHqCutaway(
   ctx,
   rect,
@@ -4108,7 +4634,7 @@ export function drawXcomHqCutaway(
   const { zoom, panX, panY } = clampCamera(camera);
   const shakeX = i(fx?.shakeX || 0);
   const shakeY = i(fx?.shakeY || 0);
-  const era = Math.max(1, Math.min(4, Number(state?.era) || 1));
+  const era = recordKnownEra(state?.era ?? 1);
   const hasElevator = Boolean(state?.hasElevator) || era >= 3;
 
   ctx.save();
@@ -4122,7 +4648,8 @@ export function drawXcomHqCutaway(
   // Outer fallback fill
   px(ctx, rx, ry, rw, rh, pal.bg);
 
-  // Apply zoom, pan & micro screen-shake around viewport center
+  // Apply zoom, pan & micro screen-shake around viewport center (nested save keeps outer clip for screen-space footer bar!)
+  ctx.save();
   ctx.translate(i(layout.pivotX + panX + shakeX), i(layout.pivotY + panY + shakeY));
   ctx.scale(zoom, zoom);
   ctx.translate(-layout.pivotX, -layout.pivotY);
@@ -4471,13 +4998,45 @@ export function drawXcomHqCutaway(
         continue;
       }
 
-      // EMPTY EXCAVATED CAVERN (Ready to Build — timber mine-props & top-center BUILD badge clear of Santa's floor lane!)
+      // EMPTY EXCAVATED CAVERN (Ready to Build — timber mine-props, chilly drifting snow puffs, frost glints & top-center BUILD badge!)
       if (data.status === 'empty') {
         bevelBox(ctx, cell.x, cell.y, cell.w, cell.h, pal.hearthBrickDark, pal.woodMid, pal.outline, pal.outline, 2);
         // Cavern rough wall + timber support frame
         px(ctx, cell.x + 5, cell.y + 4, 4, cell.h - 8, pal.woodMid);
         px(ctx, cell.x + cell.w - 9, cell.y + 4, 4, cell.h - 8, pal.woodMid);
         px(ctx, cell.x + 5, cell.y + 4, cell.w - 10, 4, pal.woodLight);
+        // Chilly frost dusting & delicate hanging icicles along the upper beam
+        px(ctx, cell.x + 7, cell.y + 4, 16, 2, pal.coldGlow);
+        px(ctx, cell.x + cell.w - 23, cell.y + 4, 14, 2, pal.snow);
+        px(ctx, cell.x + 12, cell.y + 8, 2, 4, pal.coldGlow);
+        px(ctx, cell.x + cell.w - 14, cell.y + 8, 2, 5, pal.coldGlow);
+        px(ctx, cell.x + cell.w - 14, cell.y + 8, 1, 3, pal.snow);
+        // Soft corner snow drifts settling on the unbuilt cavern floor
+        px(ctx, cell.x + 6, cell.y + cell.h - 6, 18, 4, pal.coldGlow);
+        px(ctx, cell.x + 6, cell.y + cell.h - 7, 11, 2, pal.snow);
+        px(ctx, cell.x + cell.w - 24, cell.y + cell.h - 6, 18, 4, pal.coldGlow);
+        px(ctx, cell.x + cell.w - 17, cell.y + cell.h - 7, 11, 2, pal.snow);
+        // Gentle drifting snow puffs floating inside the cold unbuilt plot
+        const plotSeed = r * 17 + c * 31;
+        const innerW = Math.max(24, cell.w - 20);
+        const innerH = Math.max(20, cell.h - 34);
+        for (let sp = 0; sp < 6; sp++) {
+          const fall = Math.floor((time * (10 + (sp % 3) * 4) + sp * 11 + plotSeed) % innerH);
+          const sway = Math.round(Math.sin(time * 1.8 + sp * 2.1 + plotSeed) * 4);
+          const sfx = cell.x + 10 + (((sp * 19 + plotSeed * 3 + sway) % innerW) + innerW) % innerW;
+          const sfy = cell.y + 26 + fall;
+          const sz = sp % 3 === 0 ? 3 : 2;
+          px(ctx, sfx, sfy, sz, sz, sp % 2 === 0 ? pal.snow : pal.coldGlow);
+        }
+        // Periodic 4-point cold frost glint sparkle inside the chilly plot
+        const frostPhase = Math.floor(time * 2.2 + plotSeed) % 5;
+        if (frostPhase === 0 || frostPhase === 2) {
+          const gx = cell.x + 24 + ((plotSeed * 7 + frostPhase * 17) % Math.max(16, cell.w - 48));
+          const gy = cell.y + 32 + ((plotSeed * 5 + frostPhase * 11) % Math.max(12, cell.h - 46));
+          px(ctx, gx - 2, gy, 5, 1, pal.coldGlow);
+          px(ctx, gx, gy - 2, 1, 5, pal.coldGlow);
+          px(ctx, gx, gy, 1, 1, pal.snow);
+        }
         // Warm glow pool from left timber post lantern (off to side, clear of top-center badge & floor!)
         drawWarmLightPool(ctx, cell.x + 14, cell.y + 24, 20, pal, time + c, 0.75);
         box(ctx, cell.x + 10, cell.y + 20, 7, 6, pal.gold, pal.outline, 1);
@@ -4714,18 +5273,95 @@ export function drawXcomHqCutaway(
     }
   }
 
+  // 5c. STACKED UNREAD MAILBAGS / ENVELOPES (when any wish-letter lacks a verdict)
+  const unreadLetters = (Array.isArray(state?.letters) ? state.letters : []).filter((l) => !l?.verdict);
+  if (unreadLetters.length > 0) {
+    let mailCell = null;
+    let mailXFrac = 0.22;
+    for (let r = 0; r < layout.rows && !mailCell; r++) {
+      for (let c = 0; c < layout.cols && !mailCell; c++) {
+        const d = getCellData(r, c);
+        if (d.status === 'built' && d.type === 'mailroom') {
+          mailCell = layout.cells[r][c];
+          mailXFrac = 0.22;
+        }
+      }
+    }
+    if (!mailCell) {
+      for (let r = 0; r < layout.rows && !mailCell; r++) {
+        for (let c = 0; c < layout.cols && !mailCell; c++) {
+          const d = getCellData(r, c);
+          if (d.status === 'built' && d.type === 'quarters') {
+            mailCell = layout.cells[r][c];
+            mailXFrac = 0.52;
+          }
+        }
+      }
+    }
+    if (mailCell) {
+      drawUnreadMailStack(
+        ctx,
+        mailCell.x + i(mailCell.w * mailXFrac),
+        mailCell.y + mailCell.h - 24,
+        unreadLetters.length,
+        pal,
+        time
+      );
+    }
+  }
+
+  // Resolve active hovered/selected coordinate for diegetic gold `+` adjacency glow & legend bar
+  const validCoord = (coord) =>
+    coord &&
+    typeof coord.row === 'number' &&
+    typeof coord.col === 'number' &&
+    layout.cells[coord.row] &&
+    layout.cells[coord.row][coord.col]
+      ? { row: coord.row, col: coord.col }
+      : null;
+  const activeCoord = validCoord(hoveredCoord) || validCoord(cursorCoord);
+  const activeData = activeCoord ? getCellData(activeCoord.row, activeCoord.col) : null;
+  const activeIsBuilt = Boolean(activeData && activeData.status === 'built' && activeData.type && activeData.type !== 'lift');
+  const activeNeighbors = [];
+  if (activeCoord) {
+    const dirs = [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+    ];
+    for (const [dr, dc] of dirs) {
+      const nr = activeCoord.row + dr;
+      const nc = activeCoord.col + dc;
+      if (nr >= 0 && nr < layout.rows && nc >= 0 && nc < layout.cols) {
+        const nd = getCellData(nr, nc);
+        if (nd && nd.status === 'built' && nd.type && nd.type !== 'lift') {
+          activeNeighbors.push({ cell: layout.cells[nr][nc], data: nd });
+        }
+      }
+    }
+  }
+
   // 6. GLOWING XCOM `+` ADJACENCY CONNECTORS ON SHARED WALLS
   const links = Array.isArray(adjBonuses?.links) ? adjBonuses.links : [];
+  const activeLinks = [];
   for (let li = 0; li < links.length; li++) {
     const lnk = links[li];
     const a = layout.cells[lnk?.from?.row]?.[lnk?.from?.col];
     const b = layout.cells[lnk?.to?.row]?.[lnk?.to?.col];
     if (!a || !b) continue;
 
+    const touchesActive = Boolean(
+      activeCoord &&
+        ((lnk.from.row === activeCoord.row && lnk.from.col === activeCoord.col) ||
+          (lnk.to.row === activeCoord.row && lnk.to.col === activeCoord.col))
+    );
+    if (touchesActive) activeLinks.push(lnk);
+
     const midX = i((a.cx + b.cx) * 0.5);
     const midY = i((a.cy + b.cy) * 0.5);
     const pulseOn = Math.floor(time * 4 + li) % 2 === 0;
-    const badgeCol = pulseOn ? pal.gold : pal.pineLight;
+    const badgeCol = touchesActive || pulseOn ? pal.gold : pal.pineLight;
 
     // Glowing seam highlight along the shared wall
     if (a.row === b.row) {
@@ -4734,12 +5370,44 @@ export function drawXcomHqCutaway(
       px(ctx, Math.min(a.x, b.x) + 12, midY - 2, a.w - 24, 4, badgeCol);
     }
 
-    // Crisp 18x18 pulsing `+` badge
-    box(ctx, midX - 9, midY - 9, 18, 18, badgeCol, pal.outline, 2);
-    px(ctx, midX - 5, midY - 1, 10, 2, pal.outline);
-    px(ctx, midX - 1, midY - 5, 2, 10, pal.outline);
-    px(ctx, midX - 4, midY - 1, 8, 2, pal.parchment);
-    px(ctx, midX - 1, midY - 4, 2, 8, pal.parchment);
+    // Extra diegetic gold glow halo on active hovered/selected link
+    if (touchesActive) {
+      ctx.save();
+      ctx.fillStyle = pal.gold;
+      ctx.globalAlpha = pulseOn ? 0.36 : 0.2;
+      ctx.fillRect(midX - 14, midY - 14, 28, 28);
+      ctx.restore();
+      box(ctx, midX - 11, midY - 11, 22, 22, pal.gold, pal.outline, 2);
+      px(ctx, midX - 6, midY - 1, 12, 3, pal.outline);
+      px(ctx, midX - 1, midY - 6, 3, 12, pal.outline);
+      px(ctx, midX - 5, midY - 1, 10, 2, pal.parchment);
+      px(ctx, midX - 1, midY - 5, 2, 10, pal.parchment);
+    } else {
+      // Crisp 18x18 pulsing `+` badge
+      box(ctx, midX - 9, midY - 9, 18, 18, badgeCol, pal.outline, 2);
+      px(ctx, midX - 5, midY - 1, 10, 2, pal.outline);
+      px(ctx, midX - 1, midY - 5, 2, 10, pal.outline);
+      px(ctx, midX - 4, midY - 1, 8, 2, pal.parchment);
+      px(ctx, midX - 1, midY - 4, 2, 8, pal.parchment);
+    }
+  }
+
+  // Diegetic gold `+` adjacency hint pip on shared walls when hovering/selecting a slot next to a built room without an active link
+  if (activeCoord && !activeIsBuilt && activeData && (activeData.status === 'empty' || activeData.status === 'excavatable') && activeNeighbors.length > 0) {
+    const aCell = layout.cells[activeCoord.row][activeCoord.col];
+    const pulseOn = Math.floor(time * 4) % 2 === 0;
+    for (const nb of activeNeighbors) {
+      const midX = i((aCell.cx + nb.cell.cx) * 0.5);
+      const midY = i((aCell.cy + nb.cell.cy) * 0.5);
+      ctx.save();
+      ctx.fillStyle = pal.gold;
+      ctx.globalAlpha = pulseOn ? 0.34 : 0.18;
+      ctx.fillRect(midX - 12, midY - 12, 24, 24);
+      ctx.restore();
+      box(ctx, midX - 9, midY - 9, 18, 18, pulseOn ? pal.gold : pal.uiPanel, pal.outline, 2);
+      px(ctx, midX - 4, midY - 1, 8, 2, pulseOn ? pal.outline : pal.gold);
+      px(ctx, midX - 1, midY - 4, 2, 8, pulseOn ? pal.outline : pal.gold);
+    }
   }
 
   // 7. WALKABLE SANTA SPRITE (+ Sickness Tell when state.santaSick is true!)
@@ -4832,6 +5500,60 @@ export function drawXcomHqCutaway(
 
   if (cursorCoord && layout.cells[cursorCoord.row] && layout.cells[cursorCoord.row][cursorCoord.col]) {
     drawXcomSelectionBrackets(ctx, layout.cells[cursorCoord.row][cursorCoord.col], pal.gold, pal.outline, time, true);
+  }
+
+  // Exit camera zoom/pan transform so footer legend bar renders razor-sharp in viewport pixels
+  ctx.restore();
+
+  // 10. DIEGETIC 1-LINE COMPACT GOLD `+` ADJACENCY LEGEND BAR (only when hovering/selecting a built or adjacent slot!)
+  const showAdjLegend =
+    activeCoord &&
+    (activeLinks.length > 0 ||
+      activeIsBuilt ||
+      ((activeData?.status === 'empty' || activeData?.status === 'excavatable') && activeNeighbors.length > 0));
+  if (showAdjLegend && rw >= 260 && rh >= 80) {
+    const zoomClearLeft = rw >= 400 ? 190 : 12;
+    const barRightPad = 12;
+    const barH = 28;
+    const availW = Math.max(120, rw - zoomClearLeft - barRightPad);
+    const barW = Math.min(availW, 680);
+    const barX = rx + Math.max(zoomClearLeft, rw - barRightPad - barW);
+    const barY = ry + rh - barH - 8;
+
+    let legendText = '';
+    if (activeLinks.length > 0) {
+      legendText = formatActiveLinkLegend(activeLinks[0], activeLinks.length - 1, barW - 40);
+    } else {
+      const targetType = activeIsBuilt ? activeData.type : activeNeighbors[0]?.data?.type;
+      legendText = getAdjLegendForRoom(targetType, barW - 40);
+    }
+
+    bevelBox(ctx, barX, barY, barW, barH, pal.uiPanel, pal.gold, pal.outline, pal.outline, 2);
+
+    // Glowing gold `+` icon badge on the left edge of the legend bar
+    const iconX = barX + 8;
+    const iconY = barY + 6;
+    const iconGlow = Math.floor(time * 4) % 2 === 0;
+    box(ctx, iconX, iconY, 16, 16, iconGlow ? pal.gold : pal.ember, pal.outline, 2);
+    px(ctx, iconX + 4, iconY + 7, 8, 2, pal.outline);
+    px(ctx, iconX + 7, iconY + 4, 2, 8, pal.outline);
+    px(ctx, iconX + 5, iconY + 7, 6, 2, pal.parchment);
+    px(ctx, iconX + 7, iconY + 5, 2, 6, pal.parchment);
+
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const maxTextW = Math.max(80, barW - 38);
+    if (typeof ctx.measureText === 'function' && ctx.measureText(legendText).width > maxTextW) {
+      legendText =
+        activeLinks.length > 0
+          ? formatActiveLinkLegend(activeLinks[0], activeLinks.length - 1, 300)
+          : getAdjLegendForRoom(activeIsBuilt ? activeData.type : activeNeighbors[0]?.data?.type, 300);
+    }
+    ctx.fillStyle = pal.outline;
+    ctx.fillText(legendText, barX + 31, barY + i(barH * 0.5) + 1);
+    ctx.fillStyle = pal.gold;
+    ctx.fillText(legendText, barX + 30, barY + i(barH * 0.5));
   }
 
   ctx.restore();
@@ -5207,11 +5929,11 @@ export function drawCompactHearthStrip(ctx, rect = {}, palOrKey = null, belief =
   let zoneLabel = 'SWEET SPOT';
   let zoneCol = pal.gold;
   let flameMode = 'warm';
-  if (midRatio < 0.75) {
+  if (midRatio < 0.78) {
     zoneLabel = 'COLD';
     zoneCol = pal.coldGlow;
     flameMode = 'cold';
-  } else if (midRatio > 1.25) {
+  } else if (midRatio > 1.22) {
     zoneLabel = 'OVERHEATED';
     zoneCol = pal.crimsonBright;
     flameMode = 'hot';
@@ -5230,7 +5952,7 @@ export function drawCompactHearthStrip(ctx, rect = {}, palOrKey = null, belief =
   const archR = i(gaugeW * 0.42);
   const archCx = gaugeX + i(gaugeW * 0.5);
 
-  // Draw stepped 16-bit semi-circular arch segments (Cold <0.75, Gold 0.75..1.25, Overheated >1.25)
+  // Draw stepped 16-bit semi-circular arch segments (Cold <0.78, Gold 0.78..1.22, Overheated >1.22)
   const segments = 18;
   for (let s = 0; s < segments; s++) {
     const t = (s + 0.5) / segments;
@@ -5239,8 +5961,8 @@ export function drawCompactHearthStrip(ctx, rect = {}, palOrKey = null, belief =
     const sx = archCx + i(Math.cos(ang) * archR);
     const sy = gaugeBaseY + i(Math.sin(ang) * (rh * 0.52));
     let segCol = pal.gold;
-    if (ratio < 0.75) segCol = pal.coldBlue;
-    else if (ratio > 1.25) segCol = pal.crimsonBright;
+    if (ratio < 0.78) segCol = pal.coldBlue;
+    else if (ratio > 1.22) segCol = pal.crimsonBright;
 
     px(ctx, sx - 3, sy - 3, 6, 6, pal.outline);
     px(ctx, sx - 2, sy - 2, 4, 4, segCol);
@@ -5277,16 +5999,29 @@ export function drawCompactHearthStrip(ctx, rect = {}, palOrKey = null, belief =
   px(ctx, divX, ry + 6, 2, rh - 12, pal.outline);
   px(ctx, divX + 2, ry + 6, 1, rh - 12, pal.woodMid);
 
-  // Right: Crisp >= 14px Readout (`HEARTH: COLD` / `HEARTH: SWEET SPOT` / `HEARTH: OVERHEATED`)
+  // Right: Crisp >= 14px Readout (`Auto-deliver: about X of Y kids` when available)
   const textX = divX + 10;
   const maxTextW = rx + rw - textX - 8;
   ctx.font = 'bold 14px monospace';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
 
-  const fullLabel = `HEARTH: ${zoneLabel}`;
-  const shortLabel = zoneLabel;
-  const finalLabel = ctx.measureText(fullLabel).width <= maxTextW ? fullLabel : shortLabel;
+  const hasCounts =
+    forecastRange &&
+    Number.isFinite(Number(forecastRange.expectedLanded)) &&
+    Number.isFinite(Number(forecastRange.estimatedDemand));
+  const fullLabel = hasCounts
+    ? `Auto-deliver: about ${forecastRange.expectedLanded} of ${forecastRange.estimatedDemand} kids`
+    : `HEARTH: ${zoneLabel}`;
+  const midLabel = hasCounts
+    ? `Auto: ~${forecastRange.expectedLanded}/${forecastRange.estimatedDemand} kids`
+    : zoneLabel;
+  const finalLabel =
+    ctx.measureText(fullLabel).width <= maxTextW
+      ? fullLabel
+      : ctx.measureText(midLabel).width <= maxTextW
+        ? midLabel
+        : zoneLabel;
 
   // 1px espresso drop shadow for crisp readability
   ctx.fillStyle = pal.outline;
@@ -5318,6 +6053,7 @@ export function drawCharacterPortrait(ctx, size = 64, palOrKey = null, profile =
   const traits = (profile && typeof profile.portrait === 'object' && profile.portrait) ? profile.portrait : (profile || {});
   const isMrsClaus = !isSanta && (Boolean(profile?.isMrsClaus) || profile?.id === 'mrs_claus' || profile?.name === 'Mrs. Claus');
   const era = Math.max(1, Math.min(4, Number(profile?.era ?? traits?.era ?? 1)));
+  const generation = Math.max(1, Math.min(4, Number(profile?.generation ?? traits?.generation ?? era)));
   const isSick = Boolean(profile?.sick || profile?.santaSick);
 
   const seed = hashStr(profile?.id || profile?.name || (isSanta ? 'santa' : isMrsClaus ? 'mrs_claus' : 'elf'));
@@ -5344,10 +6080,63 @@ export function drawCharacterPortrait(ctx, size = 64, palOrKey = null, profile =
   const frameBorder = Math.max(2, u);
   bevelBox(ctx, 0, 0, s, s, pal.woodDark, pal.gold, pal.outline, pal.outline, frameBorder);
 
-  // 16-Bit Pixel-Art Portrait Plates (Santa + 2x2 Elf Portrait Sheet) with procedural fallback
+  // 16-Bit Pixel-Art Portrait Plates (2x2 Santa Heirs Sheet + Mrs. Claus + 2x2 Elf Sheet) with procedural fallback
   const innerPad = frameBorder + 2;
   const innerSize = Math.max(8, s - innerPad * 2);
   if (isSanta) {
+    const santasSheet = getAsset('portrait_santas_sheet');
+    if (santasSheet) {
+      const quad = Math.max(0, Math.min(3, generation - 1));
+      const qCol = quad % 2;
+      const qRow = Math.floor(quad / 2);
+      const qw = Math.floor(santasSheet.naturalWidth / 2);
+      const qh = Math.floor(santasSheet.naturalHeight / 2);
+      // Inset ~3.5% inside each quadrant to crop cleanly past outer border (16px) and center pine divider (±12px)
+      const insetX = Math.max(4, Math.round(qw * 0.035));
+      const insetY = Math.max(4, Math.round(qh * 0.035));
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        santasSheet,
+        qCol * qw + insetX,
+        qRow * qh + insetY,
+        Math.max(1, qw - insetX * 2),
+        Math.max(1, qh - insetY * 2),
+        innerPad,
+        innerPad,
+        innerSize,
+        innerSize
+      );
+
+      // Cute Santa Sickness overlay (glowing red nose + pixel thermometer + pale shiver lines)
+      if (isSick) {
+        const cx0 = i(s * 0.5);
+        const cy0 = i(s * 0.52);
+        const pip = Math.max(2, Math.round(s / 24));
+        px(ctx, cx0 - pip, cy0, pip * 2, pip, pal.crimsonBright);
+        px(ctx, cx0 - pip, cy0, pip, Math.max(1, i(pip * 0.5)), pal.parchment);
+        px(ctx, cx0 + pip, cy0 + pip * 2, pip * 5, Math.max(3, pip), pal.outline);
+        px(ctx, cx0 + pip + 1, cy0 + pip * 2 + 1, pip * 4, Math.max(1, pip - 2), '#ffffff');
+        px(ctx, cx0 + pip * 4, cy0 + pip * 2 + 1, pip, Math.max(1, pip - 2), pal.crimsonBright);
+        const shTick = Math.floor(time * 8) % 2;
+        px(ctx, innerPad + 2 + shTick, cy0 - pip * 2, 2, pip * 3, pal.coldGlow);
+        px(ctx, s - innerPad - 4 - shTick, cy0 - pip * 2, 2, pip * 3, pal.coldGlow);
+      }
+
+      // Subtle generation badge pip in bottom-right corner inside the frame
+      const bSz = Math.max(8, Math.round(s * 0.18));
+      const bx = s - innerPad - bSz - 1;
+      const by = s - innerPad - bSz - 1;
+      const badgeFill =
+        generation === 1 ? pal.ember : generation === 2 ? pal.crimson : generation === 3 ? pal.gold : pal.coldGlow;
+      const badgeCore =
+        generation === 1 ? pal.gold : generation === 2 ? pal.parchment : generation === 3 ? pal.parchment : '#ffffff';
+      box(ctx, bx, by, bSz, bSz, badgeFill, pal.outline, 1);
+      px(ctx, bx + Math.max(2, i(bSz * 0.3)), by + Math.max(2, i(bSz * 0.3)), Math.max(2, i(bSz * 0.4)), Math.max(2, i(bSz * 0.4)), badgeCore);
+
+      ctx.restore();
+      return;
+    }
+
     const santaImg = getAsset('portrait_santa');
     if (santaImg) {
       drawCoverImage(ctx, santaImg, innerPad, innerPad, innerSize, innerSize, 0.35);
@@ -5383,7 +6172,14 @@ export function drawCharacterPortrait(ctx, size = 64, palOrKey = null, profile =
       ctx.restore();
       return;
     }
-  } else if (!isMrsClaus) {
+  } else if (isMrsClaus) {
+    const mrsImg = getAsset('portrait_mrs_claus');
+    if (mrsImg) {
+      drawCoverImage(ctx, mrsImg, innerPad, innerPad, innerSize, innerSize, 0.35);
+      ctx.restore();
+      return;
+    }
+  } else {
     const elfSheet = getAsset('portrait_elves_sheet');
     if (elfSheet) {
       const quad = seed % 4;

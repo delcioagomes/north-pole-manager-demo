@@ -14,6 +14,8 @@ const ASSET_MANIFEST = {
   rooftop_skyline: './assets/rooftop_skyline.png',
   world_map: './assets/world_map.png',
   portrait_santa: './assets/portrait_santa.png',
+  portrait_santas_sheet: './assets/portrait_santas_sheet.png',
+  portrait_mrs_claus: './assets/portrait_mrs_claus.png',
   portrait_elves_sheet: './assets/portrait_elves_sheet.png',
   portrait_kids_sheet: './assets/portrait_kids_sheet.png',
 };

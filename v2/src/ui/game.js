@@ -38,6 +38,7 @@ import {
   restSantaInQuarters,
   craftPresentRecipe,
   tradeResource,
+  mulberry32,
 } from '../sim/sim.js';
 
 import {
@@ -96,7 +97,7 @@ import {
   writeSaveSlot,
   createMenuController,
 } from './menu.js';
-import { createSnesInput } from './input.js';
+import { createSnesInput, formatPrompt, onInputDeviceChange } from './input.js';
 
 /* ============================================================================
  * FIXED 1280x720 HD CARTRIDGE SCALER
@@ -116,6 +117,49 @@ window.addEventListener('resize', resizeStage);
 window.addEventListener('orientationchange', resizeStage);
 window.addEventListener('DOMContentLoaded', resizeStage);
 resizeStage();
+
+/* ============================================================================
+ * CYCLE 16: REDUCED-MOTION ACCESSIBILITY PREFERENCE
+ * ========================================================================== */
+
+function syncReducedMotion() {
+  let pref = false;
+  try {
+    pref = localStorage.getItem('npm_v2_reduced_motion') === '1';
+  } catch {
+    pref = false;
+  }
+  document.body?.classList.toggle('reduced-motion', pref);
+  return pref;
+}
+
+function isReducedMotion() {
+  if (document.body?.classList.contains('reduced-motion')) return true;
+  try {
+    return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  } catch {
+    return false;
+  }
+}
+
+syncReducedMotion();
+
+document.addEventListener('click', (e) => {
+  const toggleBtn = e.target?.closest?.('#btn-toggle-reduced-motion');
+  if (!toggleBtn) return;
+  let nextVal = false;
+  try {
+    const cur = localStorage.getItem('npm_v2_reduced_motion') === '1';
+    nextVal = !cur;
+    localStorage.setItem('npm_v2_reduced_motion', nextVal ? '1' : '0');
+  } catch {
+    nextVal = !document.body?.classList.contains('reduced-motion');
+    document.body?.classList.toggle('reduced-motion', nextVal);
+  }
+  syncReducedMotion();
+  toggleBtn.setAttribute('aria-pressed', nextVal ? 'true' : 'false');
+  playClick();
+});
 
 /* ============================================================================
  * APP STATE & AUTOMATIC 4-AGE COLOR SCRIPT
@@ -261,6 +305,11 @@ const milestoneRightNameEl = document.getElementById('milestone-right-name');
 const milestoneEmblemEl = document.getElementById('milestone-emblem');
 const milestoneStoryEl = document.getElementById('milestone-story');
 const milestoneBlessingEl = document.getElementById('milestone-blessing');
+const milestoneWeddingChoicesEl = document.getElementById('milestone-wedding-choices');
+const btnWeddingCozy = document.getElementById('btn-wedding-cozy');
+const btnWeddingCozySub = document.getElementById('btn-wedding-cozy-sub');
+const btnWeddingFeast = document.getElementById('btn-wedding-feast');
+const btnWeddingFeastSub = document.getElementById('btn-wedding-feast-sub');
 const btnCloseMilestone = document.getElementById('btn-close-milestone');
 
 const toybenchCtrl = createToybenchController({
@@ -454,6 +503,43 @@ function esc(str) {
     .replace(/"/g, '&quot;');
 }
 
+function humanizePlainEnglish(str) {
+  return String(str ?? '')
+    .replace(/\bRest Fat\b/g, 'Rest Fatigue')
+    .replace(/\bFlight Fat\b/g, 'Flight Fatigue')
+    .replace(/\bFAT\b/g, 'Fatigue')
+    .replace(/\bFat\b/g, 'Fatigue')
+    .replace(/\bLtr Bel\b/g, 'Letter Belief')
+    .replace(/\bMor\b/g, 'Morale')
+    .replace(/\bBel\b/g, 'Belief')
+    .replace(/\bDeliv\b/g, 'Delivery')
+    .replace(/\bStam\b/g, 'Stamina')
+    .replace(/\bSpd\b/g, 'Speed');
+}
+
+function canQuickBarterFoodToWood(st) {
+  const food = Number(st?.resources?.food) || 0;
+  const used = Math.floor(Number(st?.bartersUsedThisYear) || 0);
+  return food >= 6 && used < 3;
+}
+
+function quickBarterBtnHtml(st) {
+  if (!canQuickBarterFoodToWood(st)) return '';
+  return `<button type="button" class="snes-btn snes-btn-sm quick-barter-btn" data-quick-barter="food_to_wood" title="Trade 6 Food for 4 Wood without switching tabs">Trade 6F → 4W</button>`;
+}
+
+function bindQuickBarterButtons(container) {
+  if (!container) return;
+  container.querySelectorAll('[data-quick-barter="food_to_wood"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playCoinClink();
+      commitState(tradeResource(app.state, 'food_to_wood'));
+      setBark(`Supply Barter: "${app.state.lastNotice || 'Traded 6 Food for 4 Wood!'}"`);
+      renderHub();
+    });
+  });
+}
+
 export function getActiveYearSteps(state) {
   if (!state || state.year <= 1) {
     return [
@@ -575,14 +661,59 @@ function openMilestoneModal(data) {
   if (milestoneEmblemEl) milestoneEmblemEl.textContent = data.emblem;
   if (milestoneStoryEl) milestoneStoryEl.textContent = data.story;
   if (milestoneBlessingEl) milestoneBlessingEl.textContent = data.blessing;
+
+  const hasChoices = Array.isArray(data.choices) && data.choices.length >= 2;
+  if (milestoneWeddingChoicesEl) {
+    milestoneWeddingChoicesEl.classList.toggle('hidden', !hasChoices);
+  }
+  if (btnCloseMilestone) {
+    btnCloseMilestone.classList.toggle('hidden', hasChoices);
+  }
+  if (hasChoices) {
+    const [optA, optB] = data.choices;
+    if (btnWeddingCozySub && optA?.sub) btnWeddingCozySub.textContent = optA.sub;
+    if (btnWeddingFeastSub && optB?.sub) btnWeddingFeastSub.textContent = optB.sub;
+    btnWeddingCozy?.classList.add('snes-focused');
+    btnWeddingFeast?.classList.remove('snes-focused');
+  }
+
   modalMilestone.classList.remove('hidden');
   playEraFanfare();
   drawLiveCanvases(app.elapsedSec);
 }
 
+function chooseMilestoneOption(choiceId, { force = false } = {}) {
+  if (!app.milestoneOpen || !app.milestoneData) return;
+  if (!force && performance.now() - app.milestoneOpenedAt < 350) return;
+  const choices = app.milestoneData.choices;
+  if (!Array.isArray(choices) || choices.length === 0) {
+    closeMilestoneModal({ force });
+    return;
+  }
+  const picked = choices.find((c) => c.id === choiceId) || choices[0];
+  if (picked && typeof picked.onPick === 'function') {
+    picked.onPick();
+  }
+  app.milestoneOpen = false;
+  app.milestoneData = null;
+  if (modalMilestone) modalMilestone.classList.add('hidden');
+  playSleighBell();
+  if (app.screen === 'hub' && app.state) {
+    renderHub();
+    checkMilestoneModal(app.state);
+  }
+}
+
 function closeMilestoneModal({ force = false } = {}) {
   if (!app.milestoneOpen) return;
   if (!force && performance.now() - app.milestoneOpenedAt < 350) return;
+  if (Array.isArray(app.milestoneData?.choices) && app.milestoneData.choices.length > 0) {
+    const defaultId = btnWeddingFeast?.classList.contains('snes-focused')
+      ? app.milestoneData.choices[1]?.id
+      : app.milestoneData.choices[0]?.id;
+    chooseMilestoneOption(defaultId, { force });
+    return;
+  }
   app.milestoneOpen = false;
   app.milestoneData = null;
   if (modalMilestone) modalMilestone.classList.add('hidden');
@@ -598,10 +729,22 @@ if (btnCloseMilestone) {
   });
 }
 
+if (btnWeddingCozy) {
+  btnWeddingCozy.addEventListener('click', () => {
+    chooseMilestoneOption('cozy_vows');
+  });
+}
+
+if (btnWeddingFeast) {
+  btnWeddingFeast.addEventListener('click', () => {
+    chooseMilestoneOption('village_feast');
+  });
+}
+
 function checkMilestoneModal(st) {
   if (!st || app.milestoneOpen) return;
 
-  // Year 3: Santa marries Mrs. Claus!
+  // Year 3: Santa marries Mrs. Claus! (Cycle 14: 2-choice emotional moment)
   if (st.mrsClaus && !st.milestoneShownY3) {
     st.milestoneShownY3 = true;
     autosaveActiveSlot();
@@ -610,17 +753,68 @@ function checkMilestoneModal(st) {
       st.santaName ||
       st.santa?.name ||
       'Original Santa';
+    const activeGen = Number(st.santa?.generation || 1);
+    const curFood = Math.max(0, Math.floor(Number(st.resources?.food) || 0));
+    const feastFoodCost = curFood >= 4 ? 4 : 0;
+
     openMilestoneModal({
       title: 'SANTA MARRIES MRS. CLAUS!',
       yearBadge: `YEAR ${st.year} · WEDDING`,
       leftName: activeSanta,
       rightName: 'MRS. CLAUS',
       emblem: '♥',
-      leftPortrait: { isSanta: true, profile: { era: st.era, santaSick: false } },
+      leftPortrait: { isSanta: true, profile: { era: st.era, generation: activeGen, santaSick: false } },
       rightPortrait: { isSanta: false, profile: { isMrsClaus: true, id: 'mrs_claus' } },
       story:
-        'Beneath the northern lights, Santa and Mrs. Claus exchange vows beside the hearth as the whole workshop raises warm mugs of cider. With her steady hand at the stove and kindness in every room, the North Pole finally feels like home.',
+        'Beneath the northern lights, Santa and Mrs. Claus exchange vows beside the hearth as the whole workshop raises warm mugs of cider. How will the North Pole celebrate their wedding night?',
       blessing: '+3 Food/yr Hearth Cooking · -30% Fatigue · Instant Soup Cure',
+      choices: [
+        {
+          id: 'cozy_vows',
+          sub: '-25 Fatigue · Cure Cold · +10 Elf Morale',
+          onPick: () => {
+            if (!app.state) return;
+            const next = {
+              ...app.state,
+              santaFatigue: Math.max(0, Math.round((Number(app.state.santaFatigue) || 0) - 25)),
+              santaSick: false,
+              helpers: (app.state.helpers || []).map((h) => ({
+                ...h,
+                morale: Math.min(100, Math.max(10, Math.round((Number(h.morale) || 0) + 10))),
+              })),
+              lastNotice: 'Warm vows by the hearth! Santa rested and the crew rejoiced.',
+            };
+            commitState(next);
+            setBark('Warm vows by the hearth! Santa rested and the crew rejoiced.');
+          },
+        },
+        {
+          id: 'village_feast',
+          sub: feastFoodCost > 0 ? 'Spend 4 Food · +8 Belief' : '0 Food (<4 in Pantry) · +8 Belief',
+          onPick: () => {
+            if (!app.state) return;
+            const foodNow = Math.max(0, Number(app.state.resources?.food) || 0);
+            const spend = foodNow >= 4 ? 4 : 0;
+            const nextFood = Math.max(0, foodNow - spend);
+            const next = {
+              ...app.state,
+              food: nextFood,
+              resources: {
+                ...(app.state.resources || {}),
+                food: nextFood,
+              },
+              economy: {
+                ...(app.state.economy || {}),
+                food: nextFood,
+              },
+              belief: Math.min(100, Math.round((Number(app.state.belief) || 0) + 8)),
+              lastNotice: 'The whole valley toasted Mrs. Claus (+8 Belief)!',
+            };
+            commitState(next);
+            setBark('The whole valley toasted Mrs. Claus (+8 Belief)!');
+          },
+        },
+      ],
     });
     return;
   }
@@ -636,8 +830,8 @@ function checkMilestoneModal(st) {
       leftName: 'ORIGINAL SANTA',
       rightName: st.santa.name || 'SANTA JR.',
       emblem: '❄→',
-      leftPortrait: { isSanta: true, profile: { era: 1, santaSick: false } },
-      rightPortrait: { isSanta: true, profile: { era: st.era, santaSick: false } },
+      leftPortrait: { isSanta: true, profile: { era: 1, generation: 1, santaSick: false } },
+      rightPortrait: { isSanta: true, profile: { era: st.era, generation: 2, santaSick: false } },
       story:
         'Original Santa hangs the heavy crimson coat by the hearth and presses the Snowflake Wax Stamp into Santa Jr.’s waiting hand. A new generation steps to the desk, ready to answer every child’s letter with heart.',
       blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
@@ -651,8 +845,8 @@ function checkMilestoneModal(st) {
       leftName: 'SANTA JR.',
       rightName: st.santa.name || 'NEPHEW NICHOLAS',
       emblem: '❄→',
-      leftPortrait: { isSanta: true, profile: { era: 2, santaSick: false } },
-      rightPortrait: { isSanta: true, profile: { era: st.era, santaSick: false } },
+      leftPortrait: { isSanta: true, profile: { era: 2, generation: 2, santaSick: false } },
+      rightPortrait: { isSanta: true, profile: { era: st.era, generation: 3, santaSick: false } },
       story:
         'Santa Jr. passes the Snowflake Wax Stamp and brass compass to Nephew Nicholas, Guildmaster of the Five Routes. Across winter seas and alpine ridges, the North Pole’s promise now spans the whole world.',
       blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
@@ -666,8 +860,8 @@ function checkMilestoneModal(st) {
       leftName: 'NEPHEW NICHOLAS',
       rightName: st.santa.name || 'CLARA CLAUS',
       emblem: '❄→',
-      leftPortrait: { isSanta: true, profile: { era: 3, santaSick: false } },
-      rightPortrait: { isSanta: true, profile: { era: st.era, santaSick: false } },
+      leftPortrait: { isSanta: true, profile: { era: 3, generation: 3, santaSick: false } },
+      rightPortrait: { isSanta: true, profile: { era: st.era, generation: 4, santaSick: false } },
       story:
         'Nephew Nicholas hands the Snowflake Wax Stamp and starlight coat to Clara Claus, Guardian of the Modern Hearth. Even beneath bright mall lights, she vows that handmade wonder will never go dark.',
       blessing: `${st.santa.name} (${st.santa.title}) · ${st.santa.bonusDesc}`,
@@ -866,6 +1060,16 @@ function renderAlmanacBar(st) {
   });
 }
 
+function getHqFooterHintText() {
+  const nav = formatPrompt('nav');
+  const walk = nav === '[↑/↓]' ? '[ARROWS]' : nav;
+  const select = formatPrompt('confirm');
+  const l = formatPrompt('l');
+  const r = formatPrompt('r');
+  const stage = `[${l.slice(1, -1)}/${r.slice(1, -1)}]`;
+  return `${walk} Walk · ${select} Select · ${stage} Stage`;
+}
+
 function renderHubFooter(st) {
   const steps = getInteractiveSteps(st);
   const idx = steps.findIndex((s) => s.id === app.activeStepId);
@@ -882,7 +1086,7 @@ function renderHubFooter(st) {
     </div>
     <div class="footer-center-wrap">
       <div id="footer-bark-ribbon" class="footer-bark-ribbon">${esc(app.bark)}</div>
-      <div class="footer-snes-legend">[D-PAD] Walk · [A] Select · [L/R] Stage</div>
+      <div class="footer-snes-legend">${esc(getHqFooterHintText())}</div>
     </div>
     <div class="footer-nav-group">
       ${
@@ -953,10 +1157,15 @@ function resetHqCamera() {
 }
 
 function triggerHqShake(amp = 5, duration = 0.18) {
+  if (isReducedMotion()) {
+    app.hqShake = { timer: 0, duration: 0, amp: 0 };
+    return;
+  }
   app.hqShake = { timer: duration, duration, amp };
 }
 
 function spawnHqBurst(row, col, kind = 'excavate', count = 14) {
+  if (isReducedMotion()) return;
   const paletteKeys =
     kind === 'excavate'
       ? ['hearthBrick', 'woodMid', 'parchmentShade', 'coldGlow', 'gold']
@@ -1362,7 +1571,7 @@ function patchSantaCard(st) {
         <button id="btn-feed-santa" type="button" class="snes-btn btn-feed-snack" ${canFeed ? '' : 'disabled'}>FEED 2F</button>
       </div>
       <div class="santa-bar-row">
-        <span class="santa-bar-lbl">TIRED</span>
+        <span class="santa-bar-lbl">Fatigue</span>
         <div class="fatigue-track santa-bar-track">
           <div class="fatigue-fill ${fatigue >= 70 ? 'is-hot' : ''}" style="width:${fatigue}%;"></div>
         </div>
@@ -1379,7 +1588,7 @@ function patchSantaCard(st) {
       ctx,
       68,
       app.activePaletteKey,
-      { era: st.era, santaSick: Boolean(st.santaSick) },
+      { era: st.era, generation: Number(st.santa?.generation || 1), santaSick: Boolean(st.santaSick) },
       true,
       app.elapsedSec
     );
@@ -1508,12 +1717,13 @@ function patchRoomTab(body, st) {
         <div class="drawer-card-body">
           <p class="drawer-note">Solid ice-bound rock ready for excavation. Clear this cavern to build a new HQ facility.</p>
           <button id="btn-excavate-slot" type="button" class="wax-btn wax-btn-gold drawer-full-btn" ${canAfford ? '' : 'disabled'}>
-            EXCAVATE ROCK (${cost} WOOD)
+            ${canAfford ? `EXCAVATE ROCK (${cost} WOOD)` : `NEED WOOD (${cost}W)`}
           </button>
-          ${!canAfford ? `<div class="drawer-warn">Need ${cost} WOOD (Have ${st.resources.materials}).</div>` : ''}
+          ${!canAfford ? `<div class="drawer-warn">Need ${cost} Wood (Have ${st.resources.materials}). ${quickBarterBtnHtml(st)}</div>` : ''}
         </div>
       </div>
     `;
+    bindQuickBarterButtons(body);
     const btn = body.querySelector('#btn-excavate-slot');
     if (btn && canAfford) {
       btn.addEventListener('click', () => {
@@ -1543,16 +1753,38 @@ function patchRoomTab(body, st) {
       )
       .join('');
 
+    const builtRoomTypes = new Set();
+    (st.hq?.grid || []).forEach((gRow) => {
+      (gRow || []).forEach((gCell) => {
+        if (gCell && gCell.status === 'built' && gCell.type) {
+          builtRoomTypes.add(gCell.type);
+        }
+      });
+    });
+
+    const ERA1_STARTER_ORDER = ['workshop', 'dormitory', 'quarters', 'kitchen', 'stables', 'sleigh_bay'];
     const sackNow = getEffectiveSleighSack(st);
-    const buildable = Object.values(HQ_ROOM_TYPES).filter((r) => r.buildable);
+    const rawBuildable = Object.values(HQ_ROOM_TYPES).filter((r) => r.buildable);
+    const buildable =
+      st.era === 1
+        ? [...rawBuildable].sort((a, b) => {
+            const ia = ERA1_STARTER_ORDER.indexOf(a.id);
+            const ib = ERA1_STARTER_ORDER.indexOf(b.id);
+            const pa = ia === -1 ? ERA1_STARTER_ORDER.length : ia;
+            const pb = ib === -1 ? ERA1_STARTER_ORDER.length : ib;
+            return pa - pb;
+          })
+        : rawBuildable;
+
     const rowsHtml = buildable
       .map((r) => {
         const eraLocked = st.era < (r.minEra || 1);
         const scaledCost = Math.max(1, Math.round((r.costMaterials || 5) * sizeDef.costMult));
         const metalCost = st.era >= 3 && (r.metalCostAge3 || 0) > 0 ? r.metalCostAge3 : 0;
+        const needWood = !eraLocked && st.resources.materials < scaledCost;
         const canAfford =
           !eraLocked &&
-          st.resources.materials >= scaledCost &&
+          !needWood &&
           (metalCost === 0 || (st.economy?.metal || 0) >= metalCost);
         const adjPreview = previewBuildAdjacency(st, row, col, r.id);
         const adjBadge =
@@ -1561,21 +1793,30 @@ function patchRoomTab(body, st) {
             : '';
         const isFirstCraftRoom = !sackNow.hasCraftRoom && (r.id === 'workshop' || r.id === 'packaging');
         const beforeFx = isFirstCraftRoom ? '40% Camp' : 'None';
-        const afterFx = getRoomEffectSummary(r.id, 1, selectedSize);
+        const afterFx = humanizePlainEnglish(getRoomEffectSummary(r.id, 1, selectedSize));
         const fxPreview = afterFx
           ? `<div class="drawer-note">${esc(beforeFx)} → <strong>${esc(afterFx)}</strong></div>`
           : '';
         const costTag = metalCost > 0 ? `${scaledCost}W+${metalCost}M` : `${scaledCost}W`;
+        const isRecommended =
+          st.era === 1 &&
+          (r.id === 'workshop' || r.id === 'dormitory') &&
+          !builtRoomTypes.has(r.id);
+        const recTag = isRecommended ? '<span class="recommended-tag">RECOMMENDED</span>' : '';
+        const inlineBarter = needWood ? quickBarterBtnHtml(st) : '';
         return `
           <div class="build-room-row">
             <div class="build-room-info">
-              <div class="build-room-name">${esc(r.shortName)} ${eraLocked ? `<span class="drawer-lock-tag">AGE ${r.minEra}</span>` : ''}</div>
+              <div class="build-room-name">${esc(r.shortName)} ${recTag} ${eraLocked ? `<span class="drawer-lock-tag">AGE ${r.minEra}</span>` : ''}</div>
               ${fxPreview}
               ${adjBadge}
             </div>
-            <button type="button" class="snes-btn snes-btn-sm ${canAfford ? 'snes-btn-pine' : ''}" data-build-room="${esc(r.id)}" ${canAfford ? '' : 'disabled'}>
-              ${eraLocked ? 'LOCKED' : `BUILD (${costTag})`}
-            </button>
+            <div class="btn-with-barter">
+              <button type="button" class="snes-btn snes-btn-sm ${canAfford ? 'snes-btn-pine' : ''}" data-build-room="${esc(r.id)}" ${canAfford ? '' : 'disabled'}>
+                ${eraLocked ? 'LOCKED' : needWood ? `NEED WOOD (${costTag})` : `BUILD (${costTag})`}
+              </button>
+              ${inlineBarter}
+            </div>
           </div>
         `;
       })
@@ -1590,6 +1831,8 @@ function patchRoomTab(body, st) {
         <div class="build-room-list">${rowsHtml}</div>
       </div>
     `;
+
+    bindQuickBarterButtons(body);
 
     body.querySelectorAll('[data-build-size]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1669,8 +1912,8 @@ function patchRoomTab(body, st) {
     }
   }
 
-  const nowFx = !isLift ? getRoomEffectSummary(cell.type, lvl, curSize) : '';
-  const nextLvlFx = canUpgrade ? getRoomEffectSummary(cell.type, lvl + 1, curSize) : '';
+  const nowFx = !isLift ? humanizePlainEnglish(getRoomEffectSummary(cell.type, lvl, curSize)) : '';
+  const nextLvlFx = canUpgrade ? humanizePlainEnglish(getRoomEffectSummary(cell.type, lvl + 1, curSize)) : '';
 
   let resizeConvertHtml = '';
   if (!isLift) {
@@ -1684,7 +1927,7 @@ function patchRoomTab(body, st) {
         const newCost = Math.max(1, Math.round(baseCost * HQ_ROOM_SIZES[sz].costMult));
         const diff = newCost - oldCost;
         const canAffordSz = diff <= 0 || st.resources.materials >= diff;
-        const targetFx = getRoomEffectSummary(cell.type, lvl, sz);
+        const targetFx = humanizePlainEnglish(getRoomEffectSummary(cell.type, lvl, sz));
         if (!isCur && targetFx) {
           sizePreviewParts.push(`${lbl}: ${nowFx} → ${targetFx}`);
         }
@@ -1751,19 +1994,23 @@ function patchRoomTab(body, st) {
     `;
   }
 
+  const upgBarterHtml = canUpgrade && !affordUpg ? quickBarterBtnHtml(st) : '';
   body.innerHTML = `
     <div class="parchment-panel drawer-card drawer-card-fill">
       <div class="panel-heading">${esc(roomDef.shortName.toUpperCase())} · ${isLift ? (st.hasElevator ? 'ELEVATOR' : 'STAIRS') : `LV.${lvl}/${maxLvl} · ${curSizeShort}`}</div>
-      <div class="drawer-card-body drawer-card-scroll">
+      <div class="drawer-card-body drawer-card-scroll room-manage-list">
         <div class="drawer-note">${esc(roomDef.desc)}</div>
         ${nowFx ? `<div class="adj-active-pill">NOW: ${esc(nowFx)}</div>` : ''}
         ${adjHtml}
         ${liftUpgradeHtml}
         ${
           canUpgrade
-            ? `<button id="btn-upgrade-room" type="button" class="snes-btn snes-btn-primary snes-btn-sm drawer-full-btn" ${affordUpg ? '' : 'disabled'}>
-                UPGRADE TO LV.${lvl + 1} (${upgCost}W)
-              </button>
+            ? `<div class="btn-with-barter" style="justify-content:space-between;">
+                <button id="btn-upgrade-room" type="button" class="snes-btn snes-btn-primary snes-btn-sm ${upgBarterHtml ? '' : 'drawer-full-btn'}" ${affordUpg ? '' : 'disabled'}>
+                  ${affordUpg ? `UPGRADE TO LV.${lvl + 1} (${upgCost}W)` : `NEED WOOD (${upgCost}W)`}
+                </button>
+                ${upgBarterHtml}
+              </div>
               <div class="drawer-note"><strong>LV.${lvl} → LV.${lvl + 1}:</strong> ${esc(nowFx)} → <strong>${esc(nextLvlFx)}</strong></div>`
             : !isLift
               ? `<div class="adj-active-pill">MAX LEVEL REACHED ✓</div>`
@@ -1775,6 +2022,8 @@ function patchRoomTab(body, st) {
       </div>
     </div>
   `;
+
+  bindQuickBarterButtons(body);
 
   const elevBtn = body.querySelector('#btn-upgrade-elevator');
   if (elevBtn && !elevBtn.disabled) {
@@ -1901,7 +2150,7 @@ function patchElvesTab(body, st) {
             </div>
           </div>
           <div class="xcom-elf-fatigue">
-            <span>${exhausted ? '<strong class="exhausted-tag">EXHAUSTED</strong>' : `TIRED ${fatigue}%`}</span>
+            <span>${exhausted ? '<strong class="exhausted-tag">EXHAUSTED</strong>' : `Fatigue ${fatigue}%`}</span>
             <div class="fatigue-track fatigue-track-inline">
               <div class="fatigue-fill ${exhausted ? 'is-hot' : ''}" style="width:${fatigue}%;"></div>
             </div>
@@ -2084,6 +2333,8 @@ function drawElfDrawerPortraits(time, pal) {
 function patchToysTab(body, st) {
   const stock = st.stock || { wood: 0, cloth: 0, gears: 0, magic: 0 };
   const unifiedWood = Number(st.resources?.materials) || 0;
+  const tokensUsed = Math.max(0, Math.floor(Number(st.hearthTokensThisYear) || 0));
+  const recipeBeliefUsed = Math.max(0, Number(st.recipeBeliefThisYear) || 0);
   const hasRdLab = (st.hq?.grid || []).some((row) =>
     row.some((c) => c && c.status === 'built' && c.type === 'rd_lab')
   );
@@ -2091,39 +2342,65 @@ function patchToysTab(body, st) {
 
   const recipeCards = PRESENT_RECIPES.map((rec) => {
     const locked = rec.era > maxEra;
+    const isToken = rec.id === 'carved_totem';
+    const tokenCapped = isToken && tokensUsed >= 4;
     const costEntries = Object.entries(rec.cost);
     const hasStock = costEntries.every(([k, qty]) =>
       k === 'wood' ? unifiedWood >= qty : (Number(stock[k]) || 0) >= qty
     );
-    const metalNeed = st.era >= 3 && (rec.economyCost?.metal || 0) > 0 ? rec.economyCost.metal : 0;
-    const plasticNeed = st.era >= 4 && (rec.economyCost?.plastics || 0) > 0 ? rec.economyCost.plastics : 0;
+    const rawMetalCost = rec.economyCost?.metal || 0;
+    const rawPlasticCost = rec.economyCost?.plastics || 0;
+    const metalNeed = st.era >= 3 && rawMetalCost > 0 ? rawMetalCost : 0;
+    const plasticNeed = st.era >= 4 && rawPlasticCost > 0 ? rawPlasticCost : 0;
     const hasEcon =
       (metalNeed === 0 || (Number(st.economy?.metal) || 0) >= metalNeed) &&
       (plasticNeed === 0 || (Number(st.economy?.plastics) || 0) >= plasticNeed);
-    const canCraft = !locked && hasStock && hasEcon;
+    const canCraft = !locked && !tokenCapped && hasStock && hasEcon;
     const STOCK_LABELS = { wood: 'Wood', cloth: 'Cloth', gears: 'Gears', magic: 'Magic' };
-    const costParts = costEntries.map(
-      ([k, qty]) => `${qty} ${STOCK_LABELS[k] || (k.slice(0, 1).toUpperCase() + k.slice(1))}`
+    const costHtmlParts = costEntries.map(([k, qty]) =>
+      esc(`${qty} ${STOCK_LABELS[k] || (k.slice(0, 1).toUpperCase() + k.slice(1))}`)
     );
-    if (metalNeed > 0) costParts.push(`${metalNeed} Metal`);
-    if (plasticNeed > 0) costParts.push(`${plasticNeed} Plastics`);
-    const costText = costParts.join(' + ');
+    if (metalNeed > 0) {
+      costHtmlParts.push(`<strong>${metalNeed} Metal</strong>`);
+    }
+    if (plasticNeed > 0) {
+      costHtmlParts.push(`<strong>${plasticNeed} Plastics</strong>`);
+    }
+    const futureNotes = [];
+    if (st.era < 3 && rawMetalCost > 0) {
+      futureNotes.push(`(Era 3: +${rawMetalCost} Metal)`);
+    }
+    if (st.era < 4 && rawPlasticCost > 0) {
+      futureNotes.push(`(Era 4: +${rawPlasticCost} Plastics)`);
+    }
+    const futureCostHtml =
+      futureNotes.length > 0
+        ? ` <span class="recipe-future-cost">${esc(futureNotes.join(' '))}</span>`
+        : '';
+    const costHtml = costHtmlParts.join(' + ') + futureCostHtml;
 
     const bonusParts = [`+${rec.gifts} Gift`];
+    if (rec.beliefBonus > 0) {
+      bonusParts.push(`+${rec.beliefBonus} Belief${recipeBeliefUsed >= 3 ? ' (cap)' : ''}`);
+    }
     if (rec.beliefWarmth > 0) bonusParts.push(`+${Math.round(rec.beliefWarmth * 100)}% Warmth`);
-    else if (rec.beliefBonus > 0) bonusParts.push(`+${rec.beliefBonus} Belief`);
     if (rec.cheerBonus > 0) bonusParts.push(`+${rec.cheerBonus}% Cheer`);
     if (rec.mallReduction > 0) bonusParts.push(`-${rec.mallReduction}% Mall`);
+    const displayRecName = isToken ? 'Hearth Token' : rec.name;
+    const tokenCounter = isToken ? ` (${tokensUsed}/4)` : '';
+    const tokenMetaHtml = isToken
+      ? ` <span class="recipe-future-cost">· ${tokensUsed} / 4 crafted this year</span>`
+      : '';
 
     return `
       <div class="parchment-panel recipe-card">
         <div class="recipe-head">
-          <span class="recipe-name">${esc(rec.name)}</span>
+          <span class="recipe-name">${esc(displayRecName)}${esc(tokenCounter)}</span>
           <button type="button" class="snes-btn snes-btn-sm ${canCraft ? 'snes-btn-pine' : ''}" data-craft-recipe="${esc(rec.id)}" ${canCraft ? '' : 'disabled'}>
-            ${locked ? `AGE ${rec.era}` : 'CRAFT'}
+            ${locked ? `AGE ${rec.era}` : tokenCapped ? '4/4' : 'CRAFT'}
           </button>
         </div>
-        <div class="recipe-cost">${esc(costText)} → <strong>${esc(bonusParts.join(' · '))}</strong></div>
+        <div class="recipe-cost">${costHtml} → <strong>${esc(bonusParts.join(' · '))}</strong>${tokenMetaHtml}</div>
       </div>
     `;
   }).join('');
@@ -2160,7 +2437,7 @@ function patchToysTab(body, st) {
 
   body.innerHTML = `
     <div class="craft-stock-panel wood-panel">
-      <div class="craft-stock-title">CRAFT STOCK</div>
+      <div class="craft-stock-title">CRAFT STOCK · RECIPE BELIEF: ${recipeBeliefUsed} / +3 THIS YEAR</div>
       <div class="stock-pill-bar">
         <span>WOOD <strong>${unifiedWood}</strong></span>
         <span>CLOTH <strong>${stock.cloth || 0}</strong></span>
@@ -2214,9 +2491,9 @@ const DELIVERY_MODE_SUBLABELS = {
 };
 
 const SLEIGH_TUNE_SUBLABELS = {
-  balanced: 'Steady Flight',
-  swift: '+Speed · Wider Drop',
-  heavy: '+25% Cap · Slower',
+  balanced: 'Normal Timing',
+  swift: 'Hard Timing · +Speed',
+  heavy: 'Easy Timing · +25% Cap',
 };
 
 function patchSleighRoutePanel(rightSlot, st) {
@@ -2300,7 +2577,7 @@ function patchSleighRoutePanel(rightSlot, st) {
 
 const DELIVER_MODE_SUBS = {
   solo: 'Max Magic',
-  split: 'Fast · -Bel',
+  split: 'Fast · -Belief',
 };
 
 const DELIVER_TUNE_SUBS = {
@@ -2359,7 +2636,7 @@ function patchDeliverPanel(rightSlot, st) {
       <div>
         <div class="panel-heading deliver-panel-heading">CHRISTMAS EVE DEPARTURE</div>
         <div class="launch-summary">
-          <span>SACK: <strong>${total} GIFTS</strong> (${stored}S + ${crafted}C)</span>
+          <span>SACK: <strong>${total} GIFTS</strong> (${stored} Stored + ${crafted} Crafted)</span>
           ${warnText}
         </div>
       </div>
@@ -2371,7 +2648,7 @@ function patchDeliverPanel(rightSlot, st) {
         </button>
         <button id="btn-launch-sim" class="wax-btn wax-btn-pine" type="button">
           AUTO-DELIVER (3s BALLPARK)
-          <span class="btn-sub">SAFE ~72% BALLPARK · ZERO DROP RISK</span>
+          <span class="btn-sub">AUTO ~72% BALLPARK · VARIABLE YIELD</span>
         </button>
       </div>
     </div>
@@ -2394,21 +2671,43 @@ function patchDeliverPanel(rightSlot, st) {
     });
   }
 
+  const unreadPenalty = unread * 5;
   const manualBtn = document.getElementById('btn-launch-manual');
-  if (manualBtn) {
-    manualBtn.classList.add('snes-focused');
-    manualBtn.addEventListener('click', () => {
-      unlockAudio();
-      playSleighBell();
-      climaxCtrl.startManual();
-    });
-  }
+  const simBtn = document.getElementById('btn-launch-sim');
+  let pendingLaunchMode = null;
 
-  document.getElementById('btn-launch-sim').addEventListener('click', () => {
+  function requestLaunch(mode) {
+    if (st.unlocks?.desk && unread > 0 && pendingLaunchMode !== mode) {
+      pendingLaunchMode = mode;
+      playClick();
+      const warnEl = rightSlot.querySelector('.launch-summary span:last-child');
+      if (warnEl) {
+        warnEl.innerHTML = `<strong style="color:var(--npm-crimson-bright);">${unread} children are still waiting. Launch anyway? (-${unreadPenalty} Belief)</strong>`;
+      }
+      if (mode === 'manual' && manualBtn) {
+        manualBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">CLICK AGAIN TO FLY WITH ${unread} UNREAD</span>`;
+      }
+      if (mode === 'sim' && simBtn) {
+        simBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">CLICK AGAIN FOR AUTO-DELIVER</span>`;
+      }
+      setBark(`${unread} children are still waiting. Click again to launch anyway (-${unreadPenalty} Belief).`);
+      return;
+    }
+    pendingLaunchMode = null;
     unlockAudio();
     playSleighBell();
-    climaxCtrl.startSimulate();
-  });
+    if (mode === 'manual') climaxCtrl.startManual();
+    else climaxCtrl.startSimulate();
+  }
+
+  if (manualBtn) {
+    manualBtn.classList.add('snes-focused');
+    manualBtn.addEventListener('click', () => requestLaunch('manual'));
+  }
+
+  if (simBtn) {
+    simBtn.addEventListener('click', () => requestLaunch('sim'));
+  }
 }
 
 /* --- VIEW: LETTERS & JUDGE (CONTROL YOURSELF vs. SIMULATE / DELEGATE) --- */
@@ -2471,13 +2770,18 @@ function mountOrPatchDeskStage(st) {
     .join('');
 
   const queueSlot = document.getElementById('desk-queue-slot');
+  const hasMailroom = (st.hq?.grid || []).some((row) =>
+    row.some((c) => c && c.status === 'built' && (c.roomId === 'mailroom' || c.type === 'mailroom'))
+  );
+  const clerkAcc = hasMailroom ? 0.90 : 0.75;
+
   queueSlot.innerHTML = `
     <div class="panel-heading">WINTER MAILBAG (${letters.length})</div>
     ${queueHtml}
     <div class="desk-delegate-box">
-      <div style="font-weight:700; color:var(--npm-gold);">CONTROL OR DELEGATE</div>
+      <div style="font-weight:700; color:var(--npm-gold);">CONTROL OR DELEGATE (${Math.round(clerkAcc * 100)}% CLERKS)</div>
       <button id="btn-delegate-letters" class="snes-btn snes-btn-pine snes-btn-sm" type="button" ${unreadCount === 0 ? 'disabled' : ''}>
-        ${unreadCount > 0 ? `SIMULATE / DELEGATE (${unreadCount})` : 'ALL LETTERS STAMPED'}
+        ${unreadCount > 0 ? `DELEGATE (${Math.round(clerkAcc * 100)}% ACC · ${unreadCount})` : 'ALL LETTERS STAMPED'}
       </button>
     </div>
   `;
@@ -2508,15 +2812,20 @@ function mountOrPatchDeskStage(st) {
       let nextSt = app.state;
       const unreadLetters = (nextSt?.letters || []).filter((l) => !l.verdict);
       let count = 0;
+      let idx = 0;
       for (const l of unreadLetters) {
-        // Clerks stamp based on sensible intuition (heirloom nice, clear mischief coal, else nice)
-        const clerkVerdict = l.trueAlignment === 'naughty' ? 'coal' : 'nice';
+        // Fallible clerks: 75% accurate without Mailroom, 90% accurate with Mailroom (Fix 3)
+        const honest = l.trueAlignment === 'naughty' ? 'coal' : 'nice';
+        const clerkRng = mulberry32(((nextSt.seed || 1225) ^ ((nextSt.year || 1) * 1337) ^ (idx * 97 + 19)) >>> 0);
+        const isCorrect = clerkRng() < clerkAcc;
+        const clerkVerdict = isCorrect ? honest : (honest === 'nice' ? 'coal' : 'nice');
         nextSt = stampLetter(nextSt, l.instanceId || l.id, clerkVerdict);
         count += 1;
+        idx += 1;
       }
       app.stampAnim = null;
       commitState(nextSt);
-      setBark(`Marta: "Clerks sealed ${count} remaining letter${count === 1 ? '' : 's'} — mailbag ready!"`);
+      setBark(`Marta: "Clerks sealed ${count} remaining letter${count === 1 ? '' : 's'} (~${Math.round(clerkAcc * 100)}% accuracy${hasMailroom ? ' · Mailroom boost' : ''})."`);
       renderHub();
     });
   }
@@ -2753,7 +3062,7 @@ function mountOrPatchUpgradesStage(st) {
             </div>
           </div>
           <footer class="split-card-footer">
-            <span>${owned ? 'ACTIVE' : canAfford ? 'READY' : 'NEED WOOD'}</span>
+            <span class="upgrade-footer-status">${owned ? 'ACTIVE' : canAfford ? 'READY' : `NEED WOOD ${quickBarterBtnHtml(st)}`}</span>
             <button type="button"
               class="snes-btn snes-btn-sm ${owned ? 'snes-btn-pine' : canAfford ? 'snes-btn-primary' : ''}"
               data-buy-upgrade="${esc(u.id)}"
@@ -2812,6 +3121,8 @@ function mountOrPatchUpgradesStage(st) {
       renderHub();
     });
   }
+
+  bindQuickBarterButtons(hubMain);
 
   hubMain.querySelectorAll('[data-buy-upgrade]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -3019,7 +3330,16 @@ function handleSnesAction(action, meta) {
 
   // 3. Global Cancel / Back closes open modals first (otherwise falls through to stage handlers!)
   if (app.milestoneOpen) {
-    if (action === 'confirm' || action === 'start' || action === 'cancel') {
+    const hasChoices = Array.isArray(app.milestoneData?.choices) && app.milestoneData.choices.length >= 2;
+    if (hasChoices && (action === 'left' || action === 'right')) {
+      prevent();
+      playClick();
+      const pickRight = action === 'right';
+      btnWeddingCozy?.classList.toggle('snes-focused', !pickRight);
+      btnWeddingFeast?.classList.toggle('snes-focused', pickRight);
+      return;
+    }
+    if (action === 'confirm' || action === 'start' || (!hasChoices && action === 'cancel')) {
       prevent();
       closeMilestoneModal();
     }
@@ -3402,6 +3722,12 @@ function handleSnesAction(action, meta) {
 }
 
 createSnesInput(handleSnesAction);
+onInputDeviceChange(() => {
+  const legendEl = hubFooter?.querySelector('.footer-snes-legend');
+  if (legendEl) {
+    legendEl.textContent = getHqFooterHintText();
+  }
+});
 
 // Companion keyboard shortcuts for Space (Title / Toybench / Chimney Drop) and Desk [N]/[C]
 window.addEventListener('keydown', (e) => {
@@ -3418,10 +3744,23 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (app.milestoneOpen && e.code === 'Space') {
-    e.preventDefault();
-    closeMilestoneModal();
-    return;
+  if (app.milestoneOpen) {
+    const hasChoices = Array.isArray(app.milestoneData?.choices) && app.milestoneData.choices.length >= 2;
+    if (hasChoices && e.code === 'Digit1') {
+      e.preventDefault();
+      chooseMilestoneOption(app.milestoneData.choices[0].id);
+      return;
+    }
+    if (hasChoices && e.code === 'Digit2') {
+      e.preventDefault();
+      chooseMilestoneOption(app.milestoneData.choices[1].id);
+      return;
+    }
+    if (e.code === 'Space') {
+      e.preventDefault();
+      closeMilestoneModal();
+      return;
+    }
   }
 
   if (toybenchCtrl.isOpen() && e.code === 'Space') {
@@ -3506,7 +3845,14 @@ function drawLiveCanvases(time) {
         { x: 0, y: 0, w: liveHearthStripCanvas.width, h: liveHearthStripCanvas.height },
         pal,
         st.belief,
-        { min: fMinPct, max: fMaxPct },
+        {
+          min: fMinPct,
+          max: fMaxPct,
+          minRatio: f.minRatio,
+          maxRatio: f.maxRatio,
+          expectedLanded: f.expectedLanded,
+          estimatedDemand: f.estimatedDemand,
+        },
         time
       );
     }
@@ -3517,7 +3863,7 @@ function drawLiveCanvases(time) {
         const adj = getHqAdjacencyBonuses(st);
         let hqShakeX = 0;
         let hqShakeY = 0;
-        if (app.hqShake && app.hqShake.timer > 0) {
+        if (!isReducedMotion() && app.hqShake && app.hqShake.timer > 0) {
           const frac = app.hqShake.timer / (app.hqShake.duration || 0.18);
           const mag = (app.hqShake.amp || 5) * frac;
           hqShakeX = Math.round(Math.sin(time * 92) * mag);
@@ -3543,7 +3889,7 @@ function drawLiveCanvases(time) {
           sCtx,
           liveSantaCardCanvas.width,
           pal,
-          { era: st.era, santaSick: Boolean(st.santaSick) },
+          { era: st.era, generation: Number(st.santa?.generation || 1), santaSick: Boolean(st.santaSick) },
           true,
           time
         );
@@ -3628,6 +3974,28 @@ function tick(nowMs) {
 
   drawLiveCanvases(app.elapsedSec);
   requestAnimationFrame(tick);
+}
+
+// Cycle 2 (F3): Phone Portrait Rotate Banner dismiss handler
+const rotateBannerEl = document.getElementById('rotate-banner');
+const btnDismissRotate = document.getElementById('btn-dismiss-rotate');
+if (rotateBannerEl && btnDismissRotate) {
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('npm_rotate_dismissed') === '1') {
+      rotateBannerEl.classList.add('is-dismissed');
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+  btnDismissRotate.addEventListener('click', () => {
+    playClick();
+    rotateBannerEl.classList.add('is-dismissed');
+    try {
+      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('npm_rotate_dismissed', '1');
+    } catch {
+      // Ignore storage restrictions
+    }
+  });
 }
 
 requestAnimationFrame(tick);

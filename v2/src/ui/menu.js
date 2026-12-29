@@ -36,9 +36,16 @@ import {
   playSleighBell,
 } from '../audio/sfx.js';
 
+import {
+  formatPrompt,
+  onInputDeviceChange,
+  registerInputInterceptor,
+} from './input.js';
+
 const SETTINGS_KEY = 'npm_v2_settings';
 const DAWN_CLEARED_KEY = 'npm_v2_dawn_cleared';
 export const SLOT_KEYS = ['npm_v2_slot_1', 'npm_v2_slot_2', 'npm_v2_slot_3'];
+export const SLOT_META_KEY = 'npm_v2_slot_meta';
 
 export const MENU_DIFFICULTY_CARDS = [
   {
@@ -113,6 +120,34 @@ export function saveSettings(s) {
   }
 }
 
+function readSlotMetaMap() {
+  try {
+    const raw = localStorage.getItem(SLOT_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSlotMetaMap(meta) {
+  try {
+    localStorage.setItem(SLOT_META_KEY, JSON.stringify(meta));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readSaveSlotMeta(slotIndex) {
+  const meta = readSlotMetaMap();
+  const entry = meta[String(slotIndex)];
+  if (!entry || typeof entry !== 'object') return null;
+  const savedAt = Number(entry.savedAt);
+  if (!Number.isFinite(savedAt) || savedAt <= 0) return null;
+  return { savedAt };
+}
+
 export function readSaveSlot(slotIndex) {
   try {
     const raw = localStorage.getItem(SLOT_KEYS[slotIndex]);
@@ -126,6 +161,9 @@ export function readSaveSlot(slotIndex) {
 export function writeSaveSlot(slotIndex, state) {
   try {
     localStorage.setItem(SLOT_KEYS[slotIndex], serializeState(state));
+    const meta = readSlotMetaMap();
+    meta[String(slotIndex)] = { savedAt: Date.now() };
+    writeSlotMetaMap(meta);
     return true;
   } catch {
     return false;
@@ -135,6 +173,11 @@ export function writeSaveSlot(slotIndex, state) {
 export function deleteSaveSlot(slotIndex) {
   try {
     localStorage.removeItem(SLOT_KEYS[slotIndex]);
+    const meta = readSlotMetaMap();
+    if (Object.prototype.hasOwnProperty.call(meta, String(slotIndex))) {
+      delete meta[String(slotIndex)];
+      writeSlotMetaMap(meta);
+    }
   } catch {
     // Ignore
   }
@@ -195,6 +238,12 @@ export function createMenuController({
   let menuTab = 'campaign'; // 'campaign' | 'create_santa' | 'saves' | 'options'
   let campaignFocusMode = 'continue'; // 'continue' | 'cards'
   let overwriteChooserOpen = false;
+  let overwriteChooserCursor = 0; // 0..2 = slots, 3 = CANCEL
+  let savesCursorSlot = 0; // 0..2
+  let savesCursorCol = 0; // 0 = LOAD, 1 = DELETE
+  let saveModalCursorSlot = 0; // 0..2
+  let optionsTabCursor = 0; // 0=diff, 1=vol, 2=mute, 3=music, 4=bell, 5=seed
+  let optionsModalCursor = 0; // 0=diff, 1=vol, 2=mute, 3=music, 4=bell, 5=seed
   let pendingDeleteSlot = null;
   let pendingDeleteTimer = null;
   let pendingOverwriteSlot = null;
@@ -205,6 +254,15 @@ export function createMenuController({
   let optionsModalOpen = false;
   let diffCanvases = new Map();
   let santaCreatorCanvas = null;
+
+  const menuScreenEl = menuContentEl?.closest('#screen-menu') || null;
+  const VOLUME_STEP = 0.05;
+  const OPTIONS_ROW_COUNT = 6;
+
+  function isMenuScreenVisible() {
+    if (!menuScreenEl) return true;
+    return !menuScreenEl.classList.contains('hidden');
+  }
 
   function clearPendingDelete() {
     if (pendingDeleteTimer) {
@@ -224,15 +282,93 @@ export function createMenuController({
 
   function findContinueSlot() {
     const active = typeof getActiveSaveSlot === 'function' ? getActiveSaveSlot() : null;
-    if (Number.isInteger(active) && active >= 0 && active < SLOT_KEYS.length) {
-      const savedActive = readSaveSlot(active);
-      if (savedActive) return { idx: active, state: savedActive };
-    }
+    const meta = readSlotMetaMap();
+    const occupied = [];
     for (let i = 0; i < SLOT_KEYS.length; i++) {
       const saved = readSaveSlot(i);
-      if (saved) return { idx: i, state: saved };
+      if (!saved) continue;
+      const rawTs = Number(meta[String(i)]?.savedAt);
+      const savedAt = Number.isFinite(rawTs) && rawTs > 0 ? rawTs : 0;
+      occupied.push({ idx: i, state: saved, savedAt });
     }
-    return null;
+    if (occupied.length === 0) return null;
+
+    // Prefer the slot with the most recent savedAt metadata timestamp
+    const withTimestamp = occupied.filter((entry) => entry.savedAt > 0);
+    if (withTimestamp.length > 0) {
+      withTimestamp.sort((a, b) => {
+        if (b.savedAt !== a.savedAt) return b.savedAt - a.savedAt;
+        if (a.idx === active) return -1;
+        if (b.idx === active) return 1;
+        return a.idx - b.idx;
+      });
+      return { idx: withTimestamp[0].idx, state: withTimestamp[0].state };
+    }
+
+    // Legacy fallback when no slot metadata exists yet
+    if (Number.isInteger(active) && active >= 0 && active < SLOT_KEYS.length) {
+      const activeEntry = occupied.find((entry) => entry.idx === active);
+      if (activeEntry) return { idx: activeEntry.idx, state: activeEntry.state };
+    }
+    return { idx: occupied[0].idx, state: occupied[0].state };
+  }
+
+  function getCampaignHintText(shouldFocusContinue) {
+    return shouldFocusContinue
+      ? `${formatPrompt('confirm')} CONTINUE SAVE · ${formatPrompt('nav_h')} NEW CAMPAIGN`
+      : `${formatPrompt('nav_h')} SELECT · ${formatPrompt('confirm')} START`;
+  }
+
+  function getCreatorHintText() {
+    return `${formatPrompt('nav')} STAT · ${formatPrompt('nav_h')} +/- · ${formatPrompt('confirm')} LIGHT HEARTH · ${formatPrompt('cancel')} BACK`;
+  }
+
+  function getOverwriteHintText() {
+    return `${formatPrompt('nav_h')} SELECT SLOT · ${formatPrompt('confirm')} OVERWRITE · ${formatPrompt('cancel')} CANCEL`;
+  }
+
+  function getSavesHintText() {
+    return `${formatPrompt('nav')} SLOT · ${formatPrompt('nav_h')} LOAD/DEL · ${formatPrompt('confirm')} SELECT · ${formatPrompt('cancel')} BACK`;
+  }
+
+  function getSaveModalHintText() {
+    return `${formatPrompt('nav')} SLOT · ${formatPrompt('confirm')} SAVE · ${formatPrompt('cancel')} CLOSE`;
+  }
+
+  function getMenuOptionsHintText() {
+    return `${formatPrompt('nav')} ROW · ${formatPrompt('nav_h')} ADJUST · ${formatPrompt('confirm')} TOGGLE · ${formatPrompt('cancel')} BACK`;
+  }
+
+  function getOptionsModalHintText() {
+    return `${formatPrompt('nav')} ROW · ${formatPrompt('nav_h')} ADJUST · ${formatPrompt('confirm')} TOGGLE · ${formatPrompt('cancel')} CLOSE`;
+  }
+
+  function syncModalCloseLabels() {
+    const cancelPrompt = formatPrompt('cancel');
+    if (btnCloseSaveEl) btnCloseSaveEl.textContent = `CLOSE ${cancelPrompt}`;
+    if (btnCloseOptionsEl) btnCloseOptionsEl.textContent = `CLOSE ${cancelPrompt}`;
+  }
+
+  function syncDevicePrompts() {
+    syncModalCloseLabels();
+    const campaignHintEl = menuContentEl.querySelector('#menu-campaign-hint');
+    if (campaignHintEl) {
+      const cont = findContinueSlot();
+      const shouldFocusContinue = menuTab === 'campaign' && Boolean(cont) && campaignFocusMode === 'continue';
+      campaignHintEl.textContent = getCampaignHintText(shouldFocusContinue);
+    }
+    const creatorHintEl = menuContentEl.querySelector('#menu-creator-hint');
+    if (creatorHintEl) creatorHintEl.textContent = getCreatorHintText();
+    const overwriteHintEl = menuContentEl.querySelector('#menu-overwrite-hint');
+    if (overwriteHintEl) overwriteHintEl.textContent = getOverwriteHintText();
+    const savesHintEl = menuContentEl.querySelector('#menu-saves-hint');
+    if (savesHintEl) savesHintEl.textContent = getSavesHintText();
+    const optionsHintEl = menuContentEl.querySelector('#menu-options-hint');
+    if (optionsHintEl) optionsHintEl.textContent = getMenuOptionsHintText();
+    const saveModalHintEl = saveModalBodyEl?.querySelector('#save-modal-hint');
+    if (saveModalHintEl) saveModalHintEl.textContent = getSaveModalHintText();
+    const optionsModalHintEl = optionsModalBodyEl?.querySelector('#options-modal-hint');
+    if (optionsModalHintEl) optionsModalHintEl.textContent = getOptionsModalHintText();
   }
 
   function syncContinueFocusUI() {
@@ -241,9 +377,7 @@ export function createMenuController({
     menuBtnContinueEl.classList.toggle('snes-focused', shouldFocusContinue);
     const hintEl = menuContentEl.querySelector('#menu-campaign-hint');
     if (hintEl) {
-      hintEl.textContent = shouldFocusContinue
-        ? '[ENTER] CONTINUE SAVE · [←/→] NEW CAMPAIGN'
-        : '[←/→] SELECT · [A / ENTER] START';
+      hintEl.textContent = getCampaignHintText(shouldFocusContinue);
     }
   }
 
@@ -369,6 +503,7 @@ export function createMenuController({
       if (emptyIdx === -1) {
         playClick();
         overwriteChooserOpen = true;
+        overwriteChooserCursor = 0;
         renderMenuSantaCreator();
         return;
       }
@@ -387,12 +522,13 @@ export function createMenuController({
       startEra2: useFastStart,
       santaName: chosenName,
       santaStats: { ...creatorStats },
+      santaStatPoints: getCreatorPointsLeft(),
     });
     if (typeof setActiveSaveSlot === 'function') setActiveSaveSlot(targetSlot);
     writeSaveSlot(targetSlot, nextState);
     const bark = useFastStart
       ? 'Age 2 Ready: Letters, Upgrades & Wooden Toys open!'
-      : 'Pick an empty plot to build Quarters or Workshop!';
+      : 'Build a Workshop, then a Dormitory. Keep Wood for toys.';
     onStartState(nextState, bark, targetSlot);
   }
 
@@ -473,22 +609,27 @@ export function createMenuController({
     }
   }
 
-  function renderAudioControlsSection(container, onUpdate) {
+  function renderAudioControlsSection(container, onUpdate, options = {}) {
     const volPct = Math.round(getVolume() * 100);
     const muted = isMuted();
     const musicOn = isMusicEnabled();
+    const getCursor = typeof options.getCursor === 'function' ? options.getCursor : () => -1;
+    const setCursor = typeof options.setCursor === 'function' ? options.setCursor : () => {};
+    const focused = getCursor();
 
     container.innerHTML = `
       <div class="audio-controls-box">
-        <label for="opt-volume"><strong>SFX VOLUME: <span id="opt-vol-val">${volPct}%</span></strong></label>
-        <input id="opt-volume" type="range" min="0" max="100" value="${volPct}" />
-        <button id="opt-mute" type="button" class="snes-btn snes-btn-sm ${muted ? 'snes-btn-primary' : 'snes-btn-pine'}">
+        <label class="${focused === 1 ? 'snes-focused' : ''}" data-opt-row="1" for="opt-volume" style="display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:4px;">
+          <strong>SFX VOLUME: <span id="opt-vol-val">${volPct}%</span></strong>
+          <input id="opt-volume" type="range" min="0" max="100" value="${volPct}" />
+        </label>
+        <button id="opt-mute" data-opt-row="2" type="button" class="snes-btn snes-btn-sm ${muted ? 'snes-btn-primary' : 'snes-btn-pine'} ${focused === 2 ? 'snes-focused' : ''}">
           ${muted ? 'AUDIO: MUTED' : 'AUDIO: ON'}
         </button>
-        <button id="opt-music" type="button" class="snes-btn snes-btn-sm ${musicOn ? 'snes-btn-pine' : 'snes-btn-muted'}">
+        <button id="opt-music" data-opt-row="3" type="button" class="snes-btn snes-btn-sm ${musicOn ? 'snes-btn-pine' : 'snes-btn-muted'} ${focused === 3 ? 'snes-focused' : ''}">
           ${musicOn ? 'MUSIC: ON' : 'MUSIC: OFF'}
         </button>
-        <button id="opt-test-sfx" type="button" class="snes-btn snes-btn-sm">TEST BELL</button>
+        <button id="opt-test-sfx" data-opt-row="4" type="button" class="snes-btn snes-btn-sm ${focused === 4 ? 'snes-focused' : ''}">TEST BELL</button>
       </div>
       <div class="era-script-note">
         <strong>4-AGE COLOR SCRIPT (AUTOMATIC):</strong> Your workshop palette shifts naturally across history —
@@ -499,6 +640,7 @@ export function createMenuController({
     const volInput = container.querySelector('#opt-volume');
     const volLabel = container.querySelector('#opt-vol-val');
     volInput.addEventListener('input', () => {
+      setCursor(1);
       const v = Number(volInput.value) / 100;
       setVolume(v);
       settings.volume = v;
@@ -507,6 +649,7 @@ export function createMenuController({
     });
 
     container.querySelector('#opt-mute').addEventListener('click', () => {
+      setCursor(2);
       const nextMuted = !isMuted();
       setMuted(nextMuted);
       settings.muted = nextMuted;
@@ -516,6 +659,7 @@ export function createMenuController({
     });
 
     container.querySelector('#opt-music').addEventListener('click', () => {
+      setCursor(3);
       const nextMusic = !isMusicEnabled();
       setMusicEnabled(nextMusic);
       settings.musicEnabled = nextMusic;
@@ -532,9 +676,61 @@ export function createMenuController({
     });
 
     container.querySelector('#opt-test-sfx').addEventListener('click', () => {
+      setCursor(4);
       unlockAudio();
       playSleighBell();
     });
+  }
+
+  function syncOptionsFocusUI(rootEl, cursor) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('[data-opt-row]').forEach((el) => {
+      const row = Number(el.getAttribute('data-opt-row'));
+      el.classList.toggle('snes-focused', row === cursor);
+    });
+  }
+
+  function adjustAudioVolumeInPlace(rootEl, delta) {
+    const nextVol = Math.max(0, Math.min(1, Math.round((getVolume() + delta) * 20) / 20));
+    setVolume(nextVol);
+    settings.volume = nextVol;
+    saveSettings(settings);
+    const volInput = rootEl?.querySelector('#opt-volume');
+    const volLabel = rootEl?.querySelector('#opt-vol-val');
+    if (volInput) volInput.value = String(Math.round(nextVol * 100));
+    if (volLabel) volLabel.textContent = `${Math.round(nextVol * 100)}%`;
+    if (!isMuted()) playClick();
+  }
+
+  function toggleAudioMuteAndRefresh(onUpdate) {
+    const nextMuted = !isMuted();
+    setMuted(nextMuted);
+    settings.muted = nextMuted;
+    saveSettings(settings);
+    if (!nextMuted) playClick();
+    onUpdate();
+  }
+
+  function toggleMusicAndRefresh(onUpdate) {
+    const nextMusic = !isMusicEnabled();
+    setMusicEnabled(nextMusic);
+    settings.musicEnabled = nextMusic;
+    saveSettings(settings);
+    if (nextMusic) {
+      unlockAudio();
+      startMusic();
+    } else {
+      stopMusic();
+    }
+    playClick();
+    onUpdate();
+  }
+
+  function cycleDifficultyId(currentId, dir) {
+    const idx = MENU_DIFFICULTY_CARDS.findIndex((c) => c.id === currentId);
+    const cur = idx >= 0 ? idx : 1;
+    const nextIdx = (cur + (dir >= 0 ? 1 : -1) + MENU_DIFFICULTY_CARDS.length) % MENU_DIFFICULTY_CARDS.length;
+    return MENU_DIFFICULTY_CARDS[nextIdx].id;
   }
 
   function renderMenuCampaign() {
@@ -559,7 +755,7 @@ export function createMenuController({
     menuContentEl.innerHTML = `
       <div class="menu-campaign-head">
         <h2 class="menu-section-title">CHOOSE WINTER CHALLENGE</h2>
-        <span id="menu-campaign-hint" class="menu-control-hint">[←/→] SELECT · [A / ENTER] START</span>
+        <span id="menu-campaign-hint" class="menu-control-hint">${esc(getCampaignHintText(Boolean(findContinueSlot()) && campaignFocusMode === 'continue'))}</span>
       </div>
       <div class="difficulty-visual-grid">${diffCards}</div>
       <div class="menu-cta-bar">
@@ -642,14 +838,18 @@ export function createMenuController({
     const overwriteChooserHtml = overwriteChooserOpen
       ? `
       <div id="menu-overwrite-chooser" class="audio-controls-box" style="margin-top:8px; border:2px solid #d4a442; background:rgba(92,24,24,0.92); color:#fff7e6; flex-direction:column; align-items:stretch; gap:8px; padding:10px 14px;">
-        <div style="font-weight:700; color:#ffd77a;">All 3 save slots are full — choose which slot to overwrite:</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="font-weight:700; color:#ffd77a;">All 3 save slots are full — choose which slot to overwrite:</div>
+          <span id="menu-overwrite-hint" class="menu-control-hint">${esc(getOverwriteHintText())}</span>
+        </div>
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
           ${SLOT_KEYS.map((_, idx) => {
             const s = readSaveSlot(idx);
             const meta = s ? `Yr ${s.year} · ${Math.round(s.belief)}%` : 'Empty';
-            return `<button type="button" class="snes-btn snes-btn-primary snes-btn-sm" data-overwrite-new-slot="${idx}">SLOT ${idx + 1} (${esc(meta)})</button>`;
+            const focused = overwriteChooserCursor === idx ? 'snes-focused' : '';
+            return `<button type="button" class="snes-btn snes-btn-primary snes-btn-sm ${focused}" data-overwrite-new-slot="${idx}">SLOT ${idx + 1} (${esc(meta)})</button>`;
           }).join('')}
-          <button type="button" id="btn-cancel-overwrite-new" class="snes-btn snes-btn-muted snes-btn-sm">CANCEL</button>
+          <button type="button" id="btn-cancel-overwrite-new" class="snes-btn snes-btn-muted snes-btn-sm ${overwriteChooserCursor === SLOT_KEYS.length ? 'snes-focused' : ''}">CANCEL</button>
         </div>
       </div>`
       : '';
@@ -657,7 +857,7 @@ export function createMenuController({
     menuContentEl.innerHTML = `
       <div class="menu-campaign-head">
         <h2 class="menu-section-title">CREATE YOUR SANTA — ${esc(selectedCard.shortTitle)}</h2>
-        <span class="menu-control-hint">[↑/↓] STAT · [←/→] +/- · [ENTER] LIGHT HEARTH</span>
+        <span id="menu-creator-hint" class="menu-control-hint">${esc(getCreatorHintText())}</span>
       </div>
       <div class="santa-creator-grid">
         <div class="santa-creator-left wood-panel">
@@ -684,6 +884,7 @@ export function createMenuController({
       <div class="menu-cta-bar">
         <button id="btn-creator-back" class="snes-btn snes-btn-muted" type="button">← BACK TO CHALLENGE</button>
         <div style="display:flex; align-items:center; gap:10px;">
+          <button id="btn-creator-auto" class="snes-btn" type="button">SPEND FOR ME</button>
           <button id="btn-creator-reset" class="snes-btn" type="button">RESET (6/6/6/6)</button>
           <button id="btn-light-hearth" class="wax-btn wax-btn-crimson menu-begin-btn ${creatorCursorIndex === SANTA_STAT_KEYS.length ? 'snes-focused' : ''}" type="button">
             LIGHT THE HEARTH →
@@ -725,6 +926,24 @@ export function createMenuController({
       renderMenu();
     });
 
+    menuContentEl.querySelector('#btn-creator-auto').addEventListener('click', () => {
+      playClick();
+      const order = ['smarts', 'charm', 'athletics', 'endurance'];
+      let guard = 0;
+      while (getCreatorPointsLeft() > 0 && guard < 40) {
+        let spent = false;
+        for (const k of order) {
+          if (getCreatorPointsLeft() > 0 && creatorStats[k] < 10) {
+            creatorStats[k] += 1;
+            spent = true;
+          }
+        }
+        if (!spent) break;
+        guard += 1;
+      }
+      syncSantaCreatorUI();
+    });
+
     menuContentEl.querySelector('#btn-creator-reset').addEventListener('click', () => {
       playClick();
       resetCreatorStats();
@@ -752,12 +971,75 @@ export function createMenuController({
     }
   }
 
+  function syncOverwriteChooserFocusUI() {
+    const chooser = menuContentEl.querySelector('#menu-overwrite-chooser');
+    if (!chooser) return;
+    chooser.querySelectorAll('[data-overwrite-new-slot]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-overwrite-new-slot'));
+      btn.classList.toggle('snes-focused', overwriteChooserCursor === idx);
+    });
+    const cancelBtn = chooser.querySelector('#btn-cancel-overwrite-new');
+    if (cancelBtn) {
+      cancelBtn.classList.toggle('snes-focused', overwriteChooserCursor === SLOT_KEYS.length);
+    }
+  }
+
+  function loadSaveSlotByIndex(idx) {
+    clearPendingDelete();
+    const loaded = readSaveSlot(idx);
+    if (!loaded) return false;
+    unlockAudio();
+    if (isMusicEnabled()) startMusic();
+    playSleighBell();
+    if (loaded.era >= 2) markDawnCleared();
+    if (typeof setActiveSaveSlot === 'function') setActiveSaveSlot(idx);
+    onStartState(loaded, `Santa: "Back to Year ${loaded.year}. Let's check the hearth."`, idx);
+    return true;
+  }
+
+  function triggerDeleteSlotByIndex(idx) {
+    if (!readSaveSlot(idx)) return false;
+    playClick();
+    if (pendingDeleteSlot === idx) {
+      clearPendingDelete();
+      deleteSaveSlot(idx);
+      renderMenu();
+      return true;
+    }
+    clearPendingDelete();
+    pendingDeleteSlot = idx;
+    pendingDeleteTimer = setTimeout(() => {
+      pendingDeleteSlot = null;
+      pendingDeleteTimer = null;
+      if (menuTab === 'saves') renderMenuSaves();
+    }, 4000);
+    renderMenuSaves();
+    return true;
+  }
+
+  function syncSavesFocusUI() {
+    menuContentEl.querySelectorAll('[data-save-row]').forEach((row) => {
+      const idx = Number(row.getAttribute('data-save-row'));
+      const hasButtons = Boolean(row.querySelector('[data-load-slot]'));
+      row.classList.toggle('snes-focused', !hasButtons && savesCursorSlot === idx);
+    });
+    menuContentEl.querySelectorAll('[data-load-slot]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-load-slot'));
+      btn.classList.toggle('snes-focused', savesCursorSlot === idx && savesCursorCol === 0);
+    });
+    menuContentEl.querySelectorAll('[data-del-slot]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-del-slot'));
+      btn.classList.toggle('snes-focused', savesCursorSlot === idx && savesCursorCol === 1);
+    });
+  }
+
   function renderMenuSaves() {
     const rows = SLOT_KEYS.map((_, idx) => {
       const saved = readSaveSlot(idx);
+      const isRowSelected = savesCursorSlot === idx;
       if (!saved) {
         return `
-          <div class="save-slot-row">
+          <div class="save-slot-row ${isRowSelected ? 'snes-focused' : ''}" data-save-row="${idx}">
             <div class="save-slot-meta">
               <strong>SLOT ${idx + 1} — EMPTY LEDGER</strong>
               <span>No saved winter chronicle in this slot.</span>
@@ -772,14 +1054,14 @@ export function createMenuController({
       const diffLabel = resolveDifficulty(saved.difficulty).label;
       const isConfirmingDelete = pendingDeleteSlot === idx;
       return `
-        <div class="save-slot-row">
+        <div class="save-slot-row" data-save-row="${idx}">
           <div class="save-slot-meta">
             <strong>SLOT ${idx + 1} — YEAR ${saved.year} · ${esc(eraName)}</strong>
             <span>Santa: ${esc(saved.santa?.name || 'Original Santa')} · Belief: ${Math.round(saved.belief)}% · ${esc(diffLabel)}</span>
           </div>
           <div class="save-slot-actions">
-            <button type="button" class="snes-btn snes-btn-pine snes-btn-sm" data-load-slot="${idx}">LOAD</button>
-            <button type="button" class="snes-btn snes-btn-primary snes-btn-sm" data-del-slot="${idx}" ${isConfirmingDelete ? 'style="background:#a31621; border-color:#ffd77a; box-shadow:0 0 0 2px #ff5a5f;"' : ''}>${isConfirmingDelete ? 'CONFIRM DELETE?' : 'DELETE'}</button>
+            <button type="button" class="snes-btn snes-btn-pine snes-btn-sm ${isRowSelected && savesCursorCol === 0 ? 'snes-focused' : ''}" data-load-slot="${idx}">LOAD</button>
+            <button type="button" class="snes-btn snes-btn-primary snes-btn-sm ${isRowSelected && savesCursorCol === 1 ? 'snes-focused' : ''}" data-del-slot="${idx}" ${isConfirmingDelete ? 'style="background:#a31621; border-color:#ffd77a; box-shadow:0 0 0 2px #ff5a5f;"' : ''}>${isConfirmingDelete ? 'CONFIRM DELETE?' : 'DELETE'}</button>
           </div>
         </div>
       `;
@@ -787,7 +1069,10 @@ export function createMenuController({
 
     menuContentEl.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:12px;">
-        <h2 class="menu-section-title">SAVED GAMES (3 LOCAL SLOTS)</h2>
+        <div class="menu-campaign-head">
+          <h2 class="menu-section-title">SAVED GAMES (3 LOCAL SLOTS)</h2>
+          <span id="menu-saves-hint" class="menu-control-hint">${esc(getSavesHintText())}</span>
+        </div>
         <p class="menu-lead">Active slot auto-saves after every committed action and December 26 Winter Chronicle.</p>
         <div class="save-slot-list">${rows}</div>
       </div>
@@ -795,48 +1080,44 @@ export function createMenuController({
 
     menuContentEl.querySelectorAll('[data-load-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        clearPendingDelete();
         const idx = Number(btn.getAttribute('data-load-slot'));
-        const loaded = readSaveSlot(idx);
-        if (!loaded) return;
-        unlockAudio();
-        if (isMusicEnabled()) startMusic();
-        playSleighBell();
-        if (loaded.era >= 2) markDawnCleared();
-        if (typeof setActiveSaveSlot === 'function') setActiveSaveSlot(idx);
-        onStartState(loaded, `Santa: "Back to Year ${loaded.year}. Let's check the hearth."`, idx);
+        savesCursorSlot = idx;
+        savesCursorCol = 0;
+        loadSaveSlotByIndex(idx);
       });
     });
 
     menuContentEl.querySelectorAll('[data-del-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.getAttribute('data-del-slot'));
-        playClick();
-        if (pendingDeleteSlot === idx) {
-          clearPendingDelete();
-          deleteSaveSlot(idx);
-          renderMenu();
-          return;
-        }
-        clearPendingDelete();
-        pendingDeleteSlot = idx;
-        pendingDeleteTimer = setTimeout(() => {
-          pendingDeleteSlot = null;
-          pendingDeleteTimer = null;
-          if (menuTab === 'saves') renderMenuSaves();
-        }, 4000);
-        renderMenuSaves();
+        savesCursorSlot = idx;
+        savesCursorCol = 1;
+        triggerDeleteSlotByIndex(idx);
       });
     });
   }
 
   function renderMenuOptions() {
     diffCanvases = new Map();
+    const diffCard =
+      MENU_DIFFICULTY_CARDS.find((c) => c.id === settings.difficulty) || MENU_DIFFICULTY_CARDS[1];
     menuContentEl.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:14px;">
-        <h2 class="menu-section-title">OPTIONS — AUDIO &amp; CUSTOM SEED</h2>
+        <div class="menu-campaign-head">
+          <h2 class="menu-section-title">OPTIONS — DIFFICULTY, AUDIO &amp; SEED</h2>
+          <span id="menu-options-hint" class="menu-control-hint">${esc(getMenuOptionsHintText())}</span>
+        </div>
+        <div class="audio-controls-box ${optionsTabCursor === 0 ? 'snes-focused' : ''}" data-opt-row="0" style="justify-content:space-between;">
+          <span><strong>DEFAULT DIFFICULTY:</strong> ${esc(diffCard.shortTitle)} — <em>${esc(diffCard.cue)}</em></span>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${MENU_DIFFICULTY_CARDS.map((card) => {
+              const selected = settings.difficulty === card.id;
+              return `<button type="button" class="snes-btn snes-btn-sm ${selected ? 'snes-btn-primary' : ''}" data-opt-diff="${esc(card.id)}">${esc(card.shortTitle)}</button>`;
+            }).join('')}
+          </div>
+        </div>
         <div id="menu-options-mount" style="display:flex; flex-direction:column; gap:12px;"></div>
-        <div class="audio-controls-box">
+        <div class="audio-controls-box ${optionsTabCursor === 5 ? 'snes-focused' : ''}" data-opt-row="5">
           <label class="menu-seed-field" for="input-custom-seed">
             <span>NEW CAMPAIGN SEED</span>
             <input id="input-custom-seed" class="snes-input" type="text" maxlength="20" placeholder="Random" value="${esc(customSeedInput)}" autocomplete="off" spellcheck="false" />
@@ -845,13 +1126,37 @@ export function createMenuController({
         </div>
       </div>
     `;
+
+    menuContentEl.querySelectorAll('[data-opt-diff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        optionsTabCursor = 0;
+        settings.difficulty = btn.getAttribute('data-opt-diff');
+        saveSettings(settings);
+        playClick();
+        renderMenuOptions();
+      });
+    });
+
     const mount = menuContentEl.querySelector('#menu-options-mount');
-    renderAudioControlsSection(mount, renderMenuOptions);
+    renderAudioControlsSection(mount, renderMenuOptions, {
+      getCursor: () => optionsTabCursor,
+      setCursor: (row) => { optionsTabCursor = row; },
+    });
 
     const seedInput = menuContentEl.querySelector('#input-custom-seed');
     if (seedInput) {
+      seedInput.addEventListener('focus', () => {
+        optionsTabCursor = 5;
+        syncOptionsFocusUI(menuContentEl, optionsTabCursor);
+      });
       seedInput.addEventListener('input', () => {
         customSeedInput = seedInput.value;
+      });
+      seedInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          seedInput.blur();
+        }
       });
     }
   }
@@ -894,8 +1199,11 @@ export function createMenuController({
   function openSaveModal() {
     if (!getState()) return;
     clearPendingOverwrite();
+    const active = typeof getActiveSaveSlot === 'function' ? getActiveSaveSlot() : null;
+    saveModalCursorSlot = Number.isInteger(active) && active >= 0 && active < SLOT_KEYS.length ? active : 0;
     saveModalOpen = true;
     modalSaveEl.classList.remove('hidden');
+    syncModalCloseLabels();
     renderSaveModal();
   }
 
@@ -903,6 +1211,39 @@ export function createMenuController({
     clearPendingOverwrite();
     saveModalOpen = false;
     modalSaveEl.classList.add('hidden');
+  }
+
+  function triggerWriteSlotByIndex(idx) {
+    const st = getState();
+    if (!st) return false;
+    const existing = readSaveSlot(idx);
+    if (existing && pendingOverwriteSlot !== idx) {
+      clearPendingOverwrite();
+      pendingOverwriteSlot = idx;
+      pendingOverwriteTimer = setTimeout(() => {
+        pendingOverwriteSlot = null;
+        pendingOverwriteTimer = null;
+        if (saveModalOpen) renderSaveModal();
+      }, 4000);
+      playClick();
+      renderSaveModal();
+      return true;
+    }
+    clearPendingOverwrite();
+    if (typeof setActiveSaveSlot === 'function') setActiveSaveSlot(idx);
+    writeSaveSlot(idx, st);
+    playSleighBell();
+    onSetBark(`Santa: "Saved Year ${st.year} ledger to Slot ${idx + 1}."`);
+    closeSaveModal();
+    onRenderHub();
+    return true;
+  }
+
+  function syncSaveModalFocusUI() {
+    saveModalBodyEl.querySelectorAll('[data-write-slot]').forEach((btn) => {
+      const idx = Number(btn.getAttribute('data-write-slot'));
+      btn.classList.toggle('snes-focused', saveModalCursorSlot === idx);
+    });
   }
 
   function renderSaveModal() {
@@ -920,45 +1261,32 @@ export function createMenuController({
             <strong>SLOT ${idx + 1}${activeTag}</strong>
             <span>${esc(label)}</span>
           </div>
-          <button type="button" class="snes-btn ${isConfirmingOverwrite ? 'snes-btn-primary' : 'snes-btn-pine'} snes-btn-sm" data-write-slot="${idx}" ${isConfirmingOverwrite ? 'style="background:#a31621; border-color:#ffd77a; box-shadow:0 0 0 2px #d4a442;"' : ''}>${isConfirmingOverwrite ? 'OVERWRITE SLOT?' : 'SAVE HERE'}</button>
+          <button type="button" class="snes-btn ${isConfirmingOverwrite ? 'snes-btn-primary' : 'snes-btn-pine'} snes-btn-sm ${saveModalCursorSlot === idx ? 'snes-focused' : ''}" data-write-slot="${idx}" ${isConfirmingOverwrite ? 'style="background:#a31621; border-color:#ffd77a; box-shadow:0 0 0 2px #d4a442;"' : ''}>${isConfirmingOverwrite ? 'OVERWRITE SLOT?' : 'SAVE HERE'}</button>
         </div>
       `;
     }).join('');
 
-    saveModalBodyEl.innerHTML = `<div class="save-slot-list">${rows}</div>`;
+    saveModalBodyEl.innerHTML = `
+      <div style="display:flex; justify-content:flex-end; margin-bottom:8px;">
+        <span id="save-modal-hint" class="menu-control-hint">${esc(getSaveModalHintText())}</span>
+      </div>
+      <div class="save-slot-list">${rows}</div>
+    `;
     saveModalBodyEl.querySelectorAll('[data-write-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.getAttribute('data-write-slot'));
-        const st = getState();
-        if (!st) return;
-        const existing = readSaveSlot(idx);
-        if (existing && pendingOverwriteSlot !== idx) {
-          clearPendingOverwrite();
-          pendingOverwriteSlot = idx;
-          pendingOverwriteTimer = setTimeout(() => {
-            pendingOverwriteSlot = null;
-            pendingOverwriteTimer = null;
-            if (saveModalOpen) renderSaveModal();
-          }, 4000);
-          playClick();
-          renderSaveModal();
-          return;
-        }
-        clearPendingOverwrite();
-        if (typeof setActiveSaveSlot === 'function') setActiveSaveSlot(idx);
-        writeSaveSlot(idx, st);
-        playSleighBell();
-        onSetBark(`Santa: "Saved Year ${st.year} ledger to Slot ${idx + 1}."`);
-        closeSaveModal();
-        onRenderHub();
+        saveModalCursorSlot = idx;
+        triggerWriteSlotByIndex(idx);
       });
     });
   }
 
   function openOptionsModal() {
     if (!getState()) return;
+    optionsModalCursor = 0;
     optionsModalOpen = true;
     modalOptionsEl.classList.remove('hidden');
+    syncModalCloseLabels();
     renderOptionsModal();
   }
 
@@ -984,13 +1312,16 @@ export function createMenuController({
 
     optionsModalBodyEl.innerHTML = `
       <div>
-        <div class="panel-heading" style="margin-bottom:8px;">LIVE CAMPAIGN DIFFICULTY (TAKES EFFECT IMMEDIATELY)</div>
-        <div class="difficulty-grid">${diffCards}</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div class="panel-heading">LIVE CAMPAIGN DIFFICULTY (TAKES EFFECT IMMEDIATELY)</div>
+          <span id="options-modal-hint" class="menu-control-hint">${esc(getOptionsModalHintText())}</span>
+        </div>
+        <div class="difficulty-grid ${optionsModalCursor === 0 ? 'snes-focused' : ''}" data-opt-row="0" style="padding:4px; border-radius:6px;">${diffCards}</div>
       </div>
       <div>
         <div class="panel-heading" style="margin-bottom:8px;">AUDIO &amp; CAMPAIGN SEED</div>
         <div id="modal-audio-mount" style="display:flex; flex-direction:column; gap:10px;"></div>
-        <div class="audio-controls-box" style="margin-top:10px;">
+        <div class="audio-controls-box ${optionsModalCursor === 5 ? 'snes-focused' : ''}" data-opt-row="5" style="margin-top:10px;">
           <span>ACTIVE SEED: <strong>#${esc(st.seed)}</strong></span>
           <label class="menu-seed-field" for="modal-custom-seed">
             <span>NEXT RUN SEED</span>
@@ -1002,13 +1333,24 @@ export function createMenuController({
 
     const modalSeedInput = optionsModalBodyEl.querySelector('#modal-custom-seed');
     if (modalSeedInput) {
+      modalSeedInput.addEventListener('focus', () => {
+        optionsModalCursor = 5;
+        syncOptionsFocusUI(optionsModalBodyEl, optionsModalCursor);
+      });
       modalSeedInput.addEventListener('input', () => {
         customSeedInput = modalSeedInput.value;
+      });
+      modalSeedInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          modalSeedInput.blur();
+        }
       });
     }
 
     optionsModalBodyEl.querySelectorAll('[data-live-diff]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        optionsModalCursor = 0;
         const id = btn.getAttribute('data-live-diff');
         playClick();
         const nextSt = setDifficulty(getState(), id);
@@ -1023,8 +1365,259 @@ export function createMenuController({
     const audioMount = optionsModalBodyEl.querySelector('#modal-audio-mount');
     renderAudioControlsSection(audioMount, () => {
       renderOptionsModal();
+    }, {
+      getCursor: () => optionsModalCursor,
+      setCursor: (row) => { optionsModalCursor = row; },
     });
   }
+
+  function handleMenuAndModalInput(action) {
+    // 1. In-game Save Ledger modal
+    if (saveModalOpen) {
+      if (action === 'up' || action === 'down') {
+        const delta = action === 'down' ? 1 : -1;
+        const nextSlot = (saveModalCursorSlot + delta + SLOT_KEYS.length) % SLOT_KEYS.length;
+        if (pendingOverwriteSlot !== null && pendingOverwriteSlot !== nextSlot) {
+          clearPendingOverwrite();
+          saveModalCursorSlot = nextSlot;
+          renderSaveModal();
+        } else {
+          saveModalCursorSlot = nextSlot;
+          syncSaveModalFocusUI();
+        }
+        playClick();
+        return true;
+      }
+      if (action === 'confirm' || action === 'start') {
+        triggerWriteSlotByIndex(saveModalCursorSlot);
+        return true;
+      }
+      if (action === 'cancel') {
+        playClick();
+        if (pendingOverwriteSlot !== null) {
+          clearPendingOverwrite();
+          renderSaveModal();
+        } else {
+          closeSaveModal();
+        }
+        return true;
+      }
+      return action === 'left' || action === 'right';
+    }
+
+    // 2. In-game Options modal
+    if (optionsModalOpen) {
+      const st = getState();
+      if (!st) return false;
+      if (action === 'up' || action === 'down') {
+        const delta = action === 'down' ? 1 : -1;
+        optionsModalCursor = (optionsModalCursor + delta + OPTIONS_ROW_COUNT) % OPTIONS_ROW_COUNT;
+        playClick();
+        syncOptionsFocusUI(optionsModalBodyEl, optionsModalCursor);
+        return true;
+      }
+      if (action === 'left' || action === 'right') {
+        const delta = action === 'right' ? 1 : -1;
+        if (optionsModalCursor === 0) {
+          const curDiff = resolveDifficulty(st.difficulty).id;
+          const nextId = cycleDifficultyId(curDiff, delta);
+          playClick();
+          setState(setDifficulty(st, nextId));
+          settings.difficulty = nextId;
+          saveSettings(settings);
+          renderOptionsModal();
+          if (isHubScreen()) onRenderHub();
+        } else if (optionsModalCursor === 1) {
+          adjustAudioVolumeInPlace(optionsModalBodyEl, delta * VOLUME_STEP);
+        } else if (optionsModalCursor === 2) {
+          toggleAudioMuteAndRefresh(renderOptionsModal);
+        } else if (optionsModalCursor === 3) {
+          toggleMusicAndRefresh(renderOptionsModal);
+        }
+        return true;
+      }
+      if (action === 'confirm' || action === 'start') {
+        if (optionsModalCursor === 0) {
+          const curDiff = resolveDifficulty(st.difficulty).id;
+          const nextId = cycleDifficultyId(curDiff, 1);
+          playClick();
+          setState(setDifficulty(st, nextId));
+          settings.difficulty = nextId;
+          saveSettings(settings);
+          renderOptionsModal();
+          if (isHubScreen()) onRenderHub();
+        } else if (optionsModalCursor === 1) {
+          if (!isMuted()) playClick();
+        } else if (optionsModalCursor === 2) {
+          toggleAudioMuteAndRefresh(renderOptionsModal);
+        } else if (optionsModalCursor === 3) {
+          toggleMusicAndRefresh(renderOptionsModal);
+        } else if (optionsModalCursor === 4) {
+          unlockAudio();
+          playSleighBell();
+        } else if (optionsModalCursor === 5) {
+          optionsModalBodyEl.querySelector('#modal-custom-seed')?.focus();
+        }
+        return true;
+      }
+      if (action === 'cancel') {
+        playClick();
+        closeOptionsModal();
+        return true;
+      }
+      return false;
+    }
+
+    if (!isMenuScreenVisible()) return false;
+
+    // 3. Overwrite chooser inside Create Santa
+    if (menuTab === 'create_santa' && overwriteChooserOpen) {
+      const total = SLOT_KEYS.length + 1; // Slot 1..3 + CANCEL
+      if (action === 'left' || action === 'up') {
+        overwriteChooserCursor = (overwriteChooserCursor - 1 + total) % total;
+        playClick();
+        syncOverwriteChooserFocusUI();
+        return true;
+      }
+      if (action === 'right' || action === 'down') {
+        overwriteChooserCursor = (overwriteChooserCursor + 1) % total;
+        playClick();
+        syncOverwriteChooserFocusUI();
+        return true;
+      }
+      if (action === 'confirm' || action === 'start') {
+        if (overwriteChooserCursor < SLOT_KEYS.length) {
+          launchSelectedCampaign(overwriteChooserCursor);
+        } else {
+          overwriteChooserOpen = false;
+          playClick();
+          renderMenuSantaCreator();
+        }
+        return true;
+      }
+      if (action === 'cancel') {
+        overwriteChooserOpen = false;
+        playClick();
+        renderMenuSantaCreator();
+        return true;
+      }
+      return false;
+    }
+
+    // 4. Main Menu → Saved Games tab
+    if (menuTab === 'saves') {
+      if (action === 'up' || action === 'down') {
+        const delta = action === 'down' ? 1 : -1;
+        const nextSlot = (savesCursorSlot + delta + SLOT_KEYS.length) % SLOT_KEYS.length;
+        if (pendingDeleteSlot !== null && pendingDeleteSlot !== nextSlot) {
+          clearPendingDelete();
+          savesCursorSlot = nextSlot;
+          renderMenuSaves();
+        } else {
+          savesCursorSlot = nextSlot;
+          syncSavesFocusUI();
+        }
+        playClick();
+        return true;
+      }
+      if (action === 'left' || action === 'right') {
+        if (readSaveSlot(savesCursorSlot)) {
+          const nextCol = action === 'left' ? 0 : 1;
+          if (pendingDeleteSlot !== null && nextCol !== 1) {
+            clearPendingDelete();
+            savesCursorCol = nextCol;
+            renderMenuSaves();
+          } else {
+            savesCursorCol = nextCol;
+            syncSavesFocusUI();
+          }
+          playClick();
+        }
+        return true;
+      }
+      if (action === 'confirm' || action === 'start') {
+        if (!readSaveSlot(savesCursorSlot)) return true;
+        if (savesCursorCol === 0) {
+          loadSaveSlotByIndex(savesCursorSlot);
+        } else {
+          triggerDeleteSlotByIndex(savesCursorSlot);
+        }
+        return true;
+      }
+      if (action === 'cancel') {
+        playClick();
+        if (pendingDeleteSlot !== null) {
+          clearPendingDelete();
+          renderMenuSaves();
+        } else {
+          menuTab = 'campaign';
+          renderMenu();
+        }
+        return true;
+      }
+      return false;
+    }
+
+    // 5. Main Menu → Options tab
+    if (menuTab === 'options') {
+      if (action === 'up' || action === 'down') {
+        const delta = action === 'down' ? 1 : -1;
+        optionsTabCursor = (optionsTabCursor + delta + OPTIONS_ROW_COUNT) % OPTIONS_ROW_COUNT;
+        playClick();
+        syncOptionsFocusUI(menuContentEl, optionsTabCursor);
+        return true;
+      }
+      if (action === 'left' || action === 'right') {
+        const delta = action === 'right' ? 1 : -1;
+        if (optionsTabCursor === 0) {
+          settings.difficulty = cycleDifficultyId(settings.difficulty, delta);
+          saveSettings(settings);
+          playClick();
+          renderMenuOptions();
+        } else if (optionsTabCursor === 1) {
+          adjustAudioVolumeInPlace(menuContentEl, delta * VOLUME_STEP);
+        } else if (optionsTabCursor === 2) {
+          toggleAudioMuteAndRefresh(renderMenuOptions);
+        } else if (optionsTabCursor === 3) {
+          toggleMusicAndRefresh(renderMenuOptions);
+        }
+        return true;
+      }
+      if (action === 'confirm' || action === 'start') {
+        if (optionsTabCursor === 0) {
+          settings.difficulty = cycleDifficultyId(settings.difficulty, 1);
+          saveSettings(settings);
+          playClick();
+          renderMenuOptions();
+        } else if (optionsTabCursor === 1) {
+          if (!isMuted()) playClick();
+        } else if (optionsTabCursor === 2) {
+          toggleAudioMuteAndRefresh(renderMenuOptions);
+        } else if (optionsTabCursor === 3) {
+          toggleMusicAndRefresh(renderMenuOptions);
+        } else if (optionsTabCursor === 4) {
+          unlockAudio();
+          playSleighBell();
+        } else if (optionsTabCursor === 5) {
+          menuContentEl.querySelector('#input-custom-seed')?.focus();
+        }
+        return true;
+      }
+      if (action === 'cancel') {
+        playClick();
+        menuTab = 'campaign';
+        renderMenu();
+        return true;
+      }
+      return false;
+    }
+
+    return false;
+  }
+
+  registerInputInterceptor(handleMenuAndModalInput);
+  onInputDeviceChange(syncDevicePrompts);
+  syncModalCloseLabels();
 
   // Bind menu & modal buttons once
   menuBtnCampaignEl.addEventListener('click', () => {
@@ -1040,12 +1633,16 @@ export function createMenuController({
   menuBtnSavesEl.addEventListener('click', () => {
     playClick();
     menuTab = 'saves';
+    const cont = findContinueSlot();
+    savesCursorSlot = cont ? cont.idx : 0;
+    savesCursorCol = 0;
     renderMenu();
   });
 
   menuBtnOptionsEl.addEventListener('click', () => {
     playClick();
     menuTab = 'options';
+    optionsTabCursor = 0;
     renderMenu();
   });
 
@@ -1070,6 +1667,12 @@ export function createMenuController({
       if (tab === 'campaign') {
         overwriteChooserOpen = false;
         campaignFocusMode = findContinueSlot() ? 'continue' : 'cards';
+      } else if (tab === 'saves') {
+        const cont = findContinueSlot();
+        savesCursorSlot = cont ? cont.idx : 0;
+        savesCursorCol = 0;
+      } else if (tab === 'options') {
+        optionsTabCursor = 0;
       }
     },
     getTab: () => menuTab,

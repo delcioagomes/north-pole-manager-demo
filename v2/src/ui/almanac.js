@@ -2,7 +2,7 @@
 // Extracted from game.js (Sprint 13B).
 
 import { evaluateDynastyLegacy } from '../sim/sim.js';
-import { ERAS, LETTER_POOL } from '../sim/data.js';
+import { ERAS, HQ_ROOM_TYPES, LETTER_POOL, SANTA_LINEAGE } from '../sim/data.js';
 import {
   drawChronicleVignette,
   drawDynastyPostcard,
@@ -18,6 +18,140 @@ function esc(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function getChronicleFlavorContext(r, st) {
+  const eraId = Math.max(1, Math.min(4, Math.floor(Number(r?.era ?? st?.era) || 1)));
+  const eraFlavorMap = {
+    1: 'across the snowbound huts',
+    2: 'down the lantern-lit lanes',
+    3: 'across five distant winter traditions',
+    4: 'above the neon glow of commercial malls',
+  };
+  const eraPhrase = eraFlavorMap[eraId] || eraFlavorMap[1];
+  const elfName = st?.helpers?.[0]?.name || null;
+
+  let builtRoomName = null;
+  const grid = st?.hq?.grid;
+  if (Array.isArray(grid)) {
+    for (const row of grid) {
+      if (!Array.isArray(row)) continue;
+      for (const cell of row) {
+        if (cell && cell.status === 'built' && cell.type && cell.type !== 'lift') {
+          builtRoomName = HQ_ROOM_TYPES[cell.type]?.name || null;
+          break;
+        }
+      }
+      if (builtRoomName) break;
+    }
+  }
+
+  return { eraId, eraPhrase, elfName, builtRoomName };
+}
+
+/**
+ * Pure, deterministic Chronicle headline selector driven by actual Belief change
+ * and the largest-magnitude entry in `r.beliefBreakdown` (Section 7 D2 & Section 8 P8).
+ * Invariant: roundedDelta >= 5 NEVER produces a negative headline;
+ *            roundedDelta <= -5 NEVER produces a positive headline.
+ */
+export function selectChronicleHeadline(r, st = null) {
+  const beliefBeforeRounded = Math.round(Number(r?.beliefBefore) || 0);
+  const beliefAfterRounded = Math.round(Number(r?.beliefAfter) || 0);
+  const roundedDelta = beliefAfterRounded - beliefBeforeRounded;
+  const deliveryRatio = Number(
+    r?.deliveryRatio ?? (r?.demand > 0 ? r.giftsDelivered / r.demand : 1)
+  );
+  const gRatio = Number(r?.G ?? deliveryRatio);
+  const unstampedCount = Math.max(0, Math.round(Number(r?.unstampedCount) || 0));
+  const yearIdx = Math.max(0, Math.floor(Number(r?.year ?? st?.year) || 1));
+  const { eraPhrase, elfName, builtRoomName } = getChronicleFlavorContext(r, st);
+  const elfTag = elfName ? ` with ${elfName} tending the hearth` : '';
+  const roomTag = builtRoomName ? ` back in the ${builtRoomName}` : '';
+  const signDelta = `${roundedDelta >= 0 ? '+' : ''}${roundedDelta}%`;
+
+  // Fix 4 + P8: Exact first-match priority order so headline never contradicts numbers
+  if (r?.campaignFailed || st?.campaignFailed) {
+    return {
+      polarity: 'negative',
+      headline: 'The Hearth Went Dark',
+      storyBody: `Two consecutive winters at 0% Belief extinguished the North Pole fire${eraPhrase ? ` ${eraPhrase}` : ''}. A new dynasty must kindle fresh embers.`,
+    };
+  }
+  if (r?.fadingHearth || beliefAfterRounded < 30) {
+    if (roundedDelta >= 5) {
+      return {
+        polarity: 'neutral',
+        headline: 'A Flicker Rekindled Through the Frost',
+        storyBody: `Embers remain fragile at ${beliefAfterRounded}% Belief ${eraPhrase}, yet stubborn hope${elfTag} lifted spirits by ${signDelta}.`,
+      };
+    }
+    const fadingVariants = [
+      `Embers shrank low ${eraPhrase} (${beliefAfterRounded}% Belief). Only stubborn lanterns kept the winter spark alive.`,
+      `Frost crept close to the doorstep ${eraPhrase} (${beliefAfterRounded}% Belief)${elfTag}, waiting for a spark before next winter.`,
+    ];
+    return {
+      polarity: 'negative',
+      headline: 'Fading Hearth in the Deep Frost',
+      storyBody: fadingVariants[yearIdx % fadingVariants.length],
+    };
+  }
+  if (deliveryRatio < 0.78) {
+    if (roundedDelta >= 5) {
+      const mixedNote = elfName
+        ? `${elfName} and the crew kept wonder alive${roomTag}`
+        : `stubborn hearths${roomTag} held fast`;
+      return {
+        polarity: 'neutral',
+        headline: 'Mixed Dawn: Thin Stockings, Rising Hope',
+        storyBody: `Only ${Math.round(deliveryRatio * 100)}% of children woke to gifts ${eraPhrase}, yet ${mixedNote} and lifted Belief by ${signDelta}.`,
+      };
+    }
+    const thinVariants = [
+      `Only ${Math.round(deliveryRatio * 100)}% of children woke to gifts ${eraPhrase}. Empty stockings cooled the hearths along the route.`,
+      `Quiet chimneys stretched ${eraPhrase} with just ${Math.round(deliveryRatio * 100)}% fulfilled${elfName ? `—even ${elfName} sighed at the empty sacks` : ''}.`,
+    ];
+    return {
+      polarity: 'negative',
+      headline: 'Thin Stockings Across the Valley',
+      storyBody: thinVariants[yearIdx % thinVariants.length],
+    };
+  }
+  if (unstampedCount >= 2) {
+    if (roundedDelta >= 5) {
+      return {
+        polarity: 'neutral',
+        headline: 'Unanswered Mail Amid a Hopeful Winter',
+        storyBody: `${unstampedCount} letters stayed unopened on the desk ${eraPhrase}, yet warm deliveries${roomTag} still lifted Belief by ${signDelta}.`,
+      };
+    }
+    return {
+      polarity: 'negative',
+      headline: 'Letters Left Unopened',
+      storyBody: `${unstampedCount} children never heard back from Santa's desk this winter ${eraPhrase}. Silence chilled the neighborhood (${signDelta} Belief).`,
+    };
+  }
+  if (gRatio > 1.22) {
+    const overVariants = [
+      `Stockings overflowed on every stoop ${eraPhrase}—too much abundance dulled the sparkle of Christmas morning (${signDelta}).`,
+      `Excess packages piled high ${eraPhrase}${elfName ? ` while ${elfName} swept extra ribbons${roomTag}` : ''}, muting the thrill of the season (${signDelta}).`,
+    ];
+    return {
+      polarity: roundedDelta < 0 ? 'negative' : 'neutral',
+      headline: 'Overheated Porches, Restless Wonder',
+      storyBody: overVariants[yearIdx % overVariants.length],
+    };
+  }
+  const warmVariants = [
+    `Every stocking held just enough wonder ${eraPhrase} to keep fires bright through the frost (${signDelta} Belief).`,
+    `Lanterns glowed steadily ${eraPhrase}${elfTag}; ${roomTag ? `the lights stayed warm${roomTag}` : 'the sleigh glided home warm'} (${signDelta} Belief).`,
+    `Children woke smiling ${eraPhrase}, and the North Pole hearth crackled till dawn (${signDelta} Belief).`,
+  ];
+  return {
+    polarity: roundedDelta <= -5 ? 'neutral' : 'positive',
+    headline: 'The Hearth Burned Warm Gold Till Dawn',
+    storyBody: warmVariants[yearIdx % warmVariants.length],
+  };
 }
 
 function formatSignedDelta(val) {
@@ -60,6 +194,7 @@ export function createAlmanacController({
   getElapsedSec,
   onOpenXray,
   onNextChristmas,
+  onStartNewCampaign,
 }) {
   let liveChronicleCanvas = null;
   let showAllEvents = false;
@@ -115,49 +250,18 @@ export function createAlmanacController({
     const deltaSign = roundedDelta >= 0 ? '+' : '';
     const eraName = ERAS[r.era]?.name || `Era ${r.era}`;
 
-    // Truthful storybook narrative (exact G ratio lives inside [TAB] X-Ray Ledger)
-    const deliveryRatio = Number(
-      r.deliveryRatio ?? (r.demand > 0 ? r.giftsDelivered / r.demand : 1)
-    );
-    const gRatio = Number(r.G ?? deliveryRatio);
-    const fellShort = deliveryRatio < 0.70 || gRatio < 0.75;
-    const overheated = gRatio > 1.25;
-
-    let headline = 'The Hearth Burned Warm Gold Till Dawn';
-    let storyBody =
-      'Every stocking held just enough wonder to keep eyes bright and fires tended through the long frost.';
-
-    if (r.fadingHearth || beliefAfterRounded < 30) {
-      headline = 'Fading Hearth in the Deep Frost';
-      storyBody =
-        'Embers shrank low across the snowbound valley. Only a few stubborn lanterns kept the winter spark from going dark.';
-    } else if (fellShort) {
-      headline = 'Thin Stockings Across the Valley';
-      storyBody =
-        'Too many hearths woke to empty or half-filled stockings. Villagers murmured in the snow, wondering if the sleigh had fallen short.';
-    } else if (roundedDelta < 0 && overheated) {
-      headline = 'Overheated Porches, Careless Wishes';
-      storyBody =
-        'Presents spilled over every doorstep—so abundant that half the valley took the magic for granted before noon.';
-    } else if (roundedDelta < 0) {
-      headline = 'A Fading Hearth Across the Valley';
-      storyBody =
-        'Winter headwinds cooled the valley’s wonder—Belief slipped despite the sleigh’s run. Tend letters, morale, and balance next winter.';
-    } else if (roundedDelta >= 5 && deliveryRatio >= 0.70 && gRatio >= 0.75 && !overheated) {
-      headline = 'A Golden Dawn Across the Valley';
-      storyBody =
-        'Lanterns glowed from ridge to ridge as children woke to joyful stockings—wonder surged warmly across every hearth.';
-    } else if (overheated) {
-      headline = 'Brimming Porches, Restless Wonder';
-      storyBody =
-        'Stockings overflowed on every stoop—warm for now, though too much excess can dull the magic if left unchecked.';
-    }
+    // Breakdown-driven storybook headline (Section 7 D2 & Section 8 P8)
+    const { headline, storyBody } = selectChronicleHeadline(r, st);
 
     let runNote = '';
     if (r.mode === 'manual') {
       const multPct = Math.round(((r.manualSkillMult || 1) - 1) * 100);
       const multStr = multPct >= 0 ? `+${multPct}% Belief Skill Bonus` : `${multPct}% Accuracy Dip`;
-      runNote = `You flew the sleigh yourself: ${r.hits} clean chimney hits (best streak x${r.maxStreak || 0}) — ${multStr}.`;
+      if (r.skippedMidFlight) {
+        runNote = `You landed ${r.playerHits || 0} of ${r.playerAttempts || 0}. The crew finished ${r.crewHits || 0} of ${r.crewAttempts || 0}. — ${multStr}.`;
+      } else {
+        runNote = `You flew the sleigh yourself: ${r.hits} clean chimney hits (best streak x${r.maxStreak || 0}) — ${multStr}.`;
+      }
     } else {
       runNote = 'The crew ran an automated ballpark route across the rooftops.';
     }
@@ -168,12 +272,67 @@ export function createAlmanacController({
     const banners = [];
     if (r.year === 12) {
       const legacy = evaluateDynastyLegacy(st);
+      const customGen1Name =
+        Number(st.santa?.generation || 1) === 1
+          ? (st.santa?.name || st.santaName || SANTA_LINEAGE[1]?.name || 'Original Santa')
+          : (st.santaName && st.santaName !== st.santa?.name ? st.santaName : SANTA_LINEAGE[1]?.name || 'Original Santa');
+      const santaLines = [1, 2, 3, 4]
+        .map((g) => {
+          const def = SANTA_LINEAGE[g];
+          const displayName =
+            g === Number(st.santa?.generation || 1)
+              ? (st.santa?.name || def?.name || `Gen ${g}`)
+              : g === 1
+                ? customGen1Name
+                : (def?.name || `Gen ${g}`);
+          return `<div class="dynasty-santa-line"><strong>G${g}:</strong> ${esc(displayName)}</div>`;
+        })
+        .join('');
+
+      const millerTrust = Math.round(Number(st.lineage?.millerTrust ?? 0));
+      const heirloomActive = st.lineage?.heirloomActive !== false;
+      const crewList = Array.isArray(st.helpers) ? st.helpers : [];
+      const crewLines =
+        crewList.length > 0
+          ? crewList
+              .map(
+                (h) =>
+                  `<div class="dynasty-crew-line"><strong>${esc(h.name)}</strong> (${esc(h.role)}) · ${Math.round(Number(h.morale) || 0)}%</div>`
+              )
+              .join('')
+          : '<div class="dynasty-crew-line">Solo Hearth Crew</div>';
+
       banners.push(`
-        <div class="legacy-seal-banner">
-          <span class="legacy-seal-badge">YEAR 12 DYNASTY SEAL</span>
-          <div class="legacy-seal-body">
-            <div class="legacy-seal-title">${esc(legacy.title)}</div>
-            <div class="legacy-seal-epitaph">${esc(legacy.epitaph)}</div>
+        <div class="dynasty-summary-grid" role="region" aria-label="Year 12 Dynasty Seal Summary">
+          <div class="dynasty-card">
+            <div class="dynasty-card-head">The Four Santas</div>
+            <div class="dynasty-card-body">
+              ${santaLines}
+            </div>
+          </div>
+          <div class="dynasty-card">
+            <div class="dynasty-card-head">Miller Family Lineage</div>
+            <div class="dynasty-card-body">
+              <div><strong>Trust:</strong> ${millerTrust} / 10</div>
+              <div><strong>Heirloom:</strong> ${heirloomActive ? 'Kept Alive' : 'Lost to Frost'}</div>
+              <div>Clara &amp; Ben → Hannah → Sam</div>
+              <div>${st.mrsClaus ? '♥ Mrs. Claus at the Hearth' : 'Hearth Burned Solo'}</div>
+            </div>
+          </div>
+          <div class="dynasty-card">
+            <div class="dynasty-card-head">Named Elf Crew (${crewList.length})</div>
+            <div class="dynasty-card-body">
+              ${crewLines}
+            </div>
+          </div>
+          <div class="dynasty-card dynasty-card-verdict">
+            <div class="dynasty-card-head">Final Legacy Verdict</div>
+            <div class="dynasty-card-body">
+              <div class="dynasty-verdict-title">${esc(legacy.title)}</div>
+              ${legacy.redeemed ? '<span class="dynasty-redeemed-badge">REDEEMED</span>' : ''}
+              <div>${esc(legacy.epitaph)}</div>
+              <div><strong>Final Belief:</strong> ${beliefAfterRounded}%</div>
+            </div>
           </div>
         </div>
       `);
@@ -197,6 +356,14 @@ export function createAlmanacController({
       banners.push(`
         <div class="debrief-banner debrief-banner-handoff">
           GENERATIONAL HANDOFF (YEAR ${st.year}): ${esc(st.santa.name)} (${esc(st.santa.title)}) takes the reins!
+        </div>
+      `);
+    }
+    if (st.campaignFailed || r.campaignFailed) {
+      banners.push(`
+        <div class="debrief-banner debrief-banner-fading" role="alert" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+          <div><strong>DEFEAT / LAST EMBER ENDED:</strong> Two winters at 0% Belief ended this dynasty.</div>
+          <button id="btn-start-new-campaign" class="snes-btn snes-btn-primary" type="button">START NEW CAMPAIGN</button>
         </div>
       `);
     }
@@ -360,6 +527,23 @@ export function createAlmanacController({
             postcardBtn.textContent = 'SAVE DYNASTY POSTCARD (PNG)';
           }
         }, 2000);
+      });
+    }
+
+    const newCampaignBtn = containerEl.querySelector('#btn-start-new-campaign');
+    if (newCampaignBtn) {
+      newCampaignBtn.addEventListener('click', () => {
+        playClick();
+        if (typeof onStartNewCampaign === 'function') {
+          onStartNewCampaign();
+          return;
+        }
+        const menuBtn = typeof document !== 'undefined' ? document.querySelector('#btn-menu-open') : null;
+        if (menuBtn && typeof menuBtn.click === 'function') {
+          menuBtn.click();
+          return;
+        }
+        advanceToNextChristmas();
       });
     }
 

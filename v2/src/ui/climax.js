@@ -12,6 +12,7 @@ import { SLEIGH_TUNES } from '../sim/data.js';
 import {
   drawClimaxRun,
   drawManualClimaxRun,
+  isPointInEra4Searchlight,
 } from '../art/sprites.js';
 
 import {
@@ -20,50 +21,168 @@ import {
   playPushReindeer,
 } from '../audio/sfx.js';
 
+function isReducedMotion() {
+  if (typeof document !== 'undefined' && document.body?.classList?.contains('reduced-motion')) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return Boolean(window.matchMedia('(prefers-reduced-motion: reduce)')?.matches);
+  }
+  return false;
+}
+
 export function computeManualSkipOutcome(m) {
   if (!m || !Array.isArray(m.houses)) {
-    return { hits: 0, attempts: 1, maxStreak: 0, wastedGifts: 0, pushCount: 0 };
+    return { mode: 'simulate', skippedBeforeDrop: true };
   }
-  const sleighX = Number(m.sleighX) || 0;
-  let remGifts = Math.max(0, Math.round(Number(m.giftsLeft) || 0));
-  let simHits = 0;
-  let simMisses = 0;
-  let simAttempts = 0;
+  const baseDrops = Math.max(0, Math.round(Number(m.dropsMade) || 0));
+  const fallingGifts = Array.isArray(m.gifts) ? m.gifts : [];
+  if (baseDrops === 0 && fallingGifts.length === 0) {
+    return { mode: 'simulate', skippedBeforeDrop: true };
+  }
 
-  // Preserve ALL hits/misses on already-passed houses; simulate ONLY remaining unvisited houses at ~70% ballpark accuracy
+  const sleighX = Number(m.sleighX) || 0;
+  const groundY = Number(m.groundY) || 320;
+  const gravity = Number(m.gravity) || 720;
+  const scrollSpeed = Number(m.baseScrollSpeed) || 165;
+  const wind = Number(m.wind) || 0;
+  const settledHouseIdx = new Set();
+
+  let playerHits = Math.max(0, Math.round(Number(m.hits) || 0));
+  let playerWasted = Math.max(0, Math.round(Number(m.wastedGifts) || 0));
+
+  // Settle any currently falling gifts deterministically along their ballistic arc
+  for (const g of fallingGifts) {
+    const gy = Number(g.y) || 0;
+    const gvy = Number(g.vy) || 0;
+    const gvx = Number(g.vx) || 0;
+    const gx = Number(g.x) || 0;
+    const hitHouse = m.houses.find((h) => {
+      if (h.hit || settledHouseIdx.has(h.index)) return false;
+      const targetY =
+        Number.isFinite(Number(h.h)) && Number.isFinite(Number(h.chimneyH))
+          ? groundY - Number(h.h) - 22 - Number(h.chimneyH) + 10
+          : groundY;
+      const dy = Math.max(0, targetY - gy);
+      const disc = gvy * gvy + 2 * gravity * dy;
+      const dt = (-gvy + Math.sqrt(Math.max(0, disc))) / gravity;
+      const landX = gx + (gvx + wind * 0.35) * dt;
+      const hxAtLand = (Number(h.chimneyX) || 0) - scrollSpeed * dt;
+      return landX >= hxAtLand - 6 && landX <= hxAtLand + (Number(h.chimneyW) || 36) + 6;
+    });
+    if (hitHouse) {
+      settledHouseIdx.add(hitHouse.index);
+      if (hitHouse.verdict !== 'coal') playerHits += 1;
+    } else if (!g.isCoal) {
+      playerWasted += 1;
+    }
+  }
+
+  // Houses the player already passed or dropped onto count as playerAttempts
   const remaining = m.houses.filter(
-    (h) => !h.hit && h.verdict !== 'unread' && h.chimneyX + h.chimneyW >= sleighX - 40
+    (h) =>
+      !h.hit &&
+      !settledHouseIdx.has(h.index) &&
+      h.verdict !== 'unread' &&
+      h.chimneyX + h.chimneyW >= sleighX - 40
   );
+  const passedCount = Math.max(0, m.houses.length - remaining.length);
+  const playerAttempts = Math.max(playerHits, baseDrops, passedCount);
+
+  // Auto-deliver ONLY remaining unvisited houses at deterministic 74% accuracy
+  let remGifts = Math.max(0, Math.round(Number(m.giftsLeft) || 0));
+  let crewHits = 0;
+  let crewMisses = 0;
+  let crewAttempts = 0;
 
   remaining.forEach((h, idx) => {
     const isCoal = h.verdict === 'coal';
-    if (!isCoal && remGifts <= 0) {
-      return;
-    }
-    if (!isCoal) {
-      remGifts -= 1;
-    }
-    simAttempts += 1;
-    // Deterministic ~70% ballpark accuracy (7 of 10 houses hit)
-    const hitRemaining = ((idx + (h.index || 0)) * 7 + 3) % 10 < 7;
+    if (!isCoal && remGifts <= 0) return;
+    if (!isCoal) remGifts -= 1;
+    crewAttempts += 1;
+    const hitRemaining = ((idx * 37 + (h.index || 0) * 19 + 11) % 100) < 74;
     if (hitRemaining) {
-      simHits += 1;
+      crewHits += 1;
     } else if (!isCoal) {
-      simMisses += 1;
+      crewMisses += 1;
     }
   });
 
-  const baseHits = Math.max(0, Math.round(Number(m.hits) || 0));
-  const baseDrops = Math.max(0, Math.round(Number(m.dropsMade) || 0));
-  const baseWasted = Math.max(0, Math.round(Number(m.wastedGifts) || 0));
-
   return {
-    hits: Math.min(m.houses.length, baseHits + simHits),
-    attempts: Math.max(baseDrops + simAttempts, m.houses.length),
+    mode: 'manual',
+    skippedMidFlight: true,
+    skippedBeforeDrop: false,
+    playerHits,
+    playerAttempts,
+    crewHits,
+    crewAttempts,
+    hits: Math.min(m.houses.length, playerHits + crewHits),
+    attempts: Math.max(playerAttempts + crewAttempts, m.houses.length),
     maxStreak: Math.max(0, Math.round(Number(m.maxStreak) || 0)),
-    wastedGifts: baseWasted + simMisses,
+    wastedGifts: playerWasted + crewMisses,
     pushCount: Math.max(0, Math.round(Number(m.pushCount) || 0)),
   };
+}
+
+export function buildSimStopPlan(stops = [], finalReport = {}) {
+  const safeStops = Array.isArray(stops) ? stops : [];
+  const targetDelivered = Math.max(0, Math.round(Number(finalReport?.giftsDelivered) || 0));
+  const demand = Math.max(0, Math.round(Number(finalReport?.demand) || 0));
+
+  const plan = safeStops.map((stop, idx) => {
+    if (stop?.verdict === 'unread' || stop?.payloadType === 'skip') {
+      return { index: idx, outcome: 'unread', gifts: 0 };
+    }
+    if (stop?.verdict === 'coal' || stop?.payloadType === 'coal') {
+      return { index: idx, outcome: 'coal', gifts: 0 };
+    }
+    return { index: idx, outcome: 'nice', gifts: 0 };
+  });
+
+  const niceEntries = plan.filter((entry) => entry.outcome === 'nice');
+  if (niceEntries.length === 0) {
+    return { plan, targetDelivered, demand };
+  }
+
+  let missCount = 0;
+  if (targetDelivered === 0) {
+    missCount = niceEntries.length;
+  } else if (targetDelivered < niceEntries.length) {
+    missCount = niceEntries.length - targetDelivered;
+  } else if (demand > 0 && targetDelivered < demand && niceEntries.length >= 2) {
+    const missFrac = (demand - targetDelivered) / demand;
+    missCount = Math.min(niceEntries.length - 1, Math.floor(missFrac * niceEntries.length));
+  }
+
+  const hitCount = niceEntries.length - missCount;
+  // Pick the windiest nice stops first as misses so ticker narrative matches weatherGust
+  const orderedByWind = [...niceEntries].sort((a, b) => {
+    const ga = Number(safeStops[a.index]?.weatherGust) || 0;
+    const gb = Number(safeStops[b.index]?.weatherGust) || 0;
+    if (ga !== gb) return ga - gb;
+    return b.index - a.index;
+  });
+
+  const missedSet = new Set(orderedByWind.slice(0, missCount).map((entry) => entry.index));
+  const hitEntries = niceEntries.filter((entry) => !missedSet.has(entry.index));
+
+  for (const entry of niceEntries) {
+    if (missedSet.has(entry.index)) {
+      entry.outcome = 'missed';
+      entry.gifts = 0;
+    }
+  }
+
+  if (hitCount > 0 && targetDelivered > 0) {
+    const base = Math.floor(targetDelivered / hitCount);
+    const rem = targetDelivered % hitCount;
+    hitEntries.forEach((entry, rank) => {
+      entry.outcome = 'delivered';
+      entry.gifts = base + (rank < rem ? 1 : 0);
+    });
+  }
+
+  return { plan, targetDelivered, demand };
 }
 
 export function createClimaxController({
@@ -104,6 +223,7 @@ export function createClimaxController({
     const scrollSpeed = m.baseScrollSpeed * (pushed ? 1.38 : 1.0);
     const dropX0 = m.sleighX - 4;
     const dropY0 = m.sleighY + 12;
+    const initVx = Number(m.dropInitVx) || 0;
     const initVy = m.dropInitVy || 95;
     const gravity = m.gravity || 720;
     const targetHouse =
@@ -115,7 +235,9 @@ export function createClimaxController({
       : m.groundY - 122;
     const dy = Math.max(8, chimneyY - dropY0);
     const tHit = (-initVy + Math.sqrt(Math.max(0, initVy * initVy + 2 * gravity * dy))) / Math.max(1, gravity);
-    return dropX0 + m.wind * tHit + scrollSpeed * tHit;
+    const giftShift = (initVx + m.wind * 0.35) * tHit;
+    const chimneyShift = scrollSpeed * tHit;
+    return dropX0 + giftShift + chimneyShift;
   }
 
   function isNextDropCoal(m) {
@@ -168,14 +290,22 @@ export function createClimaxController({
     const cw = canvasEl.width; // 960
     const ch = canvasEl.height; // 540
     const groundY = Math.round(ch * 0.84);
+    const era = Math.max(1, Math.min(4, Number(st?.era || 1)));
+    const era3HouseHeights = [66, 98, 76, 108, 64, 92, 104, 78];
+    const era3ChimneyHeights = [22, 46, 30, 54, 24, 42, 50, 28];
 
     const houses = run.stops.map((stop, idx) => {
       const hw = 136;
-      const hh = 74 + (idx % 3) * 10;
+      const hh = era === 3
+        ? era3HouseHeights[idx % era3HouseHeights.length]
+        : era === 1
+          ? 74 + (idx % 2) * 6
+          : 74 + (idx % 3) * 10;
       const spacing = 360 + (idx % 2) * 34;
       const hx = cw + 60 + idx * spacing;
-      const chimW = Math.round(Math.max(30, Math.min(54, 34 * (stop.windowSec / 1.5))));
-      const chimH = 26;
+      const baseChimW = Math.round(Math.max(30, Math.min(54, 34 * (stop.windowSec / 1.5))));
+      const chimW = era === 1 ? Math.min(58, baseChimW + 6) : baseChimW;
+      const chimH = era === 3 ? era3ChimneyHeights[idx % era3ChimneyHeights.length] : 26;
       const chimOffset = 34 + (idx % 3) * 26;
 
       return {
@@ -200,12 +330,14 @@ export function createClimaxController({
       };
     });
 
-    const initialWind = Math.round((houses[0]?.weatherGust || 0) * 240);
+    const windScale = era === 1 ? 140 : era === 2 ? 220 : 240;
+    const initialWind = Math.round((houses[0]?.weatherGust || 0) * windScale);
 
     mode = 'manual';
     sim = null;
     manual = {
       run,
+      era,
       elapsed: 0,
       hitStopUntil: 0,
       shakeTimer: 0,
@@ -213,12 +345,20 @@ export function createClimaxController({
       shakeAmp: 6,
       sleighX: Math.round(cw * 0.24),
       sleighY: Math.round(ch * 0.21),
+      baseSleighY: Math.round(ch * 0.21),
+      sickWobble: run.sickWobble || 0,
       scrollX: 0,
       baseScrollSpeed: 165 * (run.sleighSpeedMult || 1.0) * (tune.speedMod || 1.0),
       gravity: 720,
+      dropInitVx: 0,
       dropInitVy: 95,
       wind: initialWind,
       targetWind: initialWind,
+      smokeGustActive: false,
+      smokeGustDir: 1,
+      smokeGustIdx: -1,
+      spottedFlashUntil: -1,
+      spottedCount: 0,
       groundY,
       houses,
       gifts: [],
@@ -263,14 +403,52 @@ export function createClimaxController({
     manual.dropsMade += 1;
     playClick();
 
+    const dropX0 = manual.sleighX - 4;
+    const dropY0 = manual.sleighY + 12;
+    const dropInitVx = Number(manual.dropInitVx) || 0;
+    const dropInitVy = manual.dropInitVy || 95;
+
     manual.gifts.push({
-      x: manual.sleighX - 4,
-      y: manual.sleighY + 12,
-      vx: manual.wind,
-      vy: manual.dropInitVy || 95,
+      x: dropX0,
+      y: dropY0,
+      vx: dropInitVx,
+      vy: dropInitVy,
       colorIdx: manual.dropsMade,
       payloadType: coalDrop ? 'coal' : 'gift',
     });
+
+    // Era 4 (Malls & Crossroads): sweeping searchlight check on drop
+    if (manual.era >= 4 && canvasEl) {
+      const cw = canvasEl.width;
+      const ch = canvasEl.height;
+      const targetHouse =
+        manual.houses.find((h) => !h.hit && h.verdict !== 'unread' && h.chimneyX + h.chimneyW >= manual.sleighX - 40) ||
+        manual.houses[0];
+      const chimY = targetHouse
+        ? manual.groundY - targetHouse.h - 22 - targetHouse.chimneyH + 10
+        : manual.groundY - 122;
+      const dy = Math.max(8, chimY - dropY0);
+      const dtDrop = (-dropInitVy + Math.sqrt(Math.max(0, dropInitVy * dropInitVy + 2 * manual.gravity * dy))) / Math.max(1, manual.gravity);
+      const impactX = dropX0 + (dropInitVx + manual.wind * 0.35) * dtDrop;
+      const inBeam =
+        isPointInEra4Searchlight(dropX0, dropY0, cw, ch, manual.elapsed) ||
+        isPointInEra4Searchlight(impactX, chimY, cw, ch, manual.elapsed);
+      if (inBeam) {
+        manual.spottedCount = (manual.spottedCount || 0) + 1;
+        manual.spottedFlashUntil = manual.elapsed + 0.9;
+        if (manual.streak > 0) {
+          manual.streak = Math.max(0, manual.streak - 1);
+        }
+        manual.banners.push({
+          x: dropX0,
+          y: Math.max(58, dropY0 - 38),
+          text: 'SPOTTED!',
+          kind: 'miss',
+          life: 0.95,
+        });
+        spawnParticles(manual, dropX0, dropY0, 'gold', 8);
+      }
+    }
 
     updateManualHudUI();
   }
@@ -334,12 +512,18 @@ export function createClimaxController({
     if (!m || m.finished) return;
 
     m.elapsed += dt;
-    if (m.shakeTimer > 0) {
-      m.shakeTimer = Math.max(0, m.shakeTimer - dt);
-    }
-    // Crisp 40ms hit-stop freeze on chimney bullseye
-    if (m.elapsed < m.hitStopUntil) {
-      return;
+    const reducedMotion = isReducedMotion();
+    if (reducedMotion) {
+      m.shakeTimer = 0;
+      m.hitStopUntil = 0;
+    } else {
+      if (m.shakeTimer > 0) {
+        m.shakeTimer = Math.max(0, m.shakeTimer - dt);
+      }
+      // Crisp 40ms hit-stop freeze on chimney bullseye
+      if (m.elapsed < m.hitStopUntil) {
+        return;
+      }
     }
 
     const pushed = m.elapsed < m.pushActiveUntil;
@@ -353,16 +537,54 @@ export function createClimaxController({
     }
 
     const upcoming = m.houses.find((h) => h.x + h.w > m.sleighX - 20) || m.houses[m.houses.length - 1];
-    if (upcoming) {
-      m.targetWind = Math.round((upcoming.weatherGust || 0) * 260);
+    const windScale = m.era === 1 ? 140 : m.era === 2 ? 220 : 260;
+    let baseTargetWind = upcoming ? Math.round((upcoming.weatherGust || 0) * windScale) : 0;
+
+    // Era 2 (Age of Letters): periodic mild chimney smoke gusts every ~4s
+    if (m.era === 2 && m.elapsed >= 2.0) {
+      const gustPeriod = 4.0;
+      const gustIdx = Math.floor((m.elapsed - 2.0) / gustPeriod);
+      const gustPhase = (m.elapsed - 2.0) % gustPeriod;
+      const gustActive = gustPhase < 1.35;
+      const gustDir = gustIdx % 2 === 0 ? 1 : -1;
+      m.smokeGustActive = gustActive;
+      m.smokeGustDir = gustDir;
+      if (gustActive) {
+        baseTargetWind += gustDir * 32;
+        if (gustIdx !== m.smokeGustIdx) {
+          m.smokeGustIdx = gustIdx;
+          const puffSource = upcoming || m.houses[0];
+          const px0 = puffSource ? puffSource.chimneyX + puffSource.chimneyW * 0.5 : (canvasEl?.width || 960) * 0.6;
+          const py0 = puffSource ? m.groundY - puffSource.h - 22 - puffSource.chimneyH - 6 : m.groundY - 120;
+          for (let k = 0; k < 10; k++) {
+            m.particles.push({
+              x: px0 + (k - 5) * 6,
+              y: py0 - (k % 3) * 10,
+              vx: gustDir * (95 + (k % 4) * 26),
+              vy: -14 - (k % 3) * 8,
+              size: 7 + (k % 3) * 2,
+              kind: 'smoke',
+              life: 0.9 + (k % 3) * 0.18,
+            });
+          }
+        }
+      }
+    } else {
+      m.smokeGustActive = false;
     }
+
+    m.targetWind = baseTargetWind;
     m.wind += (m.targetWind - m.wind) * Math.min(1, dt * 2.4);
+    if (m.sickWobble > 0) {
+      // Gentle sinusoidal vertical sway & slight wind wobble when Santa is sick (never slowing scroll!)
+      m.sleighY = m.baseSleighY + Math.sin(m.elapsed * 3.1) * 9 * m.sickWobble;
+      m.wind += Math.sin(m.elapsed * 2.2) * 18 * m.sickWobble * dt;
+    }
 
     const remainingGifts = [];
     for (const g of m.gifts) {
-      g.vx = m.wind;
       g.vy += m.gravity * dt;
-      g.x += g.vx * dt;
+      g.x += ((Number(g.vx) || 0) + m.wind * 0.35) * dt;
       g.y += g.vy * dt;
 
       let resolved = false;
@@ -396,10 +618,12 @@ export function createClimaxController({
             m.hits += 1;
             m.streak += 1;
             m.maxStreak = Math.max(m.maxStreak, m.streak);
-            m.hitStopUntil = m.elapsed + 0.04;
-            m.shakeTimer = 0.18;
-            m.shakeDuration = 0.18;
-            m.shakeAmp = isCoalStop ? 5 : 6;
+            if (!reducedMotion) {
+              m.hitStopUntil = m.elapsed + 0.04;
+              m.shakeTimer = 0.18;
+              m.shakeDuration = 0.18;
+              m.shakeAmp = isCoalStop ? 5 : 6;
+            }
 
             if (isCoalStop) {
               const coalText = h.consequenceLine || `Dropped coal at ${h.name}!`;
@@ -500,7 +724,7 @@ export function createClimaxController({
       p.life -= dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.vy += 180 * dt;
+      p.vy += (p.kind === 'smoke' ? 12 : 180) * dt;
       return p.life > 0;
     });
 
@@ -552,7 +776,9 @@ export function createClimaxController({
     const displayTime = ratio * sim.displayDurationSec;
 
     if (timerLabelEl) timerLabelEl.textContent = `${displayTime.toFixed(1)}s / ${sim.displayDurationSec.toFixed(1)}s`;
-    if (stopsLabelEl) stopsLabelEl.textContent = `STOPS: ${sim.stopsHit} / ${sim.run.stops.length}`;
+    if (stopsLabelEl) {
+      stopsLabelEl.textContent = `GIFTS: ${sim.deliveredGifts}/${sim.demand} · STOPS: ${sim.stopsHit}/${sim.run.stops.length}`;
+    }
     if (progressFillEl) progressFillEl.style.width = `${Math.min(100, ratio * 100).toFixed(1)}%`;
   }
 
@@ -561,18 +787,29 @@ export function createClimaxController({
     if (!st) return;
 
     const run = buildClimaxRun(st);
-    const sack = getEffectiveSleighSack(st);
-    const simGiftsLeft = sack.totalGifts;
+    const craftPolishBonus = typeof getCraftBonus === 'function' ? getCraftBonus() : 0;
+    // Pure sim.js: pre-compute exact Dec 26 outcome once so ticker & visuals match the Chronicle 1:1
+    const finalState = resolveChristmasEve(st, {
+      mode: 'simulate',
+      craftPolishBonus,
+    });
+    const report = finalState?.lastReport || {};
+    const { plan: stopPlan, targetDelivered, demand } = buildSimStopPlan(run.stops, report);
 
     mode = 'simulate';
     manual = null;
     sim = {
       run,
+      finalState,
+      stopPlan,
+      targetDelivered,
+      demand,
+      deliveredGifts: 0,
       displayDurationSec: 3.0, // Snappy 3-second Elifoot ticker!
       elapsed: 0,
       nextStopIdx: 0,
       stopsHit: 0,
-      simGiftsLeft,
+      simGiftsLeft: targetDelivered,
       houses: run.stops.map((s) => ({
         id: s.id,
         name: s.name,
@@ -595,7 +832,7 @@ export function createClimaxController({
 
     if (tickerEl) tickerEl.innerHTML = '';
     appendTicker(
-      `0.0s — Sleigh airborne! ${run.stops.length} stops ahead (${run.giftName}).`,
+      `0.0s — Sleigh airborne! ${run.stops.length} stops ahead (${run.giftName}). Demand: ${demand} gifts.`,
       'good'
     );
 
@@ -615,11 +852,11 @@ export function createClimaxController({
     while (sim.nextStopIdx < sim.run.stops.length && sim.elapsed >= sim.run.stops[sim.nextStopIdx].arriveSec) {
       const stop = sim.run.stops[sim.nextStopIdx];
       const house = sim.houses[sim.nextStopIdx];
+      const entry = sim.stopPlan[sim.nextStopIdx] || { outcome: 'missed', gifts: 0 };
       sim.currentRegion = stop.name;
       const dispT = ((sim.elapsed / sim.run.durationSec) * sim.displayDurationSec).toFixed(1);
 
-      const toughGust = stop.weatherGust < -0.09;
-      if (stop.verdict === 'unread' || stop.payloadType === 'skip') {
+      if (entry.outcome === 'unread') {
         house.lit = false;
         house.delivered = false;
         house.coal = false;
@@ -629,35 +866,43 @@ export function createClimaxController({
           `${dispT}s — Unanswered letter from ${stop.sender || stop.name} — rode past in silence.`,
           'warn'
         );
-      } else if (stop.verdict === 'coal' || stop.payloadType === 'coal') {
+      } else if (entry.outcome === 'coal') {
         house.lit = false;
         house.delivered = false;
         house.coal = true;
         sim.stopsHit += 1;
         playDeliveryChime(false);
         appendTicker(
-          `${dispT}s — ${stop.consequenceLine || `Dropped coal at ${stop.name}!`}`,
+          `${dispT}s — ${stop.consequenceLine || `Dropped coal at ${stop.name}!`} (${sim.deliveredGifts}/${sim.demand} gifts)`,
           'warn'
         );
-      } else if (sim.simGiftsLeft <= 0) {
+      } else if (entry.outcome === 'missed' || entry.gifts <= 0) {
         house.lit = false;
         house.delivered = false;
         house.coal = false;
         playDeliveryChime(false);
-        appendTicker(`${dispT}s — ${stop.name}: Sack empty — waved from the snowy roof.`, 'warn');
-      } else if (toughGust) {
-        house.coal = true;
-        house.lit = false;
-        playDeliveryChime(false);
-        appendTicker(`${dispT}s — ${stop.name}: Brisk crosswind rattled the chimney drop!`, 'warn');
+        const reason =
+          sim.targetDelivered <= 0
+            ? 'Sack empty — waved from the snowy roof.'
+            : Number(stop.weatherGust) < -0.05
+              ? 'Crosswind rattled the chimney drop!'
+              : 'Flew wide — no gift landed.';
+        appendTicker(
+          `${dispT}s — ${stop.name}: ${reason} (0 gifts · ${sim.deliveredGifts}/${sim.demand})`,
+          'warn'
+        );
       } else {
-        sim.simGiftsLeft -= 1;
+        const dropped = entry.gifts;
+        sim.simGiftsLeft = Math.max(0, sim.simGiftsLeft - dropped);
+        sim.deliveredGifts += dropped;
         house.lit = true;
         house.delivered = true;
+        house.coal = false;
         sim.stopsHit += 1;
         playDeliveryChime(true);
+        const giftWord = dropped === 1 ? 'gift' : 'gifts';
         appendTicker(
-          `${dispT}s — ${stop.consequenceLine || `Delivered to ${stop.name}!`}`,
+          `${dispT}s — ${stop.consequenceLine || `Delivered to ${stop.name}!`} (+${dropped} ${giftWord} · ${sim.deliveredGifts}/${sim.demand})`,
           'good'
         );
       }
@@ -668,13 +913,14 @@ export function createClimaxController({
 
     if (sim.elapsed >= sim.run.durationSec) {
       sim.finished = true;
-      const st = getState();
-      const nextState = resolveChristmasEve(st, {
-        mode: 'simulate',
-        craftPolishBonus: typeof getCraftBonus === 'function' ? getCraftBonus() : 0,
-      });
+      const finalState = sim.finalState;
+      const exactDelivered = Number(finalState?.lastReport?.giftsDelivered ?? sim.deliveredGifts);
+      appendTicker(
+        `${sim.displayDurationSec.toFixed(1)}s — Route complete: ${exactDelivered} / ${sim.demand} gifts delivered!`,
+        exactDelivered > 0 ? 'good' : 'warn'
+      );
       reset();
-      if (typeof onFinishRun === 'function') onFinishRun(nextState);
+      if (typeof onFinishRun === 'function') onFinishRun(finalState);
     }
   }
 
@@ -696,30 +942,38 @@ export function createClimaxController({
       const m = manual;
       const pushed = m.elapsed < m.pushActiveUntil;
       const currentScrollSpeed = m.baseScrollSpeed * (pushed ? 1.38 : 1.0);
+      const reducedMotion = isReducedMotion();
       let shakeX = 0;
       let shakeY = 0;
-      if (m.shakeTimer > 0) {
+      if (!reducedMotion && m.shakeTimer > 0) {
         const frac = m.shakeTimer / (m.shakeDuration || 0.18);
         const mag = (m.shakeAmp || 6) * frac;
         shakeX = Math.round(Math.sin(m.elapsed * 95) * mag);
         shakeY = Math.round(Math.cos(m.elapsed * 78) * mag);
       }
+      const isSpotted = m.elapsed < (m.spottedFlashUntil ?? -1);
       drawManualClimaxRun(
         ctx,
         { x: 0, y: 0, w: canvasEl.width, h: canvasEl.height },
         pal,
         {
+          era: Number(st?.era || 1),
           sleighX: m.sleighX,
           sleighY: m.sleighY,
           scrollX: m.scrollX,
           scrollSpeed: currentScrollSpeed,
           wind: m.wind,
           gravity: m.gravity,
-          dropInitVx: 0,
+          dropInitVx: Number(m.dropInitVx) || 0,
           dropInitVy: m.dropInitVy || 95,
           nextDropCoal: isNextDropCoal(m),
           reindeer: st?.upgrades.includes('twin_runner_sleigh') ? 4 : 3,
           pushed,
+          smokeGustActive: Boolean(m.smokeGustActive),
+          smokeGustDir: m.smokeGustDir || 1,
+          searchlightTime: m.elapsed,
+          spottedFlash: isSpotted && !reducedMotion,
+          spottedStatic: isSpotted && reducedMotion,
           houses: m.houses,
           gifts: m.gifts,
           particles: m.particles,
@@ -738,6 +992,7 @@ export function createClimaxController({
         { x: 0, y: 0, w: canvasEl.width, h: canvasEl.height },
         pal,
         {
+          era: Number(st?.era || 1),
           progress,
           delivered: sim.stopsHit,
           reindeer: st?.upgrades.includes('twin_runner_sleigh') ? 4 : 3,
@@ -774,16 +1029,25 @@ export function createClimaxController({
     playClick();
     manual.finished = true;
     const st = getState();
+    const craftPolishBonus = typeof getCraftBonus === 'function' ? getCraftBonus() : 0;
     const outcome = computeManualSkipOutcome(manual);
-    const nextState = resolveChristmasEve(st, {
-      mode: 'manual',
-      hits: outcome.hits,
-      attempts: outcome.attempts,
-      maxStreak: outcome.maxStreak,
-      wastedGifts: outcome.wastedGifts,
-      pushCount: outcome.pushCount,
-      craftPolishBonus: typeof getCraftBonus === 'function' ? getCraftBonus() : 0,
-    });
+    const nextState =
+      outcome.mode === 'simulate'
+        ? resolveChristmasEve(st, { mode: 'simulate', craftPolishBonus })
+        : resolveChristmasEve(st, {
+            mode: 'manual',
+            skippedMidFlight: true,
+            playerHits: outcome.playerHits,
+            playerAttempts: outcome.playerAttempts,
+            crewHits: outcome.crewHits,
+            crewAttempts: outcome.crewAttempts,
+            hits: outcome.hits,
+            attempts: outcome.attempts,
+            maxStreak: outcome.maxStreak,
+            wastedGifts: outcome.wastedGifts,
+            pushCount: outcome.pushCount,
+            craftPolishBonus,
+          });
     reset();
     if (typeof onFinishRun === 'function') onFinishRun(nextState);
   }

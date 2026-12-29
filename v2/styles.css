@@ -32,6 +32,7 @@
   --npm-hearthBrickDark: #45211b;
   --npm-uiPanel: #1f2533;
   --npm-uiBorder: #d49b57;
+  --npm-muted: #9aa0ae;
 }
 
 * {
@@ -239,6 +240,12 @@ canvas {
   background: var(--npm-crimsonBright);
   color: var(--npm-outline);
   text-shadow: none;
+}
+
+.btn-confirm-danger {
+  background: var(--npm-crimson);
+  color: var(--npm-gold);
+  border-color: var(--npm-crimsonBright);
 }
 
 .snes-btn-pine {
@@ -545,11 +552,12 @@ canvas {
 .menu-panel {
   flex: 1;
   min-height: 0;
-  padding: 20px 26px;
-  overflow: hidden;
+  padding: 14px 26px;
+  overflow-x: hidden;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   justify-content: space-between;
 }
 
@@ -685,6 +693,18 @@ canvas {
 .audio-controls-box input[type="range"] {
   width: 200px;
   accent-color: var(--npm-crimson);
+}
+
+.overwrite-chooser {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 8px;
+  border: 2px solid var(--npm-gold);
+  color: var(--npm-parchment);
+  background: var(--npm-crimson);
+  padding: 8px 10px;
 }
 
 .era-script-note {
@@ -1884,11 +1904,11 @@ canvas {
 
 .debrief-layout {
   flex: 1;
-  padding: 14px 20px;
+  padding: 10px 20px;
   background: var(--npm-woodDark);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
   overflow: hidden;
 }
 
@@ -1916,11 +1936,11 @@ canvas {
 
 .chronicle-book {
   flex: 1;
-  min-height: 0;
+  min-height: 220px;
   display: grid;
   grid-template-columns: 1.05fr 1fr;
-  gap: 14px;
-  padding: 16px 20px;
+  gap: 12px;
+  padding: 12px 18px;
 }
 
 .chronicle-page-left {
@@ -1953,6 +1973,15 @@ canvas {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.debrief-layout:has(#btn-debrief-postcard) .chronicle-vignette-frame {
+  height: 120px;
+  max-height: 120px;
+}
+
+.debrief-layout:has(#btn-debrief-postcard) .chronicle-vignette-frame canvas {
+  max-height: 120px;
 }
 
 .chronicle-chapter-kicker {
@@ -1993,15 +2022,15 @@ canvas {
   flex-direction: column;
   gap: 8px;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  padding-bottom: 8px;
 }
 
 .chronicle-events-list {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  flex: 1;
-  overflow: hidden;
+  flex: 1 0 auto;
 }
 
 .debrief-event-item {
@@ -2362,7 +2391,9 @@ canvas {
 
 .diff-card-canvas {
   width: 360px;
-  height: 302px;
+  height: 218px;
+  max-height: 218px;
+  object-fit: cover;
   display: block;
 }
 
@@ -3894,9 +3925,143 @@ canvas {
   overflow-wrap: break-word;
 }
 
+/* ============================================================================
+ * WAVE 3C: HALL OF FAME LEDGER STRIP & YEAR 1 HQ STEP STRIP
+ * ========================================================================== */
+
+.hall-of-fame-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: 14px;
+  line-height: 1.25;
+  background: var(--npm-parchmentShade);
+  color: var(--npm-ink);
+  border: 2px solid var(--npm-woodMid);
+  border-left: 4px solid var(--npm-woodDark);
+  box-shadow:
+    inset 1px 1px 0 var(--npm-parchment),
+    2px 2px 0 var(--npm-woodLight);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.hall-of-fame-strip--compact,
+.menu-panel > .hall-of-fame-strip,
+.debrief-layout .hall-of-fame-strip {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding: 5px 10px;
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.hall-of-fame-strip--compact .hall-of-fame-head,
+.menu-panel > .hall-of-fame-strip .hall-of-fame-head,
+.debrief-layout .hall-of-fame-strip .hall-of-fame-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.hall-of-fame-strip--compact .hall-of-fame-pips,
+.menu-panel > .hall-of-fame-strip .hall-of-fame-pips,
+.debrief-layout .hall-of-fame-strip .hall-of-fame-pips {
+  gap: 4px;
+}
+
+.hall-of-fame-strip--compact .legacy-seal-pip,
+.menu-panel > .hall-of-fame-strip .legacy-seal-pip,
+.debrief-layout .hall-of-fame-strip .legacy-seal-pip {
+  padding: 1px 6px;
+}
+
+.hall-of-fame-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  min-width: 0;
+}
+
+.hall-of-fame-pips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.legacy-seal-pip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: 14px;
+  line-height: 1.15;
+  border: 2px dashed var(--npm-uiBorder);
+  background: var(--npm-bg);
+  color: var(--npm-muted, var(--npm-parchmentShade));
+  opacity: 1;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.legacy-seal-pip.unlocked {
+  border-style: solid;
+  border-color: var(--npm-gold);
+  color: var(--npm-gold);
+  background: var(--npm-woodDark);
+  opacity: 1;
+  font-weight: 700;
+}
+
+.y1-step-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 2px solid var(--npm-uiBorder);
+  background: var(--npm-uiPanel);
+  color: var(--npm-parchment);
+  font-size: 14px;
+  line-height: 1.15;
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.y1-step-pip {
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 1.15;
+  color: var(--npm-muted, var(--npm-parchmentShade));
+  padding: 1px 3px;
+  border: 2px solid transparent;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.y1-step-pip.done {
+  color: var(--npm-gold);
+  background: var(--npm-pine);
+  border-color: var(--npm-pineLight);
+  font-weight: 700;
+}
+
 /* Guild Walkout Warning Banner */
 .guild-walkout-banner {
-  background: linear-gradient(180deg, var(--npm-crimson) 0%, #6b141a 100%);
+  background: var(--npm-crimson);
   color: var(--npm-parchment);
   border: 2px solid var(--npm-gold);
   border-radius: 4px;
@@ -3967,7 +4132,7 @@ canvas {
 .dynasty-summary-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -3978,12 +4143,12 @@ canvas {
   box-shadow:
     inset 2px 2px 0 var(--npm-woodLight),
     2px 2px 0 var(--npm-outline);
-  padding: 8px 10px;
+  padding: 6px 9px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
-  max-height: 152px;
+  max-height: 118px;
   overflow: hidden;
 }
 
@@ -4262,6 +4427,32 @@ canvas {
     overflow-wrap: break-word;
   }
 
+  body.portrait-fluid .hall-of-fame-strip {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  body.portrait-fluid .hall-of-fame-meta,
+  body.portrait-fluid .hall-of-fame-pips {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  body.portrait-fluid .legacy-seal-pip {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  body.portrait-fluid .y1-step-strip {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 4px;
+  }
+
+  body.portrait-fluid .y1-step-pip {
+    white-space: normal;
+  }
+
   body.portrait-fluid .deliver-event-reminder {
     flex-direction: column;
     align-items: stretch;
@@ -4330,25 +4521,6 @@ body[data-input-device="touch"] .keycap-hint,
 body[data-input-device="touch"] .footer-snes-legend,
 body[data-input-device="touch"] .menu-control-hint {
   display: none;
-}
-
-@media (pointer: coarse) {
-  .deliver-event-reminder .snes-btn {
-    min-height: 40px;
-    padding: 6px 12px;
-  }
-
-  .topbar-help-btn {
-    min-width: 40px;
-    min-height: 40px;
-  }
-
-  .btn-feed-snack {
-    min-height: 40px;
-    padding-top: 4px;
-    padding-bottom: 4px;
-    touch-action: manipulation;
-  }
 }
 
 /* ============================================================================
@@ -4441,6 +4613,50 @@ body[data-input-device="touch"] .menu-control-hint {
   .world-canvas-wrap canvas {
     max-width: 100%;
     max-height: 100%;
+  }
+}
+
+/* ============================================================================
+ * WAVE 4E: COARSE-POINTER 44PX TARGET PARITY (MUST FOLLOW LANDSCAPE 40PX)
+ * ========================================================================== */
+
+@media (pointer: coarse) {
+  .top-bar {
+    min-height: 44px;
+    height: auto;
+  }
+
+  .snes-btn,
+  .snes-btn-sm,
+  .almanac-step,
+  .wax-btn {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  .deliver-event-reminder .snes-btn {
+    min-height: 44px;
+    padding: 6px 12px;
+  }
+
+  .top-bar .snes-btn,
+  .top-bar .snes-btn-sm,
+  .topbar-help-btn,
+  .quick-barter-btn,
+  .btn-feed-snack,
+  .hq-zoom-btn,
+  .btn-stat-plus,
+  .btn-edit-elf,
+  .btn-release-elf,
+  .elf-rename-btn {
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  .btn-feed-snack {
+    padding-top: 4px;
+    padding-bottom: 4px;
   }
 }
 

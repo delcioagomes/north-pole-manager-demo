@@ -10,8 +10,234 @@ import {
 import {
   playClick,
   playHearthPop,
+  playLegacyReveal,
+  playEchoRipple,
 } from '../audio/sfx.js';
 import { formatPrompt, onInputDeviceChange } from './input.js';
+
+const HALL_OF_FAME_KEY = 'npm_v2_hall_of_fame';
+const SEEN_SIGS_CAP = 50;
+const VALID_DIFF_KEYS = ['cozy', 'classic', 'nightmare'];
+const VALID_DIFF_KEY_SET = new Set(VALID_DIFF_KEYS);
+
+export const LEGACY_CATALOG = [
+  {
+    id: 'hollow_chimney',
+    label: 'Hollow Chimney',
+    criteria: 'Finish Year 12 below 45% Belief.',
+  },
+  {
+    id: 'bargain_claus',
+    label: 'Bargain Claus',
+    criteria: 'Finish Year 12 with unredeemed outsourcing or uncharted robots.',
+  },
+  {
+    id: 'stubborn_miracle',
+    label: 'Stubborn Miracle',
+    criteria: 'Survive 2+ Fading Hearth winters and finish Year 12 at 45%+ Belief.',
+  },
+  {
+    id: 'mall_buster',
+    label: 'Mall-Buster',
+    criteria: 'Hold 60%+ Belief against 30%+ Age-4 Mall Pressure by Year 12.',
+  },
+  {
+    id: 'guild_architect',
+    label: 'Guild Architect',
+    criteria: 'Pair Toy Robots with the Fair Elf Rights Charter at 65%+ Belief.',
+  },
+  {
+    id: 'steady_lantern',
+    label: 'Steady Lantern',
+    criteria: 'Hold 45–71% Belief with handmade toys and fair elves.',
+  },
+  {
+    id: 'hearthkeeper',
+    label: 'Hearthkeeper',
+    criteria: 'Hold 72%+ Belief with handmade toys, fair elves, and no sustained crisis.',
+  },
+];
+
+const VALID_LEGACY_IDS = new Set(LEGACY_CATALOG.map((item) => item.id));
+const DIFF_SHORT_LABELS = {
+  cozy: 'Cozy',
+  classic: 'Challenging',
+  nightmare: 'Nightmare',
+};
+
+function defaultHallOfFame() {
+  return {
+    discoveredLegacies: [],
+    bestBeliefByDiff: {},
+    bestStreak: 0,
+    bestGiftsDelivered: 0,
+    finishes: 0,
+  };
+}
+
+function normalizeDiffKey(rawDiff) {
+  const lowered = String(rawDiff || 'classic').toLowerCase();
+  if (lowered === 'grinch') return 'nightmare';
+  return VALID_DIFF_KEY_SET.has(lowered) ? lowered : 'classic';
+}
+
+function readRawHallOfFame() {
+  try {
+    if (typeof localStorage === 'undefined' || !localStorage) {
+      return { data: defaultHallOfFame(), seenSigs: [] };
+    }
+    const raw = localStorage.getItem(HALL_OF_FAME_KEY);
+    if (!raw) return { data: defaultHallOfFame(), seenSigs: [] };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { data: defaultHallOfFame(), seenSigs: [] };
+    }
+    const discoveredLegacies = Array.isArray(parsed.discoveredLegacies)
+      ? Array.from(new Set(parsed.discoveredLegacies.filter((id) => VALID_LEGACY_IDS.has(id))))
+      : [];
+    const bestBeliefByDiff = {};
+    if (parsed.bestBeliefByDiff && typeof parsed.bestBeliefByDiff === 'object' && !Array.isArray(parsed.bestBeliefByDiff)) {
+      for (const k of VALID_DIFF_KEYS) {
+        if (!Object.prototype.hasOwnProperty.call(parsed.bestBeliefByDiff, k)) continue;
+        const num = Math.round(Number(parsed.bestBeliefByDiff[k]));
+        if (Number.isFinite(num) && num >= 0) {
+          bestBeliefByDiff[k] = Math.max(0, Math.min(100, num));
+        }
+      }
+    }
+    const bestStreak = Math.max(0, Math.floor(Number(parsed.bestStreak) || 0));
+    const bestGiftsDelivered = Math.max(0, Math.floor(Number(parsed.bestGiftsDelivered) || 0));
+    const finishes = Math.max(0, Math.floor(Number(parsed.finishes) || 0));
+    const seenList = Array.isArray(parsed._seenSigs)
+      ? parsed._seenSigs.filter((s) => typeof s === 'string' && s.length > 0)
+      : [];
+    if (typeof parsed._lastSig === 'string' && parsed._lastSig.length > 0 && !seenList.includes(parsed._lastSig)) {
+      seenList.push(parsed._lastSig);
+    }
+    const seenSigs = Array.from(new Set(seenList)).slice(-SEEN_SIGS_CAP);
+    return {
+      data: {
+        discoveredLegacies,
+        bestBeliefByDiff,
+        bestStreak,
+        bestGiftsDelivered,
+        finishes,
+      },
+      seenSigs,
+    };
+  } catch {
+    return { data: defaultHallOfFame(), seenSigs: [] };
+  }
+}
+
+export function loadHallOfFame() {
+  return readRawHallOfFame().data;
+}
+
+export function recordDynastyFinish(state, legacy) {
+  const { data: hof, seenSigs } = readRawHallOfFame();
+  const safeState = state || {};
+  if (safeState.campaignFailed || safeState.lastReport?.campaignFailed) {
+    return hof;
+  }
+  const leg = legacy?.id ? legacy : evaluateDynastyLegacy(safeState);
+  const diffId = normalizeDiffKey(safeState.difficulty);
+  const beliefVal = Math.max(
+    0,
+    Math.min(100, Math.round(Number(safeState.lastReport?.beliefAfter ?? safeState.belief) || 0))
+  );
+  const stats = sanitizeStats(safeState.stats);
+  const streakVal = Math.max(
+    0,
+    Math.floor(Number(stats.peakStreak) || 0),
+    Math.floor(Number(safeState.lastReport?.maxStreak) || 0)
+  );
+  const giftsVal = Math.max(
+    0,
+    Math.floor(Number(stats.totalGiftsDelivered) || 0),
+    Math.floor(Number(safeState.lastReport?.giftsDelivered) || 0)
+  );
+  const finishSig = `${safeState.seed ?? 0}|${diffId}|${leg.id || 'steady_lantern'}|${beliefVal}|${giftsVal}|${streakVal}`;
+
+  if (seenSigs.includes(finishSig)) {
+    return hof;
+  }
+
+  if (VALID_LEGACY_IDS.has(leg.id) && !hof.discoveredLegacies.includes(leg.id)) {
+    hof.discoveredLegacies.push(leg.id);
+  }
+  const prevBestBelief = Number(hof.bestBeliefByDiff[diffId]);
+  hof.bestBeliefByDiff[diffId] = Number.isFinite(prevBestBelief)
+    ? Math.max(prevBestBelief, beliefVal)
+    : beliefVal;
+  hof.bestStreak = Math.max(hof.bestStreak, streakVal);
+  hof.bestGiftsDelivered = Math.max(hof.bestGiftsDelivered, giftsVal);
+  hof.finishes += 1;
+
+  const nextSeenSigs = [...seenSigs, finishSig].slice(-SEEN_SIGS_CAP);
+
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage) {
+      localStorage.setItem(
+        HALL_OF_FAME_KEY,
+        JSON.stringify({
+          ...hof,
+          _seenSigs: nextSeenSigs,
+        })
+      );
+    }
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+
+  return hof;
+}
+
+export function renderHallOfFameStripHtml(hof, options = {}) {
+  const safeHof = hof && typeof hof === 'object' ? hof : defaultHallOfFame();
+  const isCompact = Boolean(options && options.compact);
+  const discoveredSet = new Set(
+    Array.isArray(safeHof.discoveredLegacies)
+      ? safeHof.discoveredLegacies.filter((id) => VALID_LEGACY_IDS.has(id))
+      : []
+  );
+  const unlockedCount = discoveredSet.size;
+  const bestBeliefParts = [];
+  if (safeHof.bestBeliefByDiff && typeof safeHof.bestBeliefByDiff === 'object') {
+    for (const diffId of VALID_DIFF_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(safeHof.bestBeliefByDiff, diffId)) continue;
+      const num = Math.round(Number(safeHof.bestBeliefByDiff[diffId]));
+      if (!Number.isFinite(num)) continue;
+      const lbl = DIFF_SHORT_LABELS[diffId] || diffId;
+      bestBeliefParts.push(`${esc(lbl)} ${num}%`);
+    }
+  }
+  const finishes = Math.max(0, Math.floor(Number(safeHof.finishes) || 0));
+  const bestGiftsDelivered = Math.max(0, Math.floor(Number(safeHof.bestGiftsDelivered) || 0));
+  const bestStreak = Math.max(0, Math.floor(Number(safeHof.bestStreak) || 0));
+  const metaParts = [];
+  if (finishes > 0) metaParts.push(`Runs: ${finishes}`);
+  if (bestBeliefParts.length > 0) metaParts.push(`Best Belief: ${bestBeliefParts.join(' · ')}`);
+  if (bestGiftsDelivered > 0) metaParts.push(`Best Gifts: ${bestGiftsDelivered}`);
+  if (bestStreak > 0) metaParts.push(`Best Streak: x${bestStreak}`);
+
+  const pipsHtml = LEGACY_CATALOG.map((item) => {
+    const isUnlocked = discoveredSet.has(item.id);
+    const statusLabel = isUnlocked ? 'Sealed' : 'Unsealed';
+    const titleText = `${item.label} (${statusLabel}) — ${item.criteria}`;
+    return `<span class="legacy-seal-pip ${isUnlocked ? 'unlocked' : 'locked'}" title="${esc(titleText)}">${isUnlocked ? '★' : '○'} ${esc(item.label)}</span>`;
+  }).join('');
+
+  return `
+    <div class="hall-of-fame-strip${isCompact ? ' hall-of-fame-strip--compact' : ''}" role="region" aria-label="Hall of Santas">
+      <div class="hall-of-fame-head">
+        <strong>HALL OF SANTAS · ${unlockedCount} / ${LEGACY_CATALOG.length} Legacies Sealed</strong>
+        ${metaParts.length > 0 ? `<span class="hall-of-fame-meta">${metaParts.join(' · ')}</span>` : ''}
+      </div>
+      <div class="hall-of-fame-pips">${pipsHtml}</div>
+    </div>
+  `;
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -105,11 +331,11 @@ export function selectChronicleHeadline(r, st = null) {
       return {
         polarity: 'neutral',
         headline: 'Mixed Dawn: Thin Stockings, Rising Hope',
-        storyBody: `Only ${Math.round(deliveryRatio * 100)}% of children woke to gifts ${eraPhrase}, yet ${mixedNote} and lifted Belief by ${signDelta}.`,
+        storyBody: `Only ${Math.round(deliveryRatio * 100)}% of households woke to gifts ${eraPhrase}, yet ${mixedNote} and lifted Belief by ${signDelta}.`,
       };
     }
     const thinVariants = [
-      `Only ${Math.round(deliveryRatio * 100)}% of children woke to gifts ${eraPhrase}. Empty stockings cooled the hearths along the route.`,
+      `Only ${Math.round(deliveryRatio * 100)}% of households woke to gifts ${eraPhrase}. Empty stockings cooled the hearths along the route.`,
       `Quiet chimneys stretched ${eraPhrase} with just ${Math.round(deliveryRatio * 100)}% fulfilled${elfName ? `—even ${elfName} sighed at the empty sacks` : ''}.`,
     ];
     return {
@@ -129,7 +355,7 @@ export function selectChronicleHeadline(r, st = null) {
     return {
       polarity: 'negative',
       headline: 'Letters Left Unopened',
-      storyBody: `${unstampedCount} children never heard back from Santa's desk this winter ${eraPhrase}. Silence chilled the neighborhood (${signDelta} Belief).`,
+      storyBody: `${unstampedCount} senders never heard back from Santa's desk this winter ${eraPhrase}. Silence chilled the neighborhood (${signDelta} Belief).`,
     };
   }
   if (gRatio > 1.22) {
@@ -146,7 +372,7 @@ export function selectChronicleHeadline(r, st = null) {
   const warmVariants = [
     `Every stocking held just enough wonder ${eraPhrase} to keep fires bright through the frost (${signDelta} Belief).`,
     `Lanterns glowed steadily ${eraPhrase}${elfTag}; ${roomTag ? `the lights stayed warm${roomTag}` : 'the sleigh glided home warm'} (${signDelta} Belief).`,
-    `Children woke smiling ${eraPhrase}, and the North Pole hearth crackled till dawn (${signDelta} Belief).`,
+    `Households woke smiling ${eraPhrase}, and the North Pole hearth crackled till dawn (${signDelta} Belief).`,
   ];
   return {
     polarity: roundedDelta <= -5 ? 'neutral' : 'positive',
@@ -200,6 +426,7 @@ export function createAlmanacController({
   let liveChronicleCanvas = null;
   let showAllEvents = false;
   let lastRenderedYear = null;
+  let lastAudioReportKey = null;
 
   function refreshPrompts() {
     if (!containerEl) return;
@@ -274,6 +501,9 @@ export function createAlmanacController({
       showAllEvents = false;
       lastRenderedYear = r.year;
     }
+    const reportKey = `${st.seed ?? 0}:${r.year}:${st.year}`;
+    const isFreshReveal = lastAudioReportKey !== reportKey;
+    lastAudioReportKey = reportKey;
 
     const beliefBeforeRounded = Math.round(Number(r.beliefBefore) || 0);
     const beliefAfterRounded = Math.round(Number(r.beliefAfter) || 0);
@@ -303,6 +533,11 @@ export function createAlmanacController({
     const banners = [];
     if (r.year === 12) {
       const legacy = evaluateDynastyLegacy(st);
+      const isFailed = Boolean(st.campaignFailed || r.campaignFailed);
+      const hof = isFailed ? loadHallOfFame() : recordDynastyFinish(st, legacy);
+      if (isFreshReveal && !isFailed) {
+        playLegacyReveal(legacy.id);
+      }
       const customGen1Name =
         Number(st.santa?.generation || 1) === 1
           ? (st.santa?.name || st.santaName || SANTA_LINEAGE[1]?.name || 'Original Santa')
@@ -377,11 +612,12 @@ export function createAlmanacController({
             <span><strong>Walkouts Survived:</strong> ${dynastyStats.walkoutsSurvived}</span>
           </div>
         </div>
+        ${renderHallOfFameStripHtml(hof, { compact: true })}
       `);
     } else if (r.year >= 13) {
       const legacy = evaluateDynastyLegacy(st);
       banners.push(`
-        <div class="debrief-banner debrief-banner-endless" role="region" aria-label="Endless Winter Banner" style="background:linear-gradient(90deg, var(--npm-woodDark), #4a3518, var(--npm-woodDark)); color:var(--npm-gold); border:2px solid var(--npm-gold); box-shadow:inset 2px 2px 0 rgba(255,217,102,0.35), 2px 2px 0 var(--npm-outline); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+        <div class="debrief-banner debrief-banner-endless" role="region" aria-label="Endless Winter Banner" style="background:linear-gradient(90deg, var(--npm-woodDark), var(--npm-woodDark)); color:var(--npm-gold); border:2px solid var(--npm-gold); box-shadow:inset 2px 2px 0 rgba(255,217,102,0.35), 2px 2px 0 var(--npm-outline); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <span style="display:inline-block; padding:2px 8px; background:var(--npm-gold); color:var(--npm-woodDark); font-weight:700; letter-spacing:0.06em; border:1px solid var(--npm-outline);">ENDLESS WINTER · YEAR ${r.year}</span>
             <span style="color:var(--npm-parchment); font-weight:700;">Keepsake Chronicle · Legacy: ${esc(legacy.title)}</span>
@@ -516,6 +752,9 @@ export function createAlmanacController({
       );
     }
     if (r.eventEcho?.title) {
+      if (isFreshReveal && r.year !== 12) {
+        playEchoRipple();
+      }
       const echoSummary = r.eventEcho.summary ? ` — ${esc(r.eventEcho.summary)}` : '';
       recapParts.push(
         `<div class="almanac-event-recap-row"><strong>Last Winter Echo · ${esc(r.eventEcho.title)}</strong>${echoSummary}</div>`
@@ -575,7 +814,7 @@ export function createAlmanacController({
         <div class="chronicle-page-right">
           <div class="panel-heading">VILLAGE, HEIRLOOM &amp; CREW NOTES</div>
           ${featuredLetterHtml}
-          <div class="chronicle-events-list" style="overflow-y:auto; max-height:245px;">
+          <div class="chronicle-events-list">
             ${eventsHtml || '<div class="debrief-event-item">Snow settled quietly across the valley.</div>'}
           </div>
           ${toggleEventsHtml}

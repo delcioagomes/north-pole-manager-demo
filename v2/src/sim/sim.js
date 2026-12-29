@@ -211,7 +211,7 @@ function generateLettersForYear(state) {
     eraPool = LETTER_POOL.filter((l) => l.minYear <= state.year);
   }
 
-  // Era 2 (Y3-Y5): 4/yr; Era 3 (Y6-Y8): 4/yr; Era 4 (Y9-Y12): 3/yr -> drawn from 150 unique letters (50 per era), 0 repeats across 12-yr campaign!
+  // Era 2 (Y3-Y5): 4/yr; Era 3 (Y6-Y8): 4/yr; Era 4 (Y9-Y12): 3/yr -> drawn from 180 unique letters (60 per era), 0 repeats across 12-yr campaign!
   const targetCount = state.era === 4 ? 3 : 4;
 
   // Strictly prefer unseen letters so a 12-year campaign NEVER repeats a letter
@@ -243,11 +243,31 @@ function generateLettersForYear(state) {
     }
   }
 
+  // Wave 2 (Cycles 576–660): Family continuity draw bonus — at most 1 unseen follow-up for a remembered non-nuisance family
+  if (picked.length < targetCount && state.letterMemory && typeof state.letterMemory === 'object') {
+    const rememberedFamilies = new Set(
+      Object.entries(state.letterMemory)
+        .filter(([family, entry]) => {
+          if (!family || !entry || (Number(entry.niceCount) || 0) + (Number(entry.coalCount) || 0) <= 0) {
+            return false;
+          }
+          return LETTER_POOL.some((l) => l.family === family && l.tag !== 'nuisance');
+        })
+        .map(([family]) => family)
+    );
+    if (
+      rememberedFamilies.size > 0 &&
+      !picked.some((l) => l.tag !== 'nuisance' && l.family && rememberedFamilies.has(l.family))
+    ) {
+      takeOne(unseen.filter((l) => l.tag !== 'nuisance' && l.family && rememberedFamilies.has(l.family)));
+    }
+  }
+
   // Fill remaining slots from unseen era-appropriate letters first
   while (picked.length < targetCount && takeOne(unseen)) {
     // keep drawing distinct unseen letters
   }
-  // Only after exhausting all 50 letters in an era (deep endless play), draw non-consecutive fresh letters
+  // Only after exhausting all 60 letters in an era (deep endless play), draw non-consecutive fresh letters
   while (picked.length < targetCount && takeOne(fresh)) {
     // endless fallback
   }
@@ -1657,7 +1677,11 @@ export function runEmergencyDrive(state) {
   }
   const foodCost = next.resources.food >= 2 ? 2 : 0;
   const clampedBelief = clamp(Number(next.belief) || 0, 0, 35);
-  const beliefGain = Math.round(6 + (35 - clampedBelief) * 0.25);
+  const rawBeliefGain = Math.round(6 + (35 - clampedBelief) * 0.25);
+  const beliefGain =
+    getTunedDifficulty(next.difficulty).id === 'nightmare'
+      ? Math.max(4, rawBeliefGain - 2)
+      : rawBeliefGain;
   next.resources.food -= foodCost;
   next.resources.materials += 5;
   next.belief = round2(clamp(next.belief + beliefGain, 0, 100));
@@ -2531,6 +2555,17 @@ export function computeTotalFoodUpkeep(state) {
   return { total, santa, crew, upgrades, messHallSave };
 }
 
+export function computeComplacencyDecay(difficultyId, belief) {
+  const numBelief = Number(belief) || 0;
+  if (numBelief <= 80) return 0;
+  const over80 = numBelief - 80;
+  const diff = resolveDifficulty(difficultyId);
+  if (diff.id === 'nightmare') {
+    return round2(over80 * 0.44 + Math.pow(over80, 1.52) * 0.24);
+  }
+  return round2(over80 * 0.40);
+}
+
 export function resolveChristmasEve(state, liveActions = {}) {
   const next = cloneState(state);
   if (!next.hq) next.hq = createInitialHq(next.era);
@@ -2847,10 +2882,12 @@ export function resolveChristmasEve(state, liveActions = {}) {
   }
 
   // High-Belief complacency decay (>80% Belief requires active craft & care to hold)
-  const complacencyDecay = next.belief > 80 ? round2((next.belief - 80) * 0.40) : 0;
+  const complacencyDecay = computeComplacencyDecay(diff.id, next.belief);
   if (complacencyDecay >= 0.5) {
     events.push(
-      `High-Belief complacency pulled -${complacencyDecay} Belief (holding above 80% takes active craft & judging).`
+      diff.id === 'nightmare'
+        ? `High-Belief complacency pulled -${complacencyDecay} Belief (steepening Nightmare drag above 80% — takes active craft & judging).`
+        : `High-Belief complacency pulled -${complacencyDecay} Belief (holding above 80% takes active craft & judging).`
     );
   }
 
@@ -3679,12 +3716,7 @@ export function evaluateDynastyLegacy(state) {
     )
       ? 1
       : 0);
-  const lateFadingHearth =
-    Boolean(safeState.fadingHearth) ||
-    history.some(
-      (h, idx) => Number(h.year ?? idx + 1) >= 6 && Number(h.belief ?? h.beliefAfter ?? 100) <= 18
-    );
-  const sustainedFadingCrisis = lateFadingHearth || fadingYearsCount >= 2;
+  const sustainedFadingCrisis = fadingYearsCount >= 2 || Boolean(safeState.fadingHearth);
   const peakMallPressure = Math.max(
     Number(safeState.mallPressure) || 0,
     ...history.map((h) => Number(h.mallPressure) || 0)
@@ -3738,15 +3770,15 @@ export function evaluateDynastyLegacy(state) {
       id: 'mall_buster',
       title: 'The Mall-Buster',
       epitaph:
-        'Neon shopping plazas rose on every continent, yet your sleigh outshone them all with true winter wonder.',
-      requirement: 'Holding 60%+ Belief against 30%+ Age-4 Mall Pressure.',
+        'Neon shopping plazas rose on every continent, yet your cedar sleigh still left every porch lit at dawn.',
+      requirement: 'Hold 60%+ Belief against 30%+ Age-4 Mall Pressure through Year 12.',
       unlocked,
       redeemed,
     };
   }
 
-  // 4. The Hearthkeeper — High Belief (72%+), no late Fading Hearth crisis, hand-crafted, fair elves
-  if (belief >= 72 && !lateFadingHearth) {
+  // 4. The Hearthkeeper — High Belief (72%+), no sustained Fading Hearth crisis, hand-crafted, fair elves
+  if (belief >= 72 && !sustainedFadingCrisis) {
     return {
       id: 'hearthkeeper',
       title: 'The Hearthkeeper',
@@ -3758,14 +3790,14 @@ export function evaluateDynastyLegacy(state) {
     };
   }
 
-  // 5. The Stubborn Miracle — Recovered into 45–71% after a sustained Fading Hearth crisis, or survived late crisis
+  // 5. The Stubborn Miracle — Recovered into 45–71% after 2+ Fading Hearth winters, or finished in crisis
   if (sustainedFadingCrisis) {
     return {
       id: 'stubborn_miracle',
       title: 'The Stubborn Miracle',
       epitaph:
-        'When the embers nearly died in the deepest frost, you cupped the last spark and carried Christmas through.',
-      requirement: 'Survived a sustained Fading Hearth crisis — keep 45%+ Belief through Year 12 to seal this legacy.',
+        'Through empty timber bins and frozen inkwells, you kept every workbench burning past midnight.',
+      requirement: 'Survived 2+ Fading Hearth winters (or finished in crisis) and held 45%+ Belief through Year 12.',
       unlocked,
       redeemed,
     };

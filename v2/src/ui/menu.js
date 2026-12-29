@@ -43,6 +43,11 @@ import {
   registerInputInterceptor,
 } from './input.js';
 
+import {
+  loadHallOfFame,
+  renderHallOfFameStripHtml,
+} from './almanac.js';
+
 const SETTINGS_KEY = 'npm_v2_settings';
 const DAWN_CLEARED_KEY = 'npm_v2_dawn_cleared';
 const REDUCED_MOTION_KEY = 'npm_v2_reduced_motion';
@@ -911,7 +916,7 @@ export function createMenuController({
       const selected = settings.difficulty === card.id;
       return `
         <button type="button" class="diff-visual-card ${selected ? 'is-selected' : ''}" data-diff="${esc(card.id)}">
-          <canvas class="diff-card-canvas" data-diff-canvas="${esc(card.id)}" width="360" height="302"></canvas>
+          <canvas class="diff-card-canvas" data-diff-canvas="${esc(card.id)}" width="360" height="218"></canvas>
           <div class="diff-card-banner">
             <div class="diff-card-title">${esc(card.shortTitle)}</div>
             <div class="diff-card-cue">${esc(card.cue)}</div>
@@ -924,6 +929,8 @@ export function createMenuController({
       MENU_DIFFICULTY_CARDS.find((c) => c.id === settings.difficulty) || MENU_DIFFICULTY_CARDS[1];
     const dawnCleared = isDawnCleared();
     const useFastStart = dawnCleared && skipDawnStart;
+    const hof = loadHallOfFame();
+    const hofHtml = hof.finishes > 0 ? renderHallOfFameStripHtml(hof, { compact: true }) : '';
 
     menuContentEl.innerHTML = `
       <div class="menu-campaign-head">
@@ -931,6 +938,7 @@ export function createMenuController({
         <span id="menu-campaign-hint" class="menu-control-hint">${esc(getCampaignHintText(Boolean(findContinueSlot()) && campaignFocusMode === 'continue'))}</span>
       </div>
       <div class="difficulty-visual-grid">${diffCards}</div>
+      ${hofHtml}
       <div class="menu-cta-bar">
         <div class="menu-setup-controls">
           <div class="menu-setup-row">
@@ -1010,9 +1018,9 @@ export function createMenuController({
 
     const overwriteChooserHtml = overwriteChooserOpen
       ? `
-      <div id="menu-overwrite-chooser" class="audio-controls-box" style="margin-top:8px; border:2px solid #d4a442; background:rgba(92,24,24,0.92); color:#fff7e6; flex-direction:column; align-items:stretch; gap:8px; padding:10px 14px;">
+      <div id="menu-overwrite-chooser" class="audio-controls-box overwrite-chooser" style="margin-top:8px; flex-direction:column; align-items:stretch; gap:8px; padding:10px 14px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <div style="font-weight:700; color:#ffd77a;">All 3 save slots are full — choose which slot to overwrite:</div>
+          <div style="font-weight:700; color:var(--npm-gold);">All 3 save slots are full — choose which slot to overwrite:</div>
           <span id="menu-overwrite-hint" class="menu-control-hint">${esc(getOverwriteHintText())}</span>
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
@@ -1222,11 +1230,14 @@ export function createMenuController({
           ${renderRichSaveMetaHtml(idx, saved)}
           <div class="save-slot-actions">
             <button type="button" class="snes-btn snes-btn-pine snes-btn-sm ${isRowSelected && savesCursorCol === 0 ? 'snes-focused' : ''}" data-load-slot="${idx}">LOAD</button>
-            <button type="button" class="snes-btn snes-btn-primary snes-btn-sm ${isRowSelected && savesCursorCol === 1 ? 'snes-focused' : ''}" data-del-slot="${idx}" ${isConfirmingDelete ? 'style="background:#a31621; border-color:#ffd77a; box-shadow:0 0 0 2px #ff5a5f;"' : ''}>${isConfirmingDelete ? 'CONFIRM DELETE?' : 'DELETE'}</button>
+            <button type="button" class="snes-btn snes-btn-primary snes-btn-sm ${isRowSelected && savesCursorCol === 1 ? 'snes-focused' : ''}${isConfirmingDelete ? ' btn-confirm-danger' : ''}" data-del-slot="${idx}">${isConfirmingDelete ? 'CONFIRM DELETE?' : 'DELETE'}</button>
           </div>
         </div>
       `;
     }).join('');
+
+    const hof = loadHallOfFame();
+    const hofHtml = renderHallOfFameStripHtml(hof);
 
     menuContentEl.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:12px;">
@@ -1236,6 +1247,7 @@ export function createMenuController({
         </div>
         <p class="menu-lead">Active slot auto-saves after every committed action and December 26 Winter Chronicle.</p>
         <div class="save-slot-list">${rows}</div>
+        ${hofHtml}
       </div>
     `;
 
@@ -1423,7 +1435,7 @@ export function createMenuController({
       return `
         <div class="save-slot-row">
           ${metaHtml}
-          <button type="button" class="snes-btn ${isConfirmingOverwrite ? 'snes-btn-primary' : 'snes-btn-pine'} snes-btn-sm ${saveModalCursorSlot === idx ? 'snes-focused' : ''}" data-write-slot="${idx}" ${isConfirmingOverwrite ? 'style="background:#a31621; border-color:#ffd77a; box-shadow:0 0 0 2px #d4a442;"' : ''}>${isConfirmingOverwrite ? 'OVERWRITE SLOT?' : 'SAVE HERE'}</button>
+          <button type="button" class="snes-btn ${isConfirmingOverwrite ? 'snes-btn-primary btn-confirm-danger' : 'snes-btn-pine'} snes-btn-sm ${saveModalCursorSlot === idx ? 'snes-focused' : ''}" data-write-slot="${idx}">${isConfirmingOverwrite ? 'OVERWRITE SLOT?' : 'SAVE HERE'}</button>
         </div>
       `;
     }).join('');

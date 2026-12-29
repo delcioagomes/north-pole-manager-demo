@@ -162,23 +162,6 @@ function isReducedMotion() {
 
 syncReducedMotion();
 
-document.addEventListener('click', (e) => {
-  const toggleBtn = e.target?.closest?.('#btn-toggle-reduced-motion');
-  if (!toggleBtn) return;
-  let nextVal = false;
-  try {
-    const cur = localStorage.getItem('npm_v2_reduced_motion') === '1';
-    nextVal = !cur;
-    localStorage.setItem('npm_v2_reduced_motion', nextVal ? '1' : '0');
-  } catch {
-    nextVal = !document.body?.classList.contains('reduced-motion');
-    document.body?.classList.toggle('reduced-motion', nextVal);
-  }
-  syncReducedMotion();
-  toggleBtn.setAttribute('aria-pressed', nextVal ? 'true' : 'false');
-  playClick();
-});
-
 /* ============================================================================
  * APP STATE & AUTOMATIC 4-AGE COLOR SCRIPT
  * ========================================================================== */
@@ -212,6 +195,7 @@ const app = {
   milestoneData: null,
   wasGuildWalkout: false,
   hqDrawerTab: 'room', // 'room' | 'elves' | 'toys'
+  y1ElfTouched: false,
   selectedBuildSize: 'small', // 'small' | 'medium' | 'large'
   editingElfId: null,
   hqFocusMode: 'grid', // 'grid' | 'drawer'
@@ -399,7 +383,9 @@ function finalizeRunToDebrief(nextState) {
   app.activeStepId = nextYearFirstStep;
   autosaveActiveSlot();
 
-  if (nextState.lastReport?.eraTransition) {
+  if (nextState.lastReport?.year === 12) {
+    // Year 12 Legacy Reveal fanfare fires once in almanac.js
+  } else if (nextState.lastReport?.eraTransition) {
     playEraFanfare(nextState.lastReport.newEra || nextState.era);
   } else if (nextState.lastReport?.santaHandoff) {
     playEraFanfare(nextState.era);
@@ -504,6 +490,7 @@ const menuCtrl = createMenuController({
     app.selectedLetterId = nextState.letters?.[0]?.instanceId || null;
     app.craftPolishBonus = 0;
     app.craftCompletedYear = null;
+    app.y1ElfTouched = false;
     app.hqDrawerTab = 'room';
     app.selectedBuildSize = 'small';
     app.editingElfId = null;
@@ -1828,20 +1815,43 @@ function patchSantaCard(st) {
   });
 }
 
+function renderY1StepStripHtml(st) {
+  if (!st || st.year !== 1) return '';
+  const hasWorkshop =
+    Array.isArray(st.hq?.grid) &&
+    st.hq.grid.some(
+      (row) =>
+        Array.isArray(row) &&
+        row.some((c) => c && c.type === 'workshop' && c.status === 'built')
+    );
+  const hasElfAssigned =
+    Boolean(app.y1ElfTouched) ||
+    (Array.isArray(st.helpers) &&
+      (st.helpers.length > 1 || st.helpers.some((h) => h && h.role === 'gather')));
+  return `
+    <div class="y1-step-strip" role="status" aria-label="Year 1 Progress">
+      <span class="y1-step-pip ${hasWorkshop ? 'done' : ''}">1. Workshop</span>
+      <span class="y1-step-pip ${hasElfAssigned ? 'done' : ''}">2. Elves</span>
+      <span class="y1-step-pip">3. Launch</span>
+    </div>
+  `;
+}
+
 function patchHqContextDrawer(rightSlot, st) {
   const tab = app.hqDrawerTab || 'room';
+  const y1StripHtml = renderY1StepStripHtml(st);
   const showFadingBanner = Boolean(st?.fadingHearth) || (Number(st?.belief) || 0) <= 22;
   const driveUsed = Boolean(st?.emergencyDriveUsedThisYear);
-  const canDrive = !driveUsed && (Number(st?.resources?.food) || 0) >= 2;
+  const foodCost = (Number(st?.resources?.food) || 0) >= 2 ? 2 : 0;
+  const canDrive = !driveUsed;
   const fadingBannerHtml = showFadingBanner
     ? `
       <div class="fading-hearth-banner">
         <div class="fading-hearth-title">FADING HEARTH RECOVERY OBJECTIVE</div>
         <div class="fading-hearth-desc">Reach 30% Belief to reignite the North Pole! (${Math.round(st.belief)}% / 30%)</div>
         <button id="btn-emergency-drive" type="button" class="wax-btn wax-btn-crimson drawer-full-btn" ${canDrive ? '' : 'disabled'}>
-          ${driveUsed ? 'COMMUNITY DRIVE HELD THIS WINTER ✓' : 'HOLD COMMUNITY DRIVE (0 WOOD, 2 FOOD)'}
+          ${driveUsed ? 'COMMUNITY DRIVE HELD THIS WINTER ✓' : `HOLD COMMUNITY DRIVE (0 WOOD, ${foodCost} FOOD)`}
         </button>
-        ${!driveUsed && !canDrive ? '<div class="fading-hearth-warn">Need 2 Food to rally the village.</div>' : ''}
       </div>
     `
     : '';
@@ -1889,6 +1899,7 @@ function patchHqContextDrawer(rightSlot, st) {
   const walkoutBannerHtml = getGuildWalkoutBannerHtml(st);
 
   rightSlot.innerHTML = `
+    ${y1StripHtml}
     ${seasonalBannerHtml}
     ${eventEchoHtml}
     ${walkoutBannerHtml}
@@ -2132,7 +2143,7 @@ function patchRoomTab(body, st) {
           spawnHqBurst(row, col, 'build', 14);
         }
         if (app.state.year <= 2) {
-          setBark('Check Elves or press Next to fly the sleigh!');
+          setBark('Check Elves or choose Next to fly the sleigh!');
         } else {
           setBark(`Workshop: "${app.state.lastNotice || 'Facility constructed!'}"`);
         }
@@ -2386,6 +2397,7 @@ function patchRoomTab(body, st) {
     btn.addEventListener('click', () => {
       playClick();
       const eid = btn.getAttribute('data-assign-elf');
+      app.y1ElfTouched = true;
       commitState(assignElfToRoom(app.state, eid, row, col));
       setBark(`Roster: "${app.state.lastNotice || 'Elf reassigned!'}"`);
       renderHub();
@@ -2565,6 +2577,7 @@ function patchElvesTab(body, st) {
       playClick();
       const hid = btn.getAttribute('data-helper-id');
       const rid = btn.getAttribute('data-role-id');
+      app.y1ElfTouched = true;
       commitState(assignHelper(app.state, hid, rid));
       const helper = app.state.helpers.find((h) => h.id === hid);
       setBark(`${helper?.name || 'Elf'}: "On ${ROLES[rid]?.label || rid} duty, Santa!"`);
@@ -2605,6 +2618,7 @@ function patchElvesTab(body, st) {
     btn.addEventListener('click', () => {
       playCoinClink();
       const cid = btn.getAttribute('data-hire-id');
+      app.y1ElfTouched = true;
       commitState(hireElf(app.state, cid));
       setBark(`Hiring Camp: "${app.state.lastNotice || 'New elf joined!'}"`);
       renderHub();
@@ -3017,7 +3031,7 @@ function patchDeliverPanel(rightSlot, st) {
       playClick();
       const warnEl = rightSlot.querySelector('.launch-summary span:last-child');
       if (warnEl) {
-        warnEl.innerHTML = `<strong style="color:var(--npm-crimson-bright);">${unread} children are still waiting. Launch anyway? (-${unreadPenalty} Belief)</strong>`;
+        warnEl.innerHTML = `<strong style="color:var(--npm-crimson-bright);">${unread} ${unread === 1 ? 'sender is' : 'senders are'} still waiting. Launch anyway? (-${unreadPenalty} Belief)</strong>`;
       }
       if (mode === 'manual' && manualBtn) {
         manualBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">Select again to fly with ${unread} unread</span>`;
@@ -3025,7 +3039,7 @@ function patchDeliverPanel(rightSlot, st) {
       if (mode === 'sim' && simBtn) {
         simBtn.innerHTML = `LAUNCH ANYWAY (-${unreadPenalty} BELIEF)<span class="btn-sub">Select again for auto-deliver</span>`;
       }
-      setBark(`${unread} children are still waiting. Select again to launch anyway (-${unreadPenalty} Belief).`);
+      setBark(`${unread} ${unread === 1 ? 'household is' : 'households are'} still waiting. Select again to launch anyway (-${unreadPenalty} Belief).`);
       return;
     }
     pendingLaunchMode = null;
@@ -4342,7 +4356,7 @@ function drawLiveCanvases(time) {
           app.hqHovered,
           adj,
           time,
-          { shakeX: hqShakeX, shakeY: hqShakeY, particles: app.hqParticles }
+          { shakeX: hqShakeX, shakeY: hqShakeY, particles: app.hqParticles, reducedMotion: isReducedMotion() }
         );
       }
       if (liveSantaCardCanvas && liveSantaCardCanvas.isConnected) {

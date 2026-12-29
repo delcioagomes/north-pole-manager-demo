@@ -19,6 +19,15 @@ function recordKnownEra(eraVal) {
 }
 
 /**
+ * Shared chimney hit half-width geometry helper.
+ * Single source of truth used by both rendering (sprites.js) and physics/hit detection (climax.js).
+ */
+export function getChimneyHitHalfWidth(chimneyW) {
+  const w = Number.isFinite(Number(chimneyW)) ? Number(chimneyW) : 36;
+  return Math.max(28, w * 0.5 + 10);
+}
+
+/**
  * Pure geometry helper for Era 4 sweeping pale-gold searchlight beams.
  * Shared by both rendering (sprites.js) and gameplay detection (climax.js).
  */
@@ -1871,13 +1880,45 @@ export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = nul
     headerY += nameStep;
   }
 
-  if (senderMeta) {
+  const rawAge = Number(letter.age);
+  const parsedAgeMatch = !Number.isFinite(rawAge)
+    ? /\bAge\s+(\d+)\b/i.exec(String(senderMeta || letter.sender || letter.name || ''))
+    : null;
+  const resolvedAge = Number.isFinite(rawAge)
+    ? rawAge
+    : parsedAgeMatch
+      ? Number(parsedAgeMatch[1])
+      : NaN;
+  const isHeirloomAdult = Number.isFinite(resolvedAge) && resolvedAge >= 18;
+  const effectiveMeta = senderMeta || (isHeirloomAdult ? `Age ${Math.floor(resolvedAge)}` : '');
+
+  if (effectiveMeta) {
     ctx.font = bigDesk ? 'bold 15px monospace' : 'bold 14px monospace';
     ctx.fillStyle = pal.woodMid;
-    const metaLines = wrapLines(ctx, senderMeta, headerMaxW, 2);
+    const metaLines = wrapLines(ctx, effectiveMeta, headerMaxW, 2);
     const metaStep = bigDesk ? 20 : 16;
-    for (const ml of metaLines) {
+    for (let mi = 0; mi < metaLines.length; mi++) {
+      const ml = metaLines[mi];
       ctx.fillText(ml, textX, headerY);
+      if (isHeirloomAdult && mi === metaLines.length - 1) {
+        const metaW = Math.ceil(ctx.measureText(ml).width);
+        ctx.font = 'bold 14px monospace';
+        const tagLabel = 'HEIRLOOM';
+        const tagPadX = 6;
+        const tagW = Math.ceil(ctx.measureText(tagLabel).width) + tagPadX * 2;
+        const tagH = 18;
+        const sameLine = metaW + 8 + tagW <= headerMaxW;
+        const tagX = sameLine ? textX + metaW + 8 : textX;
+        const tagY = sameLine ? headerY - 1 : headerY + metaStep;
+        box(ctx, tagX, tagY, tagW, tagH, pal.parchmentShade, pal.woodMid, 1);
+        ctx.fillStyle = pal.woodDark;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tagLabel, tagX + tagPadX, tagY + i(tagH * 0.5) + 1);
+        ctx.textBaseline = 'top';
+        ctx.font = bigDesk ? 'bold 15px monospace' : 'bold 14px monospace';
+        ctx.fillStyle = pal.woodMid;
+        if (!sameLine) headerY += tagH + 4;
+      }
       headerY += metaStep;
     }
   }
@@ -1982,7 +2023,12 @@ export function drawDeskLetter(ctx, rect, palOrKey, letter = {}, stampAnim = nul
 
 function isReducedMotionActive(overrideVal) {
   if (typeof overrideVal === 'boolean') return overrideVal;
-  return typeof document !== 'undefined' && Boolean(document.body?.classList?.contains('reduced-motion'));
+  if (typeof document !== 'undefined' && document.body?.classList?.contains('reduced-motion')) return true;
+  try {
+    return typeof window !== 'undefined' && Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -2052,11 +2098,11 @@ function drawChimneyHearthSmoke(ctx, cx, baseY, pal, time, seed = 0, opts = {}) 
     const sh = Math.max(2, sz - 1);
 
     const fill = isCoal
-      ? (sm === 0 ? '#2b2533' : '#4a4254')
+      ? (sm === 0 ? pal.ink : pal.hearthBrickDark)
       : isLit
         ? (sm === 0 ? pal.parchment : sm === 1 ? pal.snow : pal.parchmentShade)
         : pal.parchmentShade;
-    const rim = isCoal ? '#6d6678' : isLit ? pal.parchment : pal.snow;
+    const rim = isCoal ? pal.woodMid : isLit ? pal.parchment : pal.snow;
 
     // Subtle espresso bottom shadow so wisps separate crisply against bright sky/aurora
     if (sm < 2) {
@@ -2923,7 +2969,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
         : h.hit
           ? pal.pineLight
           : isCoalStop
-            ? (Math.floor(time * 5) % 2 === 0 ? pal.crimsonBright : '#4a4254')
+            ? (Math.floor(time * 5) % 2 === 0 ? pal.crimsonBright : pal.hearthBrick)
             : (Math.floor(time * 5) % 2 === 0 ? pal.gold : pal.ember);
     box(ctx, cx - 5, cy - 4, cw + 10, 9, rimCol, pal.outline, 2);
     px(ctx, cx + 3, cy - 2, cw - 6, 4, h.hit && !isCoalHit ? pal.gold : pal.outline);
@@ -2948,6 +2994,25 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
         px(ctx, cx + i(cw / 2) - 5, starY, 10, 4, pal.gold);
         px(ctx, cx + i(cw / 2) - 2, starY - 3, 4, 10, pal.gold);
         px(ctx, cx + i(cw / 2) - 1, starY, 2, 4, pal.parchment);
+        // 3 tiny gentle rising stepped pixel smoke puffs above lit chimneys (static under reducedMotion)
+        const puffBaseX = cx + i(cw * 0.5);
+        const puffBaseY = starY - 8;
+        ctx.save();
+        for (let sp = 0; sp < 3; sp++) {
+          const frac = reducedMotion
+            ? 0.16 + sp * 0.31
+            : (time * 0.55 + (h.index || 0) * 0.27 + sp / 3) % 1;
+          const sway = reducedMotion
+            ? sp * 2 - 2
+            : Math.round(wind * frac * 0.04 + Math.sin(time * 2.0 + sp * 1.7 + (h.index || 0)) * 2);
+          const puffX = puffBaseX + sway - (sp === 1 ? 2 : 1);
+          const puffY = puffBaseY - i(frac * 18);
+          const pw = sp === 1 ? 5 : 4;
+          const ph = sp === 2 ? 2 : 3;
+          ctx.globalAlpha = reducedMotion ? 0.58 - sp * 0.1 : Math.max(0.18, 0.72 - frac * 0.48);
+          px(ctx, puffX, puffY, pw, ph, sp % 2 === 0 ? pal.parchment : pal.snow);
+        }
+        ctx.restore();
       }
     }
 
@@ -3014,7 +3079,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       const hDt = (-initVy + Math.sqrt(Math.max(0, initVy * initVy + 2 * gravity * hDy))) / Math.max(1, gravity);
       const hImpactX = dropX0 + (initVx + wind * 0.35) * hDt;
       const hChimCxAtImpact = rx + i(h.chimneyX) + i(h.chimneyW) * 0.5 - scrollSpeed * hDt;
-      const hitHalfW = Math.max(28, i(h.chimneyW) * 0.5 + 10);
+      const hitHalfW = getChimneyHitHalfWidth(h.chimneyW);
       if (Math.abs(hImpactX - hChimCxAtImpact) <= hitHalfW) {
         alignedHouse = { house: h, chimY: hChimY, impactX: hImpactX, chimCx: rx + i(h.chimneyX) + i(h.chimneyW) * 0.5 };
         break;
@@ -3025,8 +3090,8 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     const markerY = i(alignedHouse ? alignedHouse.chimY : chimneyY);
     const markerImpactX = i(alignedHouse ? alignedHouse.impactX : impactX);
     const plumbCol = isAligned ? (nextDropCoal ? pal.crimsonBright : pal.pineLight) : '#7c8b9e';
-    const markerCol = isAligned ? (nextDropCoal ? pal.crimsonBright : pal.gold) : '#64748b';
-    const markerHi = isAligned ? pal.parchment : '#94a3b8';
+    const markerCol = isAligned ? (nextDropCoal ? pal.crimsonBright : pal.gold) : pal.coldBlue;
+    const markerHi = isAligned ? pal.parchment : pal.snow;
 
     // Dotted vertical plumb line directly under the sleigh to impact height
     for (let pyDot = dropY0 + 8; pyDot < markerY - 4; pyDot += 12) {
@@ -3085,11 +3150,11 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       const btw = Math.ceil(ctx.measureText(badgeText).width) + 18;
       const bx = Math.max(rx + 6, Math.min(rx + rw - btw - 6, markerImpactX - i(btw * 0.5)));
       const by = markerY - 42;
-      bevelBox(ctx, bx, by, btw, 24, '#334155', '#64748b', pal.outline, pal.outline, 2);
-      drawHudText(badgeText, bx + i(btw * 0.5), by + 12, '#cbd5e1', 'center');
+      bevelBox(ctx, bx, by, btw, 24, pal.uiPanel, pal.coldBlue, pal.outline, pal.outline, 2);
+      drawHudText(badgeText, bx + i(btw * 0.5), by + 12, pal.snow, 'center');
       px(ctx, markerImpactX - 5, by + 24, 10, 2, pal.outline);
-      px(ctx, markerImpactX - 3, by + 26, 6, 2, '#64748b');
-      px(ctx, markerImpactX - 1, by + 28, 2, 2, '#94a3b8');
+      px(ctx, markerImpactX - 3, by + 26, 6, 2, pal.coldBlue);
+      px(ctx, markerImpactX - 1, by + 28, 2, 2, pal.snow);
     }
     void chimneyShift;
   }
@@ -3111,7 +3176,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     if (g.payloadType === 'coal') {
       // Rising dark smoke puffs behind falling lump of coal
       px(ctx, gx - 3, gy - 14, 6, 5, '#4b4454');
-      px(ctx, gx - 1, gy - 22, 4, 4, '#6d6678');
+      px(ctx, gx - 1, gy - 22, 4, 4, pal.woodMid);
       // Jagged dark lump of coal (NOT a wrapped present!)
       box(ctx, gx - 8, gy - 6, 16, 13, '#25202b', pal.outline, 2);
       px(ctx, gx - 5, gy - 9, 10, 4, '#393242');
@@ -3143,7 +3208,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
       else if (p.colorKey === 'pine') pCol = pal.pineLight;
       else pCol = pal.snow;
     } else if (p.kind === 'soot') {
-      pCol = p.life > 0.42 ? '#2b2533' : p.life > 0.2 ? '#4d4659' : '#7a7387';
+      pCol = p.life > 0.42 ? pal.ink : p.life > 0.2 ? pal.hearthBrickDark : pal.woodMid;
     } else if (p.kind === 'smoke') {
       pCol = p.life > 0.45 ? pal.snow : pal.parchmentShade;
     } else if (p.kind === 'gold') {
@@ -3304,9 +3369,9 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
     'center'
   );
 
-  // Live BONUS CHEER badge when all unvisited deliverable houses ahead are already hit,
+  // Live BONUS +2 MORALE badge when all unvisited deliverable houses ahead are already hit,
   // bonus morale cap (< 3 drops -> +6 morale) has not yet been reached,
-  // and at least one chimney is still within/ahead of the ballistic drop window (never bait empty snow drops!)
+  // and eligible unclaimed non-coal chimneys remain in [sleighX - 40, rx + rw] within the horizon!
   const hasUnhitAhead = houses.some(
     (h) => !h.hit && h.verdict !== 'unread' && rx + i(h.chimneyX + h.chimneyW) >= sleighX - 40
   );
@@ -3314,19 +3379,26 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   const dropY0Spare = sleighY + 12;
   const initVxSpare = Number(manualState.dropInitVx ?? 0);
   const initVySpare = Number(manualState.dropInitVy ?? 95);
-  const hasChimneyInDropWindow = houses.some((h) => {
-    if (h.verdict === 'unread' || h.verdict === 'coal' || h.bonusClaimed) return false;
+  let eligibleAheadCount = 0;
+  for (const h of houses) {
+    if (h.verdict === 'unread' || h.verdict === 'coal' || h.bonusClaimed) continue;
+    const hLeft = rx + i(h.chimneyX);
+    const hRight = rx + i(h.chimneyX + h.chimneyW);
+    if (hRight < sleighX - 40 || hLeft > rx + rw) continue;
     const hChimY = groundY - i(h.h) - 22 - i(h.chimneyH) + 10;
     const hDy = Math.max(8, hChimY - dropY0Spare);
     const hDt = (-initVySpare + Math.sqrt(Math.max(0, initVySpare * initVySpare + 2 * gravity * hDy))) / Math.max(1, gravity);
     const hImpactX = dropX0Spare + (initVxSpare + wind * 0.35) * hDt;
     const hChimCxAtImpact = rx + i(h.chimneyX) + i(h.chimneyW) * 0.5 - scrollSpeed * hDt;
-    const hitHalfW = Math.max(28, i(h.chimneyW) * 0.5 + 10);
-    return hChimCxAtImpact + hitHalfW >= hImpactX;
-  });
+    const hitHalfW = getChimneyHitHalfWidth(h.chimneyW);
+    if (hChimCxAtImpact + hitHalfW >= hImpactX && hChimCxAtImpact <= rx + rw) {
+      eligibleAheadCount += 1;
+    }
+  }
   const bonusDrops = Math.max(0, Math.floor(Number(manualState.bonusDrops) || 0));
-  if (giftsLeft > 0 && !hasUnhitAhead && hasChimneyInDropWindow && bonusDrops < 3 && !manualState.finished) {
-    const spareText = `BONUS CHEER (+${giftsLeft})`;
+  const bonusLeft = Math.min(giftsLeft, Math.max(0, 3 - bonusDrops), eligibleAheadCount);
+  if (bonusLeft > 0 && !hasUnhitAhead && !manualState.finished) {
+    const spareText = `BONUS +2 MORALE (${bonusLeft} LEFT)`;
     ctx.font = 'bold 14px monospace';
     const stw = Math.ceil(ctx.measureText(spareText).width) + 20;
     const sparePulse = !reducedMotion && Math.floor(time * 5) % 2 === 0;
@@ -3346,7 +3418,7 @@ export function drawManualClimaxRun(ctx, rect, palOrKey, manualState = {}, time 
   const eraText = eraRuleLabels[era] || 'ERA 1 · CALM HEARTH';
   ctx.font = 'bold 14px monospace';
   const etw = Math.ceil(ctx.measureText(eraText).width) + 20;
-  const eraBadgeFill = spottedFlash ? pal.crimson : smokeGustActive ? '#475569' : pal.uiPanel;
+  const eraBadgeFill = spottedFlash ? pal.crimson : smokeGustActive ? pal.coldBlue : pal.uiPanel;
   const eraBadgeHi = spottedActive ? pal.gold : smokeGustActive ? pal.snow : pal.woodLight;
   bevelBox(ctx, rx + rw - etw - 12, ry + 12, etw, 28, eraBadgeFill, eraBadgeHi, pal.outline, pal.outline, 2);
   drawHudText(
@@ -5448,10 +5520,10 @@ export function drawXcomHqCutaway(
     px(ctx, moonX - 5, moonY - 5, 6, 5, pal.gold);
     px(ctx, moonX + 1, moonY + 1, 4, 4, pal.parchmentShade);
 
-    // Billowing Multi-Layered 16-Bit Aurora Curtains
+    // Billowing Multi-Layered 16-Bit Aurora Curtains (calm static veil when reducedMotion)
     for (let ax = bgX + 12; ax < bgX + bgW - 12; ax += 10) {
-      const wave1 = Math.round(Math.sin(ax * 0.02 + time * 1.1) * 9);
-      const wave2 = Math.round(Math.cos(ax * 0.031 - time * 0.85) * 6);
+      const wave1 = reducedMotion ? 0 : Math.round(Math.sin(ax * 0.02 + time * 1.1) * 9);
+      const wave2 = reducedMotion ? 0 : Math.round(Math.cos(ax * 0.031 - time * 0.85) * 6);
       const ribbonY = ry + 6 + wave1;
       const hCurtain = 16 + ((Math.abs(ax) * 3) % 12);
       ctx.globalAlpha = 0.26;
@@ -5465,18 +5537,18 @@ export function drawXcomHqCutaway(
     }
     ctx.globalAlpha = 1;
 
-    // Glowing 4-point SNES Stars & twinkling starfield
+    // Glowing 4-point SNES Stars & twinkling starfield (static under reducedMotion)
     for (let st = 0; st < 42; st++) {
       const sx = rx - 80 + ((st * 73) % (rw + 160));
       const sy = ry - 26 + ((st * 29) % Math.max(28, surfY - ry - 30));
-      const blink = Math.floor(time * 2.6 + st) % 6;
-      if (st % 7 === 0 && blink < 2) {
+      const blink = reducedMotion ? 3 : Math.floor(time * 2.6 + st) % 6;
+      if (!reducedMotion && st % 7 === 0 && blink < 2) {
         // 4-point SNES sparkle cross
         px(ctx, sx - 2, sy, 5, 1, pal.gold);
         px(ctx, sx, sy - 2, 1, 5, pal.gold);
         px(ctx, sx, sy, 1, 1, pal.parchment);
       } else {
-        const sz = blink === 0 ? 3 : 2;
+        const sz = !reducedMotion && blink === 0 ? 3 : 2;
         px(ctx, sx, sy, sz, sz, st % 4 === 0 ? pal.gold : pal.snow);
       }
     }
@@ -5622,20 +5694,172 @@ export function drawXcomHqCutaway(
       }
     }
     ctx.restore();
+  } else if (annualEventId === 'northern_timber_thaw') {
+    const speckCount = 6;
+    const speckSpan = Math.max(160, rw - 48);
+    ctx.save();
+    for (let sp = 0; sp < speckCount; sp++) {
+      const frac = reducedMotion
+        ? 0.25 + (sp % 3) * 0.22
+        : (time * (0.28 + (sp % 3) * 0.08) + sp * 0.19) % 1;
+      const driftX = reducedMotion ? 0 : Math.round(Math.sin(time * 1.4 + sp * 2.3) * 4);
+      const sx = rx + 24 + i((sp / (speckCount - 1)) * speckSpan) + driftX;
+      const sy = surfY - 22 + i(frac * 18);
+      ctx.globalAlpha = reducedMotion ? 0.44 : Math.max(0.14, 0.58 - frac * 0.36);
+      px(ctx, sx, sy, sp % 2 === 0 ? 2 : 3, 2, sp % 2 === 0 ? pal.pineLight : pal.snow);
+    }
+    ctx.restore();
+  } else if (annualEventId === 'neighboring_hearth_pact') {
+    const ridgeXs = [rx + Math.max(24, i(rw * 0.09)), rx + rw - Math.max(24, i(rw * 0.09))];
+    ctx.save();
+    for (let rIdx = 0; rIdx < ridgeXs.length; rIdx++) {
+      const baseX = ridgeXs[rIdx];
+      ctx.globalAlpha = 0.65;
+      px(ctx, baseX - 3, surfY - 6, 6, 4, pal.woodLight);
+      px(ctx, baseX - 1, surfY - 4, 2, 2, pal.ember);
+      for (let w = 0; w < 3; w++) {
+        const frac = reducedMotion
+          ? 0.18 + w * 0.28
+          : (time * 0.22 + rIdx * 0.37 + w / 3) % 1;
+        const sway = reducedMotion ? w * 2 : Math.round(Math.sin(time * 1.5 + w + rIdx) * 3 + frac * 6);
+        const wx = baseX + sway - 2;
+        const wy = surfY - 10 - i(frac * 26);
+        const sz = w === 1 ? 5 : 4;
+        ctx.globalAlpha = reducedMotion ? 0.38 - w * 0.06 : Math.max(0.12, 0.5 - frac * 0.32);
+        px(ctx, wx, wy, sz, Math.max(2, sz - 1), w % 2 === 0 ? pal.parchment : pal.snow);
+      }
+    }
+    ctx.restore();
+  } else if (annualEventId === 'pneumatic_post_jam') {
+    const ventXs = [layout.cells[0][1].cx, layout.cells[0][3].cx];
+    const ventBaseY = layout.cells[0][0].y - 10;
+    ctx.save();
+    for (let vIdx = 0; vIdx < ventXs.length; vIdx++) {
+      const vx0 = ventXs[vIdx];
+      for (let p = 0; p < 3; p++) {
+        const frac = reducedMotion
+          ? 0.18 + p * 0.3
+          : (time * 0.42 + vIdx * 0.33 + p / 3) % 1;
+        const sway = reducedMotion ? p * 2 - 2 : Math.round(Math.sin(time * 2.1 + p * 1.8 + vIdx) * 3);
+        const sx = vx0 + sway - (p === 1 ? 3 : 2);
+        const sy = ventBaseY - i(frac * 20);
+        const pw = p === 1 ? 6 : 4;
+        const ph = p === 2 ? 3 : 4;
+        ctx.globalAlpha = reducedMotion ? 0.48 - p * 0.08 : Math.max(0.14, 0.62 - frac * 0.44);
+        px(ctx, sx, sy, pw, ph, p % 2 === 0 ? pal.snow : pal.coldGlow);
+      }
+    }
+    ctx.restore();
+  } else if (annualEventId === 'reindeer_warm_front') {
+    const rimAlpha = reducedMotion ? 0.2 : 0.16 + 0.06 * Math.sin(time * 1.1);
+    const skySpan = Math.max(40, surfY - ry);
+    ctx.save();
+    // Subtle warm twilight horizon rim band
+    ctx.globalAlpha = rimAlpha;
+    px(ctx, bgX, surfY - 12, bgW, 5, pal.ember);
+    ctx.globalAlpha = rimAlpha * 0.78;
+    px(ctx, bgX, surfY - 18, bgW, 6, pal.gold);
+    // Gentle snow flurries
+    for (let f = 0; f < 6; f++) {
+      const fracY = reducedMotion
+        ? 0.18 + (f % 3) * 0.28
+        : (time * (0.18 + (f % 2) * 0.06) + f * 0.17) % 1;
+      const swayX = reducedMotion ? 0 : Math.round(Math.sin(time * 1.3 + f * 1.9) * 5);
+      const fx0 = rx + 26 + i((f / 5) * Math.max(120, rw - 52)) + swayX;
+      const fy0 = ry + 6 + i(fracY * (skySpan - 10));
+      ctx.globalAlpha = reducedMotion ? 0.42 : 0.48;
+      px(ctx, fx0, fy0, f % 3 === 0 ? 3 : 2, 2, pal.snow);
+    }
+    ctx.restore();
+  } else if (annualEventId === 'guild_apprentice_fair') {
+    const startX = layout.cells[0][0].x + 2;
+    const endX = layout.cells[0][4].x + layout.cells[0][4].w - 2;
+    const eaveY = layout.cells[0][0].y - 10;
+    const dotCols = [pal.gold, pal.crimsonBright, pal.pineLight];
+    ctx.save();
+    ctx.globalAlpha = 0.88;
+    const step = 12;
+    let idx = 0;
+    for (let bx = startX; bx <= endX; bx += step) {
+      const t = (bx - startX) / Math.max(1, endX - startX);
+      const sag = Math.round(Math.sin(t * Math.PI * 4) * 3);
+      const by = eaveY + Math.abs(sag);
+      px(ctx, bx, by, Math.min(step, endX - bx + 1), 1, pal.woodDark);
+      const twinkle = !reducedMotion && Math.floor(time * 2.2 + idx) % 3 === 0;
+      const col = dotCols[idx % dotCols.length];
+      px(ctx, bx + 2, by + 1, 3, 3, twinkle ? pal.parchment : col);
+      idx += 1;
+    }
+    ctx.restore();
+  } else if (annualEventId === 'copper_shortage') {
+    const dimPulse = reducedMotion ? 0.36 : 0.24 + 0.14 * Math.sin(time * 1.4);
+    const lanternXs = [
+      rx + Math.max(18, i(rw * 0.06)),
+      rx + Math.max(48, i(rw * 0.13)),
+      rx + rw - Math.max(48, i(rw * 0.13)),
+      rx + rw - Math.max(18, i(rw * 0.06)),
+    ];
+    ctx.save();
+    for (let li = 0; li < lanternXs.length; li++) {
+      const lx = lanternXs[li];
+      const ly = surfY - 12 - (li % 2) * 3;
+      // Soft dimmed copper foundry halo
+      ctx.globalAlpha = dimPulse;
+      px(ctx, lx - 6, ly - 4, 12, 11, pal.woodLight);
+      px(ctx, lx - 4, ly - 2, 8, 7, pal.ember);
+      ctx.globalAlpha = 1;
+      // Timber post & copper lantern housing
+      px(ctx, lx - 1, ly + 4, 2, Math.max(2, surfY - (ly + 4)), pal.woodDark);
+      px(ctx, lx - 3, ly - 2, 6, 1, pal.woodLight);
+      px(ctx, lx - 3, ly - 1, 6, 5, pal.woodDark);
+      px(ctx, lx - 3, ly + 4, 6, 1, pal.woodLight);
+      // Dimmed ember core
+      ctx.globalAlpha = reducedMotion ? 0.65 : 0.55 + 0.25 * Math.sin(time * 2.1 + li);
+      px(ctx, lx - 1, ly, 2, 3, pal.ember);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+  } else if (annualEventId === 'toy_trend_craze') {
+    const skyXs = [
+      rx + i(rw * 0.06),
+      rx + i(rw * 0.14),
+      rx + i(rw * 0.22),
+      rx + i(rw * 0.78),
+      rx + i(rw * 0.86),
+      rx + i(rw * 0.94),
+    ];
+    ctx.save();
+    for (let s = 0; s < skyXs.length; s++) {
+      const sx = skyXs[s];
+      const sy = surfY - 10 - (s % 3) * 5;
+      const pulse = reducedMotion ? 0.55 : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(time * 2.8 + s * 1.7));
+      const col = s % 2 === 0 ? pal.crimsonBright : pal.gold;
+      ctx.globalAlpha = pulse;
+      if (pulse > 0.7) {
+        px(ctx, sx, sy - 2, 1, 5, col);
+        px(ctx, sx - 2, sy, 5, 1, col);
+        px(ctx, sx, sy, 1, 1, pal.parchment);
+      } else {
+        px(ctx, sx - 1, sy, 3, 1, col);
+        px(ctx, sx, sy - 1, 1, 3, col);
+      }
+    }
+    ctx.restore();
   }
 
   // Era-specific flanking cutaway architecture & caveman wall torches with warm light cones
   const wb = layout.worldBounds;
   if (era === 1) {
+    const torchTime = reducedMotion ? 0 : time;
     for (let r = 1; r <= 3; r++) {
       const cy0 = layout.cells[r][0].cy;
       // Left & right rough stone sconces + warm radial torchlight cones
-      drawWarmLightPool(ctx, wb.x - 10, cy0 - 2, 26, pal, time + r, 0.95);
-      drawWarmLightPool(ctx, wb.x + wb.w + 10, cy0 - 2, 26, pal, time + r + 1.5, 0.95);
+      drawWarmLightPool(ctx, wb.x - 10, cy0 - 2, 26, pal, torchTime + r, 0.95);
+      drawWarmLightPool(ctx, wb.x + wb.w + 10, cy0 - 2, 26, pal, torchTime + r + 1.5, 0.95);
       px(ctx, wb.x - 12, cy0 + 2, 4, 8, pal.woodMid);
       px(ctx, wb.x + wb.w + 8, cy0 + 2, 4, 8, pal.woodMid);
-      drawPixelFlame(ctx, wb.x - 10, cy0 + 2, 1, pal, time + r, 'warm');
-      drawPixelFlame(ctx, wb.x + wb.w + 10, cy0 + 2, 1, pal, time + r + 1.5, 'warm');
+      drawPixelFlame(ctx, wb.x - 10, cy0 + 2, 1, pal, torchTime + r, 'warm');
+      drawPixelFlame(ctx, wb.x + wb.w + 10, cy0 + 2, 1, pal, torchTime + r + 1.5, 'warm');
     }
   } else if (era === 2) {
     // Timber support beams with cross-bracing
@@ -5843,7 +6067,7 @@ export function drawXcomHqCutaway(
             const ex = cell.cx + ((em - 2) * 5) + sway;
             const ey = cell.y + cell.h - 32 - i(frac * riseSpan);
             ctx.globalAlpha = reducedMotion ? 0.58 : Math.max(0.18, 0.88 - frac * 0.68);
-            px(ctx, ex, ey, em % 2 === 0 ? 3 : 2, em % 2 === 0 ? 3 : 2, frac < 0.5 ? '#fde047' : '#f59e0b');
+            px(ctx, ex, ey, em % 2 === 0 ? 3 : 2, em % 2 === 0 ? 3 : 2, frac < 0.5 ? pal.gold : pal.ember);
           }
           ctx.restore();
         }
@@ -5858,7 +6082,7 @@ export function drawXcomHqCutaway(
             const sx = cell.cx - 18 + sp * 12 + (reducedMotion ? 0 : Math.round(Math.sin(time * 3.4 + sp * 2.2) * 4));
             const sy = cell.y - 4 - i(frac * 18);
             ctx.globalAlpha = reducedMotion ? 0.5 : Math.max(0.16, 0.84 - frac * 0.64);
-            px(ctx, sx, sy, 2, 2, sp % 2 === 0 ? '#fef08a' : pal.gold);
+            px(ctx, sx, sy, 2, 2, sp % 2 === 0 ? pal.parchment : pal.gold);
           }
           ctx.restore();
         }

@@ -5,6 +5,7 @@ import {
   forecastHearthRange,
   evaluateDynastyLegacy,
   computeTotalFoodUpkeep,
+  computeComplacencyDecay,
   sanitizeStats,
 } from '../sim/sim.js';
 
@@ -261,6 +262,11 @@ export function renderXrayLedger(container, st, paletteKey) {
       : '';
   const lastG = st.lastReport ? st.lastReport.G.toFixed(2) : 'N/A';
   const beliefZone = getXrayBeliefZone(st.belief);
+  const projectedComplacency = computeComplacencyDecay(diff.id, st.belief);
+  const complacencyText =
+    diff.id === 'nightmare'
+      ? `Above 80% Belief: steepening Nightmare complacency drag projects -${projectedComplacency} Belief this winter (accelerates sharply near 90–100%) — stay active!`
+      : `Above 80% Belief: natural complacency projects -${projectedComplacency} Belief this winter — stay active!`;
   const breakdownItems = Array.isArray(st.lastReport?.beliefBreakdown)
     ? st.lastReport.beliefBreakdown
     : [];
@@ -347,7 +353,7 @@ export function renderXrayLedger(container, st, paletteKey) {
         <div>Current Belief: <strong>${Math.round(st.belief)}%</strong> · <strong>${esc(beliefZone.label)}</strong></div>
         ${
           beliefZone.showComplacency
-            ? '<div class="xray-complacency-note">Above 80% Belief: natural complacency pulls harder — stay active!</div>'
+            ? `<div class="xray-complacency-note">${esc(complacencyText)}</div>`
             : ''
         }
         ${breakdownHtml}
@@ -355,7 +361,7 @@ export function renderXrayLedger(container, st, paletteKey) {
         <div>Last Winter Exact Ratio (G): <strong>${lastG}</strong></div>
         <div>Delivery Mode: <strong>${esc(mode.label)}</strong> (${Math.round(mode.beliefMult * 100)}% magic)</div>
         <div>Santa Lineage: <strong>${esc(st.santa.name)}</strong> — ${esc(st.santa.bonusDesc)}</div>
-        <div>Difficulty: <strong>${esc(diff.label)}</strong> (Decay -${diff.decayRate} / winter)</div>
+        <div>Difficulty: <strong>${esc(diff.label)}</strong> (Decay -${diff.decayRate} / winter${projectedComplacency > 0 ? ` · Complacency -${projectedComplacency}` : ''})</div>
       </div>
       <div class="xray-card">
         <h3>FOOD, GIFTS, REGIONS &amp; MALLS</h3>

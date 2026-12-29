@@ -12,8 +12,11 @@ import { SLEIGH_TUNES } from '../sim/data.js';
 import {
   drawClimaxRun,
   drawManualClimaxRun,
+  getChimneyHitHalfWidth,
   isPointInEra4Searchlight,
 } from '../art/sprites.js';
+
+export { getChimneyHitHalfWidth };
 
 import {
   playClick,
@@ -79,15 +82,28 @@ export function computeManualSkipOutcome(m) {
       const disc = gvy * gvy + 2 * gravity * dy;
       const dt = (-gvy + Math.sqrt(Math.max(0, disc))) / gravity;
       const landX = gx + (gvx + wind * 0.35) * dt;
-      const hxAtLand = (Number(h.chimneyX) || 0) - scrollSpeed * dt;
-      return landX >= hxAtLand - 6 && landX <= hxAtLand + (Number(h.chimneyW) || 36) + 6;
+      const cw = Number.isFinite(Number(h.chimneyW)) ? Number(h.chimneyW) : 36;
+      const chimCxAtLand = (Number(h.chimneyX) || 0) + cw * 0.5 - scrollSpeed * dt;
+      return Math.abs(landX - chimCxAtLand) <= getChimneyHitHalfWidth(cw);
+    };
+    const landsOnRoof = (h) => {
+      const roofTopY = Number.isFinite(Number(h.h)) ? groundY - Number(h.h) - 22 + 12 : groundY;
+      const dy = Math.max(0, roofTopY - gy);
+      const disc = gvy * gvy + 2 * gravity * dy;
+      const dt = (-gvy + Math.sqrt(Math.max(0, disc))) / gravity;
+      const landX = gx + (gvx + wind * 0.35) * dt;
+      const hxAtLand = (Number(h.x) || 0) - scrollSpeed * dt;
+      const hw = Number(h.w) || 0;
+      if (hw <= 0) return false;
+      return landX >= hxAtLand - 6 && landX <= hxAtLand + hw + 6;
     };
     const hitHouse = m.houses.find((h) => !h.hit && !settledHouseIdx.has(h.index) && landsOnHouse(h));
     if (hitHouse) {
       settledHouseIdx.add(hitHouse.index);
       if (hitHouse.verdict !== 'unread') playerHits += 1;
+      else snowBounces += 1;
     } else if (!isCoalGift) {
-      const hitAlready = m.houses.find((h) => (h.hit || settledHouseIdx.has(h.index)) && landsOnHouse(h));
+      const hitAlready = m.houses.find((h) => (h.hit || settledHouseIdx.has(h.index)) && h.verdict !== 'unread' && landsOnHouse(h));
       if (hitAlready) {
         if (hitAlready.verdict !== 'coal' && !hitAlready.bonusClaimed && !claimedBonusIdx.has(hitAlready.index)) {
           claimedBonusIdx.add(hitAlready.index);
@@ -95,15 +111,23 @@ export function computeManualSkipOutcome(m) {
         } else {
           snowBounces += 1;
         }
+      } else if (m.houses.some((h) => (h.hit || settledHouseIdx.has(h.index)) && h.verdict !== 'unread' && landsOnRoof(h))) {
+        snowBounces += 1;
       } else if (allDeliverableHit()) {
         snowBounces += 1;
       } else {
         playerWasted += 1;
       }
+    } else if (
+      allDeliverableHit() ||
+      m.houses.some((h) => (h.hit || settledHouseIdx.has(h.index)) && h.verdict !== 'unread' && landsOnHouse(h))
+    ) {
+      snowBounces += 1;
     }
   }
 
   // Houses the player already passed or dropped onto count as playerAttempts
+  const deliverableCount = m.houses.filter((h) => h.verdict !== 'unread').length;
   const remaining = m.houses.filter(
     (h) =>
       !h.hit &&
@@ -111,7 +135,7 @@ export function computeManualSkipOutcome(m) {
       h.verdict !== 'unread' &&
       h.chimneyX + h.chimneyW >= sleighX - 40
   );
-  const passedCount = Math.max(0, m.houses.length - remaining.length);
+  const passedCount = Math.max(0, deliverableCount - remaining.length);
   const playerAttempts = Math.max(playerHits, Math.max(0, baseDrops - bonusDrops - snowBounces), passedCount);
 
   // Auto-deliver ONLY remaining unvisited houses at deterministic 74% accuracy
@@ -141,11 +165,12 @@ export function computeManualSkipOutcome(m) {
     playerAttempts,
     crewHits,
     crewAttempts,
-    hits: Math.min(m.houses.length, playerHits + crewHits),
-    attempts: Math.max(playerAttempts + crewAttempts, m.houses.length),
+    hits: Math.min(deliverableCount, playerHits + crewHits),
+    attempts: Math.max(playerAttempts + crewAttempts, deliverableCount),
     maxStreak: Math.max(0, Math.round(Number(m.maxStreak) || 0)),
     wastedGifts: playerWasted + crewMisses,
     bonusDrops,
+    snowBounces,
     pushCount: Math.max(0, Math.round(Number(m.pushCount) || 0)),
   };
 }
@@ -636,7 +661,7 @@ export function createClimaxController({
         const roofTopY = hy - 22;
         const chimTopY = roofTopY - h.chimneyH + 10;
         const chimCx = h.chimneyX + h.chimneyW * 0.5;
-        const hitHalfW = Math.max(28, h.chimneyW * 0.5 + 10);
+        const hitHalfW = getChimneyHitHalfWidth(h.chimneyW);
 
         if (
           Math.abs(g.x - chimCx) <= hitHalfW &&
@@ -645,6 +670,7 @@ export function createClimaxController({
         ) {
           resolved = true;
           if (h.verdict === 'unread') {
+            m.snowBounces = (m.snowBounces || 0) + 1;
             m.banners.push({
               x: chimCx,
               y: chimTopY - 26,

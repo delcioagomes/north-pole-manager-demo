@@ -1613,3 +1613,129 @@ export function playWalkoutHorn() {
     gain: 0.055,
   });
 }
+
+/**
+ * Distinct Year 12 Dynasty Legacy reveal fanfare.
+ * Mute-safe via playTone/playNoise; zero retained WebAudio nodes.
+ */
+export function playLegacyReveal(legacyId) {
+  const id = String(legacyId || '').toLowerCase();
+
+  if (id === 'hearthkeeper' || id === 'guild_architect' || id === 'mall_buster') {
+    // Triumphant golden brass/bell chord progression (Gmaj → Cmaj → Gmaj/D resolution)
+    const prog = [
+      { notes: [N.G3, N.B3, N.D4, N.G4], delay: 0.0, dur: 0.42, gain: 0.11 },
+      { notes: [N.C4, N.E4, N.G4, N.C5], delay: 0.28, dur: 0.44, gain: 0.12 },
+      { notes: [N.G4, N.B4, N.D5, N.G5], delay: 0.56, dur: 0.85, gain: 0.13 },
+    ];
+    for (const chord of prog) {
+      chord.notes.forEach((f, idx) => {
+        playTone(f, chord.dur, {
+          type: idx === 0 ? 'triangle' : 'sawtooth',
+          delay: chord.delay + idx * 0.018,
+          attack: 0.016,
+          gain: idx === 0 ? chord.gain : chord.gain * 0.55,
+          filterFreq: 2400,
+        });
+        playTone(f * 2, chord.dur * 0.65, {
+          type: 'sine',
+          delay: chord.delay + idx * 0.02 + 0.01,
+          attack: 0.01,
+          gain: 0.032,
+          filterFreq: 3400,
+        });
+      });
+    }
+    playNoise(0.14, { filterType: 'highpass', freq: 4200, delay: 0.58, gain: 0.05 });
+    return;
+  }
+
+  if (id === 'bargain_claus') {
+    // Crisp brass / industrial gear-chime chord
+    playNoise(0.045, { filterType: 'bandpass', freq: 1850, q: 2.2, delay: 0.0, gain: 0.12 });
+    playNoise(0.045, { filterType: 'bandpass', freq: 2350, q: 2.4, delay: 0.14, gain: 0.1 });
+    [N.C4, N.G4, N.C5].forEach((f, idx) => {
+      playTone(f, 0.34, {
+        type: 'sawtooth',
+        delay: 0.04 + idx * 0.03,
+        attack: 0.008,
+        gain: 0.085,
+        filterFreq: 1800,
+      });
+    });
+    [N.D4, N.A4, N.E5].forEach((f, idx) => {
+      playTone(f, 0.56, {
+        type: 'triangle',
+        delay: 0.28 + idx * 0.025,
+        attack: 0.01,
+        gain: 0.11,
+        filterFreq: 2300,
+      });
+    });
+    return;
+  }
+
+  if (id === 'hollow_chimney') {
+    // Quiet sparse winter wind-chime minor fifth (A4 → E5 → C5)
+    playNoise(0.55, {
+      filterType: 'lowpass',
+      freq: 900,
+      endFreq: 420,
+      q: 0.8,
+      attack: 0.14,
+      gain: 0.06,
+    });
+    playTone(N.A4, 0.65, { type: 'sine', delay: 0.04, attack: 0.02, gain: 0.11, filterFreq: 1900 });
+    playTone(N.E5, 0.72, { type: 'sine', delay: 0.34, attack: 0.025, gain: 0.1, filterFreq: 2200 });
+    playTone(N.C5, 0.82, { type: 'triangle', delay: 0.64, attack: 0.03, gain: 0.08, filterFreq: 1700 });
+    return;
+  }
+
+  // 'steady_lantern' | 'stubborn_miracle' (and fallback): resilient warm minor-to-major cadence (Dm → D)
+  [N.D4, N.F4, N.A4].forEach((f, idx) => {
+    playTone(f, 0.42, {
+      type: 'triangle',
+      delay: idx * 0.024,
+      attack: 0.018,
+      gain: 0.12,
+      filterFreq: 1850,
+    });
+  });
+  [N.D4, N.Fs4, N.A4, N.D5].forEach((f, idx) => {
+    playTone(f, 0.72, {
+      type: idx === 3 ? 'sine' : 'triangle',
+      delay: 0.34 + idx * 0.028,
+      attack: 0.02,
+      gain: idx === 3 ? 0.14 : 0.11,
+      filterFreq: 2600,
+    });
+  });
+}
+
+/**
+ * Subtle warm two-note memory chime when a Last Winter Echo fires on Dec 26.
+ * Mute-safe via playTone; zero retained WebAudio nodes.
+ */
+export function playEchoRipple() {
+  playTone(N.E5, 0.38, {
+    type: 'sine',
+    delay: 0.0,
+    attack: 0.016,
+    gain: 0.12,
+    filterFreq: 2500,
+  });
+  playTone(N.A5, 0.56, {
+    type: 'sine',
+    delay: 0.14,
+    attack: 0.018,
+    gain: 0.13,
+    filterFreq: 2800,
+  });
+  playTone(N.E5 * 2, 0.28, {
+    type: 'triangle',
+    delay: 0.15,
+    attack: 0.012,
+    gain: 0.035,
+    filterFreq: 3100,
+  });
+}

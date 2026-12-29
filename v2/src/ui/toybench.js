@@ -9,7 +9,12 @@ import {
   playClick,
   playForgeStrike,
 } from '../audio/sfx.js';
-import { formatPrompt, isTouchDevice } from './input.js';
+import {
+  formatPrompt,
+  getActiveInputDevice,
+  isTouchDevice,
+  onInputDeviceChange,
+} from './input.js';
 
 const TOYBENCH_TOYS = [
   { name: 'TIN TRAIN', type: 'train' },
@@ -151,6 +156,14 @@ export function createToybenchController({
 }) {
   let openFlag = false;
   let tb = null;
+  let unsubscribeDeviceChange = null;
+
+  function teardownDeviceListener() {
+    if (unsubscribeDeviceChange) {
+      unsubscribeDeviceChange();
+      unsubscribeDeviceChange = null;
+    }
+  }
 
   function updateHud() {
     if (!tb) return;
@@ -342,13 +355,14 @@ export function createToybenchController({
       ctx.font = 'bold 14px monospace';
       ctx.textAlign = 'center';
       ctx.fillStyle = pal.snow;
-      ctx.fillText(
-        isTouchDevice()
+      const device = getActiveInputDevice();
+      const promptText =
+        device === 'touch'
           ? 'TAP TO STRIKE THE ANVIL!'
-          : `STRIKE ${formatPrompt('forge')} OR CLICK WHEN THE HAMMER CROSSES GOLD!`,
-        cx,
-        204
-      );
+          : device === 'gamepad'
+            ? `PRESS ${formatPrompt('forge')} WHEN THE HAMMER CROSSES GOLD!`
+            : `STRIKE ${formatPrompt('forge')} OR CLICK WHEN THE HAMMER CROSSES GOLD!`;
+      ctx.fillText(promptText, cx, 204);
     }
 
     ctx.restore();
@@ -374,12 +388,19 @@ export function createToybenchController({
     };
 
     if (modalEl) modalEl.classList.remove('hidden');
+    teardownDeviceListener();
+    unsubscribeDeviceChange = onInputDeviceChange(() => {
+      if (!openFlag || !tb) return;
+      updateHud();
+      draw(getElapsedSec());
+    });
     updateHud();
     draw(getElapsedSec());
     return true;
   }
 
   function close(commit = false) {
+    teardownDeviceListener();
     const current = tb;
     openFlag = false;
     tb = null;
@@ -505,5 +526,6 @@ export function createToybenchController({
     stamp,
     step,
     draw,
+    destroy: teardownDeviceListener,
   };
 }
